@@ -1,0 +1,369 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.example.model.SearchEngine
+import com.example.model.SettingsSection
+import com.example.ui.components.VeltoCompassLogo
+import com.example.viewmodel.BrowserUiState
+
+@Composable
+fun SettingsScreen(
+    uiState: BrowserUiState,
+    isDesktopMode: Boolean,
+    onSelectSection: (SettingsSection) -> Unit,
+    onToggleDarkMode: () -> Unit,
+    onToggleBookmarksBar: () -> Unit,
+    onAdjustZoom: (Int) -> Unit,
+    onToggleBottomAddressBar: () -> Unit,
+    onToggleAdBlocker: () -> Unit,
+    onToggleTrackerShield: () -> Unit,
+    onToggleHttpsOnly: () -> Unit,
+    onSelectSearchEngine: (SearchEngine) -> Unit,
+    onToggleTurboEngine: () -> Unit
+) {
+    val settings = uiState.settings
+
+    Row(modifier = Modifier.fillMaxSize()) {
+        if (isDesktopMode) {
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                modifier = Modifier
+                    .width(230.dp)
+                    .fillMaxHeight()
+                    .border(0.5.dp, MaterialTheme.colorScheme.outline)
+            ) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(14.dp)
+                ) {
+                    Text(
+                        text = "Settings",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(bottom = 8.dp)
+                    )
+                    SettingsSection.entries.forEach { section ->
+                        val selected = uiState.selectedSettingsSection == section
+                        val icon = when (section) {
+                            SettingsSection.APPEARANCE -> Icons.Filled.Palette
+                            SettingsSection.PRIVACY -> Icons.Filled.Shield
+                            SettingsSection.SEARCH -> Icons.Filled.Search
+                            SettingsSection.DOWNLOADS -> Icons.Filled.Download
+                            SettingsSection.ABOUT -> Icons.Filled.Info
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(
+                                    if (selected) MaterialTheme.colorScheme.primaryContainer
+                                    else Color.Transparent
+                                )
+                                .clickable { onSelectSection(section) }
+                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                                .testTag("settings_nav_${section.name.lowercase()}")
+                        ) {
+                            Icon(
+                                icon,
+                                contentDescription = null,
+                                tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                text = section.label,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        LazyColumn(
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight()
+        ) {
+            val showAll = !isDesktopMode
+
+            if (showAll || uiState.selectedSettingsSection == SettingsSection.APPEARANCE) {
+                item {
+                    SettingsGroupCard(
+                        title = "Appearance & Themes",
+                        modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth()
+                    ) {
+                        SettingsSwitchRow(
+                            title = "Dark Mode",
+                            subtitle = "Use deep slate nocturnal palette across all pages",
+                            checked = settings.isDarkMode,
+                            onCheckedChange = { onToggleDarkMode() },
+                            testTag = "settings_dark_mode_switch"
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+                        SettingsSwitchRow(
+                            title = "Show Bookmarks Bar (Desktop)",
+                            subtitle = "Pin quick bookmarks strip beneath the Desktop Omnibox",
+                            checked = settings.showBookmarksBar,
+                            onCheckedChange = { onToggleBookmarksBar() },
+                            testTag = "settings_bookmarks_bar_switch"
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+                        SettingsSwitchRow(
+                            title = "Bottom Address Bar (Android)",
+                            subtitle = "Move Android Omnibox to bottom for one-handed thumb reach",
+                            checked = settings.isBottomAddressBar,
+                            onCheckedChange = { onToggleBottomAddressBar() },
+                            testTag = "settings_bottom_address_switch"
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
+                        ) {
+                            Column {
+                                Text("Page Zoom", style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    "Adjust default viewport scaling",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(onClick = { onAdjustZoom(-10) }) {
+                                    Icon(Icons.Filled.Remove, "Zoom out")
+                                }
+                                Text(
+                                    text = "${settings.zoomPercent}%",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                IconButton(onClick = { onAdjustZoom(10) }) {
+                                    Icon(Icons.Filled.Add, "Zoom in")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (showAll || uiState.selectedSettingsSection == SettingsSection.PRIVACY) {
+                item {
+                    SettingsGroupCard(
+                        title = "Privacy & Velto Shield",
+                        modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth()
+                    ) {
+                        SettingsSwitchRow(
+                            title = "Velto Ad-Blocker",
+                            subtitle = "Block intrusive banners, popups, and auto-play ad frames",
+                            checked = settings.adBlockerEnabled,
+                            onCheckedChange = { onToggleAdBlocker() },
+                            testTag = "settings_adblock_switch"
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+                        SettingsSwitchRow(
+                            title = "Tracker & Fingerprint Shield",
+                            subtitle = "Strip cross-site tracking parameters and analytics beacons",
+                            checked = settings.trackerShieldEnabled,
+                            onCheckedChange = { onToggleTrackerShield() },
+                            testTag = "settings_tracker_switch"
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+                        SettingsSwitchRow(
+                            title = "HTTPS-Only Mode",
+                            subtitle = "Automatically upgrade insecure HTTP requests to encrypted HTTPS",
+                            checked = settings.httpsOnlyEnabled,
+                            onCheckedChange = { onToggleHttpsOnly() },
+                            testTag = "settings_https_switch"
+                        )
+                    }
+                }
+            }
+
+            if (showAll || uiState.selectedSettingsSection == SettingsSection.SEARCH) {
+                item {
+                    SettingsGroupCard(
+                        title = "Search Engine",
+                        modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth()
+                    ) {
+                        SearchEngine.entries.forEach { engine ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { onSelectSearchEngine(engine) }
+                                    .padding(vertical = 4.dp)
+                                    .testTag("settings_engine_${engine.name.lowercase()}")
+                            ) {
+                                RadioButton(
+                                    selected = settings.searchEngine == engine,
+                                    onClick = { onSelectSearchEngine(engine) }
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(engine.label, style = MaterialTheme.typography.bodyLarge)
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (showAll || uiState.selectedSettingsSection == SettingsSection.DOWNLOADS) {
+                item {
+                    SettingsGroupCard(
+                        title = "Downloads",
+                        modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                            Text("Download Location", style = MaterialTheme.typography.titleSmall)
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = settings.downloadsDirectory,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+                        SettingsSwitchRow(
+                            title = "Turbo Multi-Thread Engine",
+                            subtitle = "Split downloads across parallel streams for maximum throughput",
+                            checked = settings.turboEngineEnabled,
+                            onCheckedChange = { onToggleTurboEngine() },
+                            testTag = "settings_turbo_switch"
+                        )
+                    }
+                }
+            }
+
+            if (showAll || uiState.selectedSettingsSection == SettingsSection.ABOUT) {
+                item {
+                    SettingsGroupCard(
+                        title = "About Velto-Browser",
+                        modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth()
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(vertical = 6.dp)
+                        ) {
+                            VeltoCompassLogo(size = 38.dp)
+                            Spacer(Modifier.width(12.dp))
+                            Column {
+                                Text(
+                                    text = "Velto-Browser v4.2.0 (Android & Desktop Studio)",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "Chromium Blink WebView · Velto Shield · Firebase AI Logic",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsGroupCard(
+    title: String,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        modifier = modifier
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(bottom = 8.dp)
+            )
+            content()
+        }
+    }
+}
+
+@Composable
+private fun SettingsSwitchRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    testTag: String
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) }
+            .padding(vertical = 8.dp)
+            .testTag(testTag)
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(title, style = MaterialTheme.typography.titleSmall)
+            Text(
+                subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}

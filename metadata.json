@@ -1,0 +1,6 @@
+{
+  "name": "Velto-Browser",
+  "description": "Adaptive Android and Desktop-mode browser UI combining Chrome, Firefox, and UC Browser patterns with Velto AI, Visual Tab Switcher, Turbo Downloads, Extensions, and Velto Shield.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

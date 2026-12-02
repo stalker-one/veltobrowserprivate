@@ -1,0 +1,959 @@
+package com.example.ui.components
+
+import android.content.Intent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.BatteryFull
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DesktopWindows
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Extension
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.SwapVert
+import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material.icons.outlined.DarkMode
+import androidx.compose.material.icons.outlined.FindInPage
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.StarOutline
+import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.ui.theme.IncognitoAccent
+import com.example.ui.theme.ShieldEmerald
+import com.example.ui.theme.VeltoBlue
+import com.example.ui.theme.VeltoCyan
+import com.example.ui.theme.WarningAmber
+import com.example.viewmodel.BrowserUiState
+
+@Composable
+fun AndroidBrowserShell(
+    uiState: BrowserUiState,
+    isFramed: Boolean,
+    onNavigateUrl: (String) -> Unit,
+    onNavigateInput: (String) -> Unit,
+    onBack: () -> Unit,
+    onForward: () -> Unit,
+    onHome: () -> Unit,
+    onReload: () -> Unit,
+    onToggleBookmark: () -> Unit,
+    onOpenSearchOverlay: (Boolean) -> Unit,
+    onOpenBottomMenu: (Boolean) -> Unit,
+    onOpenQrScanner: () -> Unit,
+    onNewTab: (Boolean) -> Unit,
+    onToggleNightMode: () -> Unit,
+    onToggleDesktopSite: () -> Unit,
+    onToggleBottomAddressBar: () -> Unit,
+    onAskVeltoAi: (String) -> Unit,
+    onSummarizePage: () -> Unit,
+    onShowToast: (String) -> Unit,
+    content: @Composable () -> Unit
+) {
+    val context = LocalContext.current
+    val activeTab = uiState.activeTab
+    val isBottomAddress = uiState.settings.isBottomAddressBar
+
+    val shellContent: @Composable () -> Unit = {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                // Simulated Android Status Bar when in Framed Phone preview mode
+                if (isFramed) {
+                    SimulatedAndroidStatusBar(isIncognito = activeTab.isIncognito)
+                }
+
+                // Quick Page Inspector Strip
+                QuickPageInspectorStrip(
+                    currentUrl = activeTab.url,
+                    onSelectPage = onNavigateUrl
+                )
+
+                // Top Address Bar (when Bottom Address Bar toggle is OFF)
+                if (!isBottomAddress) {
+                    AndroidAddressBar(
+                        url = activeTab.url,
+                        isIncognito = activeTab.isIncognito,
+                        trackersBlocked = activeTab.trackersBlocked,
+                        isBookmarked = uiState.isCurrentPageBookmarked,
+                        onTapOmnibox = { onOpenSearchOverlay(true) },
+                        onToggleBookmark = onToggleBookmark,
+                        onReload = onReload
+                    )
+                }
+
+                // Main Content Viewport
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                ) {
+                    content()
+                }
+
+                // Bottom Address Bar (when Bottom Address Bar toggle is ON)
+                if (isBottomAddress) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+                    AndroidAddressBar(
+                        url = activeTab.url,
+                        isIncognito = activeTab.isIncognito,
+                        trackersBlocked = activeTab.trackersBlocked,
+                        isBookmarked = uiState.isCurrentPageBookmarked,
+                        onTapOmnibox = { onOpenSearchOverlay(true) },
+                        onToggleBookmark = onToggleBookmark,
+                        onReload = onReload
+                    )
+                }
+
+                // Thumb-friendly Bottom Navigation Bar
+                AndroidBottomNavBar(
+                    canGoBack = activeTab.backStack.isNotEmpty(),
+                    canGoForward = activeTab.forwardStack.isNotEmpty(),
+                    tabCount = uiState.tabs.size,
+                    isIncognito = activeTab.isIncognito,
+                    isTabsPage = activeTab.url == "velto://tabs",
+                    applyNavBarInsets = !isFramed,
+                    onBack = onBack,
+                    onForward = onForward,
+                    onHome = onHome,
+                    onOpenTabs = { onNavigateUrl("velto://tabs") },
+                    onOpenMenu = { onOpenBottomMenu(true) }
+                )
+            }
+
+            // Tap-to-Search Overlay
+            AnimatedVisibility(
+                visible = uiState.showSearchOverlay,
+                enter = fadeIn(),
+                exit = fadeOut()
+            ) {
+                TapToSearchOverlay(
+                    initialQuery = if (activeTab.url.startsWith("velto://")) "" else activeTab.url,
+                    uiState = uiState,
+                    onDismiss = { onOpenSearchOverlay(false) },
+                    onSubmit = onNavigateInput,
+                    onAskAi = onAskVeltoAi,
+                    onOpenQrScanner = {
+                        onOpenSearchOverlay(false)
+                        onOpenQrScanner()
+                    }
+                )
+            }
+        }
+    }
+
+    if (isFramed) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .fillMaxSize()
+                .navigationBarsPadding()
+                .padding(vertical = 8.dp, horizontal = 12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .widthIn(max = 412.dp)
+                    .fillMaxWidth()
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(34.dp))
+                    .border(
+                        width = 6.dp,
+                        color = Color(0xFF1E293B),
+                        shape = RoundedCornerShape(34.dp)
+                    )
+                    .background(MaterialTheme.colorScheme.background)
+            ) {
+                shellContent()
+            }
+        }
+    } else {
+        shellContent()
+    }
+
+    // Material You Bottom Sheet Menu
+    if (uiState.showBottomMenuSheet) {
+        AndroidBottomSheetMenu(
+            uiState = uiState,
+            onDismiss = { onOpenBottomMenu(false) },
+            onNewTab = { onNewTab(false) },
+            onNewIncognito = { onNewTab(true) },
+            onNavigateUrl = onNavigateUrl,
+            onToggleNightMode = onToggleNightMode,
+            onToggleDesktopSite = onToggleDesktopSite,
+            onToggleBottomAddressBar = onToggleBottomAddressBar,
+            onFindInPage = {
+                onOpenBottomMenu(false)
+                onOpenSearchOverlay(true)
+                onShowToast("Type keyword to search page or web")
+            },
+            onSummarizeAi = {
+                onOpenBottomMenu(false)
+                onSummarizePage()
+            },
+            onShare = {
+                onOpenBottomMenu(false)
+                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_SUBJECT, activeTab.title)
+                    putExtra(Intent.EXTRA_TEXT, "${activeTab.title} — ${activeTab.url}")
+                }
+                context.startActivity(Intent.createChooser(shareIntent, "Share via Velto-Browser"))
+            }
+        )
+    }
+}
+
+@Composable
+private fun SimulatedAndroidStatusBar(isIncognito: Boolean) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(
+                if (isIncognito) MaterialTheme.colorScheme.surface
+                else MaterialTheme.colorScheme.surface
+            )
+            .padding(horizontal = 18.dp, vertical = 6.dp)
+    ) {
+        Text(
+            text = "10:42",
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold
+        )
+        Box(
+            modifier = Modifier
+                .width(56.dp)
+                .height(10.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(Color(0xFF0F172A))
+        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Text(
+                text = "5G",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold
+            )
+            Icon(Icons.Filled.Wifi, contentDescription = "Wi-Fi", modifier = Modifier.size(13.dp))
+            Icon(Icons.Filled.BatteryFull, contentDescription = "Battery", modifier = Modifier.size(14.dp))
+        }
+    }
+}
+
+@Composable
+private fun QuickPageInspectorStrip(
+    currentUrl: String,
+    onSelectPage: (String) -> Unit
+) {
+    val pages = listOf(
+        "Start" to "velto://start",
+        "Tabs" to "velto://tabs",
+        "Incognito" to "velto://incognito",
+        "Bookmarks" to "velto://bookmarks",
+        "History" to "velto://history",
+        "Downloads" to "velto://downloads",
+        "Extensions" to "velto://extensions",
+        "Settings" to "velto://settings"
+    )
+
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.92f))
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+    ) {
+        pages.forEach { (label, url) ->
+            val selected = currentUrl.equals(url, ignoreCase = true)
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(
+                        if (selected) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.surfaceVariant
+                    )
+                    .clickable { onSelectPage(url) }
+                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                    .testTag("inspector_${label.lowercase()}")
+            )
+        }
+    }
+}
+
+@Composable
+private fun AndroidAddressBar(
+    url: String,
+    isIncognito: Boolean,
+    trackersBlocked: Int,
+    isBookmarked: Boolean,
+    onTapOmnibox: () -> Unit,
+    onToggleBookmark: () -> Unit,
+    onReload: () -> Unit
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 2.dp,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 7.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .weight(1f)
+                    .height(44.dp)
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .border(
+                        width = 1.dp,
+                        color = MaterialTheme.colorScheme.outline,
+                        shape = RoundedCornerShape(22.dp)
+                    )
+                    .clickable { onTapOmnibox() }
+                    .padding(horizontal = 12.dp)
+                    .testTag("android_address_bar")
+            ) {
+                Icon(
+                    imageVector = if (isIncognito) Icons.Outlined.VisibilityOff else Icons.Filled.Lock,
+                    contentDescription = "Security status",
+                    tint = if (isIncognito) IncognitoAccent else ShieldEmerald,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = url,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(Modifier.width(6.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(ShieldEmerald.copy(alpha = 0.14f))
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Shield,
+                        contentDescription = "Blocked trackers",
+                        tint = ShieldEmerald,
+                        modifier = Modifier.size(11.dp)
+                    )
+                    Spacer(Modifier.width(3.dp))
+                    Text(
+                        text = "$trackersBlocked",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ShieldEmerald,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+
+            IconButton(
+                onClick = onToggleBookmark,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("android_bookmark_button")
+            ) {
+                Icon(
+                    imageVector = if (isBookmarked) Icons.Filled.Star else Icons.Outlined.StarOutline,
+                    contentDescription = "Bookmark page",
+                    tint = if (isBookmarked) WarningAmber else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            IconButton(
+                onClick = onReload,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("android_reload_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Refresh,
+                    contentDescription = "Reload page",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AndroidBottomNavBar(
+    canGoBack: Boolean,
+    canGoForward: Boolean,
+    tabCount: Int,
+    isIncognito: Boolean,
+    isTabsPage: Boolean,
+    applyNavBarInsets: Boolean,
+    onBack: () -> Unit,
+    onForward: () -> Unit,
+    onHome: () -> Unit,
+    onOpenTabs: () -> Unit,
+    onOpenMenu: () -> Unit
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 4.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(0.5.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+    ) {
+        Row(
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(if (applyNavBarInsets) Modifier.navigationBarsPadding() else Modifier)
+                .padding(vertical = 4.dp)
+        ) {
+            IconButton(
+                onClick = onBack,
+                enabled = canGoBack,
+                modifier = Modifier.minimumInteractiveComponentSize().testTag("android_nav_back")
+            ) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+            }
+
+            IconButton(
+                onClick = onForward,
+                enabled = canGoForward,
+                modifier = Modifier.minimumInteractiveComponentSize().testTag("android_nav_forward")
+            ) {
+                Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Forward")
+            }
+
+            IconButton(
+                onClick = onHome,
+                modifier = Modifier.minimumInteractiveComponentSize().testTag("android_nav_home")
+            ) {
+                Icon(Icons.Filled.Home, contentDescription = "Home")
+            }
+
+            // Live Tab Switcher Counter Badge
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable { onOpenTabs() }
+                    .padding(10.dp)
+                    .testTag("android_nav_tabs")
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(23.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(
+                            if (isTabsPage) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                            else Color.Transparent
+                        )
+                        .border(
+                            width = 2.dp,
+                            color = when {
+                                isTabsPage -> MaterialTheme.colorScheme.primary
+                                isIncognito -> IncognitoAccent
+                                else -> MaterialTheme.colorScheme.onSurface
+                            },
+                            shape = RoundedCornerShape(6.dp)
+                        )
+                ) {
+                    Text(
+                        text = tabCount.toString(),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.sp,
+                        color = when {
+                            isTabsPage -> MaterialTheme.colorScheme.primary
+                            isIncognito -> IncognitoAccent
+                            else -> MaterialTheme.colorScheme.onSurface
+                        }
+                    )
+                }
+            }
+
+            IconButton(
+                onClick = onOpenMenu,
+                modifier = Modifier.minimumInteractiveComponentSize().testTag("android_nav_menu")
+            ) {
+                Icon(Icons.Filled.Menu, contentDescription = "Menu")
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TapToSearchOverlay(
+    initialQuery: String,
+    uiState: BrowserUiState,
+    onDismiss: () -> Unit,
+    onSubmit: (String) -> Unit,
+    onAskAi: (String) -> Unit,
+    onOpenQrScanner: () -> Unit
+) {
+    var query by remember { mutableStateOf(initialQuery) }
+    val matchingItems = remember(query, uiState.bookmarks, uiState.history) {
+        if (query.isBlank()) {
+            uiState.bookmarks.take(4).map { it.title to it.url }
+        } else {
+            (uiState.bookmarks.map { it.title to it.url } + uiState.history.map { it.title to it.url })
+                .distinctBy { it.second }
+                .filter {
+                    it.first.contains(query, ignoreCase = true) ||
+                        it.second.contains(query, ignoreCase = true)
+                }
+                .take(6)
+        }
+    }
+
+    val voiceQuickQueries = listOf(
+        "Jetpack Compose adaptive layouts",
+        "developer.android.com",
+        "velto://extensions"
+    )
+
+    Surface(
+        color = MaterialTheme.colorScheme.background,
+        modifier = Modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .navigationBarsPadding()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(16.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = { Text("Search ${uiState.settings.searchEngine.label} or enter URL...") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(26.dp),
+                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                    trailingIcon = {
+                        Row {
+                            IconButton(onClick = { query = "Latest AI browser innovations" }) {
+                                Icon(Icons.Filled.Mic, contentDescription = "Voice Search")
+                            }
+                            IconButton(onClick = onOpenQrScanner) {
+                                Icon(Icons.Filled.QrCodeScanner, contentDescription = "QR Scanner")
+                            }
+                        }
+                    },
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                    keyboardActions = KeyboardActions(onGo = { onSubmit(query) }),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("search_overlay_input")
+                )
+                Spacer(Modifier.width(8.dp))
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.minimumInteractiveComponentSize()
+                ) {
+                    Icon(Icons.Filled.Close, contentDescription = "Close search")
+                }
+            }
+
+            Spacer(Modifier.height(14.dp))
+
+            // Velto AI Direct Trigger Pill
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(
+                        Brush.linearGradient(
+                            listOf(VeltoBlue.copy(alpha = 0.14f), VeltoCyan.copy(alpha = 0.14f))
+                        )
+                    )
+                    .border(1.dp, VeltoBlue.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
+                    .clickable {
+                        onAskAi(query.ifBlank { "What can Velto-Browser do?" })
+                    }
+                    .padding(14.dp)
+                    .testTag("search_overlay_ask_ai")
+            ) {
+                Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = VeltoBlue)
+                Spacer(Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (query.isBlank()) "Ask Velto AI Assistant" else "Ask Velto AI: \"$query\"",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = VeltoBlue
+                    )
+                    Text(
+                        text = "Instant Gemini-powered answer without tracking",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(14.dp))
+
+            Text(
+                text = "Voice & Quick Jump",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(8.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                voiceQuickQueries.forEach { suggestion ->
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.clickable { onSubmit(suggestion) }
+                    ) {
+                        Text(
+                            text = suggestion,
+                            style = MaterialTheme.typography.labelMedium,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(16.dp))
+
+            Text(
+                text = if (query.isBlank()) "Quick Bookmarks" else "Suggestions",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(8.dp))
+
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(matchingItems) { (title, url) ->
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(12.dp))
+                            .clickable { onSubmit(url) }
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 1)
+                            Text(
+                                url,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AndroidBottomSheetMenu(
+    uiState: BrowserUiState,
+    onDismiss: () -> Unit,
+    onNewTab: () -> Unit,
+    onNewIncognito: () -> Unit,
+    onNavigateUrl: (String) -> Unit,
+    onToggleNightMode: () -> Unit,
+    onToggleDesktopSite: () -> Unit,
+    onToggleBottomAddressBar: () -> Unit,
+    onFindInPage: () -> Unit,
+    onSummarizeAi: () -> Unit,
+    onShare: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp)
+                .padding(bottom = 26.dp)
+        ) {
+            // 4-Column Quick Actions Grid (2 rows x 4 columns)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                MenuGridTile(Icons.Filled.Add, "New Tab", Modifier.weight(1f), onNewTab)
+                MenuGridTile(Icons.Outlined.VisibilityOff, "Incognito", Modifier.weight(1f), onNewIncognito)
+                MenuGridTile(Icons.Filled.Bookmark, "Bookmarks", Modifier.weight(1f)) {
+                    onNavigateUrl("velto://bookmarks")
+                }
+                MenuGridTile(Icons.Outlined.History, "History", Modifier.weight(1f)) {
+                    onNavigateUrl("velto://history")
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                MenuGridTile(Icons.Filled.Download, "Downloads", Modifier.weight(1f)) {
+                    onNavigateUrl("velto://downloads")
+                }
+                MenuGridTile(Icons.Filled.Extension, "Extensions", Modifier.weight(1f)) {
+                    onNavigateUrl("velto://extensions")
+                }
+                MenuGridTile(Icons.Filled.AutoAwesome, "Velto AI", Modifier.weight(1f), onSummarizeAi)
+                MenuGridTile(Icons.Filled.Settings, "Settings", Modifier.weight(1f)) {
+                    onNavigateUrl("velto://settings")
+                }
+            }
+
+            Spacer(Modifier.height(16.dp))
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+            Spacer(Modifier.height(10.dp))
+
+            // Toggle Rows: Night Mode, Desktop Site, Bottom Address Bar
+            MenuToggleRow(
+                icon = Icons.Outlined.DarkMode,
+                label = "Night Mode",
+                checked = uiState.settings.isDarkMode,
+                onToggle = onToggleNightMode
+            )
+            MenuToggleRow(
+                icon = Icons.Filled.DesktopWindows,
+                label = "Desktop Site",
+                checked = uiState.settings.isDesktopSite,
+                onToggle = onToggleDesktopSite
+            )
+            MenuToggleRow(
+                icon = Icons.Filled.SwapVert,
+                label = "Bottom Address Bar",
+                checked = uiState.settings.isBottomAddressBar,
+                onToggle = onToggleBottomAddressBar
+            )
+
+            Spacer(Modifier.height(8.dp))
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable { onFindInPage() }
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                        modifier = Modifier.padding(vertical = 12.dp)
+                    ) {
+                        Icon(Icons.Outlined.FindInPage, null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Find in Page", style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable { onShare() }
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                        modifier = Modifier.padding(vertical = 12.dp)
+                    ) {
+                        Icon(
+                            Icons.Filled.Share,
+                            null,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            "Share Page",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MenuGridTile(
+    icon: ImageVector,
+    label: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+        modifier = modifier
+            .clip(RoundedCornerShape(16.dp))
+            .clickable { onClick() }
+            .testTag("bottom_menu_${label.lowercase().replace(" ", "_")}")
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.padding(vertical = 12.dp, horizontal = 4.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(22.dp)
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun MenuToggleRow(
+    icon: ImageVector,
+    label: String,
+    checked: Boolean,
+    onToggle: () -> Unit
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable { onToggle() }
+            .padding(horizontal = 6.dp, vertical = 6.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(20.dp)
+        )
+        Spacer(Modifier.width(12.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyLarge,
+            modifier = Modifier.weight(1f)
+        )
+        Switch(checked = checked, onCheckedChange = { onToggle() })
+    }
+}

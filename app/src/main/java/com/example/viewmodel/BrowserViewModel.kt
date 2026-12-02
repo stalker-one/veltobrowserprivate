@@ -6,28 +6,23 @@ import android.content.Context
 import android.net.Uri
 import android.os.Environment
 import android.util.Log
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.browser.LocalApkUpdater
-import com.example.browser.WebViewPool
 import com.example.data.BrowserRepository
 import com.example.model.AiUiState
 import com.example.model.BookmarkItem
 import com.example.model.BrowserSettings
-import com.example.model.BrowserTab
-import com.example.model.DownloadFilter
 import com.example.model.DownloadItem
 import com.example.model.DownloadStatus
 import com.example.model.ExtensionItem
 import com.example.model.HistoryGroup
 import com.example.model.HistoryItem
 import com.example.model.LocalApkInspection
-import com.example.model.PlatformMode
 import com.example.model.SearchEngine
-import com.example.model.SettingsSection
 import com.example.model.SpeedDialItem
 import com.example.model.VeltoPage
-import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -45,10 +40,8 @@ import kotlinx.coroutines.withTimeout
 
 private const val TAG = "BrowserViewModel"
 
+@Immutable
 data class BrowserUiState(
-    val platformMode: PlatformMode = PlatformMode.ANDROID_FULLSCREEN,
-    val tabs: List<BrowserTab> = emptyList(),
-    val activeTabId: String = "",
     val settings: BrowserSettings = BrowserSettings(),
     val speedDial: List<SpeedDialItem> = emptyList(),
     val bookmarks: List<BookmarkItem> = emptyList(),
@@ -56,37 +49,21 @@ data class BrowserUiState(
     val downloads: List<DownloadItem> = emptyList(),
     val extensions: List<ExtensionItem> = emptyList(),
     val darkReaderEnabled: Boolean = false,
-    val downloadFilter: DownloadFilter = DownloadFilter.ALL,
-    val selectedBookmarkFolder: String = "All Bookmarks",
-    val isBookmarkGridView: Boolean = true,
-    val selectedSettingsSection: SettingsSection = SettingsSection.APPEARANCE,
     val totalTrackersBlocked: Int = 0,
     val localApkInspection: LocalApkInspection? = null,
-    val showSearchOverlay: Boolean = false,
-    val showBottomMenuSheet: Boolean = false,
-    val showDesktopMenu: Boolean = false,
-    val showAddBookmarkDialog: Boolean = false,
-    val showClearHistoryDialog: Boolean = false,
-    val showQrScannerDialog: Boolean = false,
     val showAiSheet: Boolean = false,
     val aiPromptLabel: String = "",
     val aiUiState: AiUiState = AiUiState.Idle,
     val toastMessage: String? = null
 ) {
-    val activeTab: BrowserTab
-        get() = tabs.firstOrNull { it.id == activeTabId } ?: tabs.first()
-
-    val currentPage: VeltoPage
-        get() = VeltoPage.fromUrl(activeTab.url, activeTab.title)
-
-    val isCurrentPageBookmarked: Boolean
-        get() = bookmarks.any { it.url.equals(activeTab.url, ignoreCase = true) }
-
     val activeDownloadCount: Int
         get() = downloads.count { it.status == DownloadStatus.DOWNLOADING }
 
     val enabledExtensionCount: Int
         get() = extensions.count { it.isEnabled }
+
+    fun isBookmarked(url: String): Boolean =
+        bookmarks.any { it.url.equals(url, ignoreCase = true) }
 }
 
 class BrowserViewModel(application: Application) : AndroidViewModel(application) {
@@ -107,17 +84,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     private fun createInitialState(): BrowserUiState {
         val settings = repository.loadSettings()
-        val initialTab = BrowserTab(
-            id = "tab_1",
-            url = "velto://start",
-            title = "New Tab",
-            isIncognito = false,
-            trackersBlocked = 0
-        )
         return BrowserUiState(
-            platformMode = PlatformMode.ANDROID_FULLSCREEN,
-            tabs = listOf(initialTab),
-            activeTabId = initialTab.id,
             settings = settings,
             speedDial = repository.loadSpeedDial(),
             bookmarks = repository.loadBookmarks(),
@@ -127,23 +94,6 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             darkReaderEnabled = repository.isDarkReaderEnabled(),
             totalTrackersBlocked = repository.loadTotalTrackersBlocked()
         )
-    }
-
-    fun setPlatformMode(mode: PlatformMode) {
-        _uiState.update {
-            it.copy(
-                platformMode = mode,
-                showDesktopMenu = false,
-                showBottomMenuSheet = false
-            )
-        }
-        showToast("Switched to ${mode.label}")
-    }
-
-    fun initializeDefaultPlatform(isWideScreen: Boolean) {
-        if (isWideScreen && _uiState.value.platformMode == PlatformMode.ANDROID_FULLSCREEN) {
-            _uiState.update { it.copy(platformMode = PlatformMode.DESKTOP_UI) }
-        }
     }
 
     fun showToast(message: String) {
@@ -159,243 +109,25 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update { it.copy(toastMessage = null) }
     }
 
-    // --- Tab & Navigation Operations ---
-
-    fun selectTab(tabId: String) {
+    fun incrementTotalTrackersBlocked() {
         _uiState.update { state ->
-            if (state.tabs.any { it.id == tabId }) {
-                state.copy(
-                    activeTabId = tabId,
-                    showBottomMenuSheet = false,
-                    showDesktopMenu = false
-                )
-            } else state
+            val nextTotal = state.totalTrackersBlocked + 1
+            repository.saveTotalTrackersBlocked(nextTotal)
+            state.copy(totalTrackersBlocked = nextTotal)
         }
-    }
-
-    fun createNewTab(url: String = "velto://start", isIncognito: Boolean = false) {
-        val targetUrl = if (isIncognito && url == "velto://start") "velto://incognito" else url
-        val page = VeltoPage.fromUrl(targetUrl)
-        val newTab = BrowserTab(
-            id = "tab_${UUID.randomUUID().toString().take(8)}",
-            url = page.url,
-            title = page.title,
-            isIncognito = isIncognito,
-            trackersBlocked = 0
-        )
-        _uiState.update { state ->
-            state.copy(
-                tabs = state.tabs + newTab,
-                activeTabId = newTab.id,
-                showBottomMenuSheet = false,
-                showDesktopMenu = false
-            )
-        }
-    }
-
-    fun closeTab(tabId: String) {
-        WebViewPool.destroyTab(tabId)
-        _uiState.update { state ->
-            val remaining = state.tabs.filterNot { it.id == tabId }
-            if (remaining.isEmpty()) {
-                val fallback = BrowserTab(
-                    id = "tab_${UUID.randomUUID().toString().take(8)}",
-                    url = "velto://start",
-                    title = "New Tab"
-                )
-                state.copy(tabs = listOf(fallback), activeTabId = fallback.id)
-            } else {
-                val nextActiveId = if (state.activeTabId == tabId) {
-                    remaining.last().id
-                } else {
-                    state.activeTabId
-                }
-                state.copy(tabs = remaining, activeTabId = nextActiveId)
-            }
-        }
-    }
-
-    fun navigateToInput(rawInput: String) {
-        val trimmed = rawInput.trim()
-        if (trimmed.isEmpty()) return
-        val resolvedUrl = resolveInputToUrl(trimmed, _uiState.value.settings.searchEngine)
-        navigateToUrl(resolvedUrl)
-    }
-
-    fun navigateToUrl(url: String, customTitle: String? = null) {
-        val cleanUrl = if (_uiState.value.settings.httpsOnlyEnabled &&
-            url.startsWith("http://", ignoreCase = true)
-        ) {
-            "https://" + url.removePrefix("http://")
-        } else {
-            url
-        }
-
-        val page = VeltoPage.fromUrl(cleanUrl, customTitle ?: formatTitleFromUrl(cleanUrl))
-        val current = _uiState.value.activeTab
-        if (current.url == page.url) {
-            _uiState.update { it.copy(showSearchOverlay = false) }
-            return
-        }
-
-        if (page is VeltoPage.Web) {
-            WebViewPool.loadUrl(current.id, page.webUrl)
-        }
-
-        _uiState.update { state ->
-            val updatedTabs = state.tabs.map { tab ->
-                if (tab.id == state.activeTabId) {
-                    tab.copy(
-                        backStack = tab.backStack + tab.url,
-                        forwardStack = emptyList(),
-                        url = page.url,
-                        title = page.title,
-                        isLoading = page is VeltoPage.Web,
-                        loadProgress = if (page is VeltoPage.Web) 10 else 100
-                    )
-                } else tab
-            }
-            state.copy(
-                tabs = updatedTabs,
-                showSearchOverlay = false,
-                showBottomMenuSheet = false,
-                showDesktopMenu = false
-            )
-        }
-
-        if (!current.isIncognito && page is VeltoPage.Web) {
-            recordHistory(page.title, page.url)
-        }
-    }
-
-    fun updateActiveWebMetadata(
-        tabId: String,
-        title: String?,
-        isLoading: Boolean,
-        currentUrl: String?,
-        progress: Int
-    ) {
-        _uiState.update { state ->
-            var changed = false
-            val updatedTabs = state.tabs.map { tab ->
-                if (tab.id == tabId) {
-                    val nextTitle = title?.takeIf { it.isNotBlank() } ?: tab.title
-                    val nextUrl = currentUrl?.takeIf { it.startsWith("http") } ?: tab.url
-                    if (tab.title != nextTitle || tab.isLoading != isLoading ||
-                        tab.url != nextUrl || tab.loadProgress != progress
-                    ) {
-                        changed = true
-                        tab.copy(
-                            title = nextTitle,
-                            isLoading = isLoading,
-                            url = nextUrl,
-                            loadProgress = progress
-                        )
-                    } else tab
-                } else tab
-            }
-            if (changed) state.copy(tabs = updatedTabs) else state
-        }
-    }
-
-    fun incrementTrackerBlocked(tabId: String) {
-        viewModelScope.launch {
-            _uiState.update { state ->
-                val nextTotal = state.totalTrackersBlocked + 1
-                repository.saveTotalTrackersBlocked(nextTotal)
-                state.copy(
-                    totalTrackersBlocked = nextTotal,
-                    tabs = state.tabs.map { tab ->
-                        if (tab.id == tabId) tab.copy(trackersBlocked = tab.trackersBlocked + 1)
-                        else tab
-                    }
-                )
-            }
-        }
-    }
-
-    fun goBack(): Boolean {
-        val active = _uiState.value.activeTab
-        if (active.url.startsWith("http") && WebViewPool.goBack(active.id)) {
-            return true
-        }
-        if (active.backStack.isEmpty()) return false
-        val previousUrl = active.backStack.last()
-        val page = VeltoPage.fromUrl(previousUrl, formatTitleFromUrl(previousUrl))
-        if (page is VeltoPage.Web) {
-            WebViewPool.loadUrl(active.id, page.webUrl)
-        }
-        _uiState.update { state ->
-            val updatedTabs = state.tabs.map { tab ->
-                if (tab.id == state.activeTabId) {
-                    tab.copy(
-                        backStack = tab.backStack.dropLast(1),
-                        forwardStack = tab.forwardStack + tab.url,
-                        url = page.url,
-                        title = page.title
-                    )
-                } else tab
-            }
-            state.copy(tabs = updatedTabs)
-        }
-        return true
-    }
-
-    fun goForward(): Boolean {
-        val active = _uiState.value.activeTab
-        if (active.url.startsWith("http") && WebViewPool.goForward(active.id)) {
-            return true
-        }
-        if (active.forwardStack.isEmpty()) return false
-        val nextUrl = active.forwardStack.last()
-        val page = VeltoPage.fromUrl(nextUrl, formatTitleFromUrl(nextUrl))
-        if (page is VeltoPage.Web) {
-            WebViewPool.loadUrl(active.id, page.webUrl)
-        }
-        _uiState.update { state ->
-            val updatedTabs = state.tabs.map { tab ->
-                if (tab.id == state.activeTabId) {
-                    tab.copy(
-                        backStack = tab.backStack + tab.url,
-                        forwardStack = tab.forwardStack.dropLast(1),
-                        url = page.url,
-                        title = page.title
-                    )
-                } else tab
-            }
-            state.copy(tabs = updatedTabs)
-        }
-        return true
-    }
-
-    fun canCurrentTabGoForward(): Boolean {
-        val active = _uiState.value.activeTab
-        return active.forwardStack.isNotEmpty() ||
-            (active.url.startsWith("http") && WebViewPool.canGoForward(active.id))
-    }
-
-    fun canCurrentTabGoBack(): Boolean {
-        val active = _uiState.value.activeTab
-        return active.backStack.isNotEmpty() ||
-            (active.url.startsWith("http") && WebViewPool.canGoBack(active.id))
-    }
-
-    fun reloadCurrentTab() {
-        val active = _uiState.value.activeTab
-        if (active.url.startsWith("http")) {
-            WebViewPool.reload(active.id)
-        }
-    }
-
-    fun goHome() {
-        val active = _uiState.value.activeTab
-        navigateToUrl(if (active.isIncognito) "velto://incognito" else "velto://start")
     }
 
     // --- Speed Dial Customization ---
 
     fun addSpeedDialShortcut(title: String, rawUrl: String) {
-        val url = resolveInputToUrl(rawUrl, _uiState.value.settings.searchEngine)
+        val trimmed = rawUrl.trim()
+        if (trimmed.isEmpty()) return
+        val url = when {
+            trimmed.startsWith("velto://", ignoreCase = true) -> trimmed.lowercase()
+            trimmed.startsWith("http://", ignoreCase = true) ||
+                trimmed.startsWith("https://", ignoreCase = true) -> trimmed
+            else -> "https://$trimmed"
+        }
         val cleanTitle = title.trim().ifBlank { formatTitleFromUrl(url) }
         val badge = cleanTitle.take(2).uppercase()
         val item = SpeedDialItem(
@@ -421,48 +153,16 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    // --- Overlays & Modals ---
-
-    fun setSearchOverlayVisible(visible: Boolean) {
-        _uiState.update { it.copy(showSearchOverlay = visible) }
-    }
-
-    fun setBottomMenuVisible(visible: Boolean) {
-        _uiState.update { it.copy(showBottomMenuSheet = visible) }
-    }
-
-    fun setDesktopMenuVisible(visible: Boolean) {
-        _uiState.update { it.copy(showDesktopMenu = visible) }
-    }
-
-    fun setAddBookmarkDialogVisible(visible: Boolean) {
-        _uiState.update { it.copy(showAddBookmarkDialog = visible) }
-    }
-
-    fun setClearHistoryDialogVisible(visible: Boolean) {
-        _uiState.update { it.copy(showClearHistoryDialog = visible) }
-    }
-
-    fun setQrScannerDialogVisible(visible: Boolean) {
-        _uiState.update { it.copy(showQrScannerDialog = visible) }
-    }
-
-    fun dismissAiSheet() {
-        aiJob?.cancel()
-        _uiState.update { it.copy(showAiSheet = false) }
-    }
-
     // --- Bookmarks ---
 
-    fun toggleCurrentBookmark() {
-        val active = _uiState.value.activeTab
+    fun toggleBookmark(title: String, url: String) {
         val existing = _uiState.value.bookmarks.firstOrNull {
-            it.url.equals(active.url, ignoreCase = true)
+            it.url.equals(url, ignoreCase = true)
         }
         if (existing != null) {
             deleteBookmark(existing.id)
         } else {
-            addBookmark(active.title, active.url, "Bookmarks Bar")
+            addBookmark(title, url, "Bookmarks Bar")
         }
     }
 
@@ -481,7 +181,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 it.url.equals(cleanUrl, ignoreCase = true)
             }
             repository.saveBookmarks(updated)
-            state.copy(bookmarks = updated, showAddBookmarkDialog = false)
+            state.copy(bookmarks = updated)
         }
         showToast("Bookmarked \"$cleanTitle\"")
     }
@@ -495,17 +195,9 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         showToast("Bookmark removed")
     }
 
-    fun selectBookmarkFolder(folder: String) {
-        _uiState.update { it.copy(selectedBookmarkFolder = folder) }
-    }
-
-    fun toggleBookmarkGridView() {
-        _uiState.update { it.copy(isBookmarkGridView = !it.isBookmarkGridView) }
-    }
-
     // --- History ---
 
-    private fun recordHistory(title: String, url: String) {
+    fun recordHistory(title: String, url: String) {
         val formatter = SimpleDateFormat("h:mm a", Locale.getDefault())
         val item = HistoryItem(
             id = "h_${UUID.randomUUID().toString().take(8)}",
@@ -553,18 +245,13 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             }
             state.copy(
                 history = updatedHistory,
-                downloads = updatedDownloads,
-                showClearHistoryDialog = false
+                downloads = updatedDownloads
             )
         }
         showToast("Selected browsing data cleared")
     }
 
     // --- Real Device Downloads via DownloadManager ---
-
-    fun setDownloadFilter(filter: DownloadFilter) {
-        _uiState.update { it.copy(downloadFilter = filter) }
-    }
 
     fun enqueueRealDownload(url: String, fileName: String, mimeType: String) {
         try {
@@ -670,7 +357,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     // --- Real Functional Extensions ---
 
-    fun toggleExtensionEnabled(id: String) {
+    fun toggleExtensionEnabled(id: String, activeTitle: String = "", activeUrl: String = "") {
         when (id) {
             "ext_adblock" -> {
                 val next = !(_uiState.value.settings.adBlockerEnabled && _uiState.value.settings.trackerShieldEnabled)
@@ -689,7 +376,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             }
             "ext_desktop_view" -> toggleDesktopSite()
             "ext_https_guard" -> toggleHttpsOnly()
-            "ext_ai_summarizer" -> summarizeCurrentPage()
+            "ext_ai_summarizer" -> summarizePage(activeTitle, activeUrl)
         }
     }
 
@@ -710,10 +397,6 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     // --- Settings ---
-
-    fun selectSettingsSection(section: SettingsSection) {
-        _uiState.update { it.copy(selectedSettingsSection = section) }
-    }
 
     fun toggleDarkMode() {
         updateSettings { it.copy(isDarkMode = !it.isDarkMode) }
@@ -780,6 +463,11 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     // --- Firebase AI Logic: Velto AI & Page Summarizer ---
 
+    fun dismissAiSheet() {
+        aiJob?.cancel()
+        _uiState.update { it.copy(showAiSheet = false) }
+    }
+
     fun askVeltoAi(query: String) {
         val trimmed = query.trim().ifEmpty { return }
         launchAiInference(
@@ -792,9 +480,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         )
     }
 
-    fun summarizeCurrentPage(customContext: String? = null) {
-        val tab = _uiState.value.activeTab
-        val pageContext = customContext ?: "Page Title: ${tab.title}\nURL: ${tab.url}"
+    fun summarizePage(pageTitle: String, pageUrl: String) {
+        val pageContext = "Page Title: ${pageTitle.ifBlank { "Current Page" }}\nURL: ${pageUrl.ifBlank { "velto://start" }}"
         launchAiInference(
             label = "Velto AI Page Summarizer",
             prompt = """
@@ -810,8 +497,6 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update {
             it.copy(
                 showAiSheet = true,
-                showSearchOverlay = false,
-                showBottomMenuSheet = false,
                 aiPromptLabel = label,
                 aiUiState = AiUiState.Loading
             )
@@ -857,25 +542,6 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 }
             }
         }
-    }
-
-    // --- Helpers ---
-
-    private fun resolveInputToUrl(input: String, engine: SearchEngine): String {
-        if (input.startsWith("velto://", ignoreCase = true)) {
-            return input.lowercase()
-        }
-        if (input.startsWith("http://", ignoreCase = true) ||
-            input.startsWith("https://", ignoreCase = true)
-        ) {
-            return input
-        }
-        val looksLikeDomain = !input.contains(" ") && input.contains(".") && input.length >= 4
-        if (looksLikeDomain) {
-            return "https://$input"
-        }
-        val encoded = URLEncoder.encode(input, "UTF-8")
-        return engine.searchUrlTemplate.replace("%s", encoded)
     }
 
     private fun formatTitleFromUrl(url: String): String {

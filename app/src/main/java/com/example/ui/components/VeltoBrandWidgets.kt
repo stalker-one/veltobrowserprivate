@@ -55,6 +55,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -183,10 +184,10 @@ fun AddBookmarkDialog(
     onDismiss: () -> Unit,
     onConfirm: (title: String, url: String, folder: String) -> Unit
 ) {
-    var title by remember { mutableStateOf(initialTitle) }
-    var url by remember { mutableStateOf(initialUrl) }
+    var title by rememberSaveable(initialTitle) { mutableStateOf(initialTitle) }
+    var url by rememberSaveable(initialUrl) { mutableStateOf(initialUrl) }
     val folders = listOf("Bookmarks Bar", "Development", "Reading List", "Work & Design")
-    var selectedFolder by remember { mutableStateOf(folders.first()) }
+    var selectedFolder by rememberSaveable { mutableStateOf(folders.first()) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -254,10 +255,10 @@ fun ClearBrowsingDataDialog(
     onDismiss: () -> Unit,
     onConfirm: (history: Boolean, cookies: Boolean, cache: Boolean, downloads: Boolean) -> Unit
 ) {
-    var clearHistory by remember { mutableStateOf(true) }
-    var clearCookies by remember { mutableStateOf(true) }
-    var clearCache by remember { mutableStateOf(true) }
-    var clearDownloads by remember { mutableStateOf(false) }
+    var clearHistory by rememberSaveable { mutableStateOf(true) }
+    var clearCookies by rememberSaveable { mutableStateOf(true) }
+    var clearCache by rememberSaveable { mutableStateOf(true) }
+    var clearDownloads by rememberSaveable { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -385,7 +386,7 @@ fun VeltoAiSheet(
     onSummarizePage: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var followUpInput by remember { mutableStateOf("") }
+    var followUpInput by rememberSaveable { mutableStateOf("") }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,

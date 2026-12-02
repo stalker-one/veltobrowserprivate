@@ -44,6 +44,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -84,9 +85,9 @@ fun StartPageScreen(
     onRemoveSpeedDial: (id: String) -> Unit,
     onShowToast: (String) -> Unit
 ) {
-    var searchQuery by remember { mutableStateOf("") }
-    var showAddShortcutDialog by remember { mutableStateOf(false) }
-    var editShortcutsMode by remember { mutableStateOf(false) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var showAddShortcutDialog by rememberSaveable { mutableStateOf(false) }
+    var editShortcutsMode by rememberSaveable { mutableStateOf(false) }
     val wallpaperIndex = uiState.settings.wallpaperIndex
 
     val voiceController = rememberVoiceSearchController(
@@ -118,18 +119,20 @@ fun StartPageScreen(
                 )
             }
             else -> {
+                val bgSurface = MaterialTheme.colorScheme.background
+                val bgGradient = remember(bgSurface) {
+                    Brush.verticalGradient(
+                        listOf(
+                            VeltoBlue.copy(alpha = 0.08f),
+                            VeltoCyan.copy(alpha = 0.04f),
+                            bgSurface
+                        )
+                    )
+                }
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(
-                                    VeltoBlue.copy(alpha = 0.08f),
-                                    VeltoCyan.copy(alpha = 0.04f),
-                                    MaterialTheme.colorScheme.background
-                                )
-                            )
-                        )
+                        .background(bgGradient)
                 )
             }
         }
@@ -488,8 +491,8 @@ private fun AddSpeedDialDialog(
     onDismiss: () -> Unit,
     onConfirm: (title: String, url: String) -> Unit
 ) {
-    var title by remember { mutableStateOf("") }
-    var url by remember { mutableStateOf("") }
+    var title by rememberSaveable { mutableStateOf("") }
+    var url by rememberSaveable { mutableStateOf("") }
 
     AlertDialog(
         onDismissRequest = onDismiss,

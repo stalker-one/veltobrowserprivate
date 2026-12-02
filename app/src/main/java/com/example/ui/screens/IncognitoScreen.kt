@@ -35,7 +35,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,14 +52,13 @@ import com.example.ui.theme.IncognitoBackground
 import com.example.ui.theme.IncognitoBorder
 import com.example.ui.theme.IncognitoSurface
 import com.example.ui.theme.ShieldEmerald
-import com.example.viewmodel.BrowserUiState
 
 @Composable
 fun IncognitoScreen(
-    uiState: BrowserUiState,
+    trackersBlocked: Int,
     onPrivateSearch: (String) -> Unit
 ) {
-    var query by remember { mutableStateOf("") }
+    var query by rememberSaveable { mutableStateOf("") }
 
     Box(
         modifier = Modifier
@@ -186,7 +185,7 @@ fun IncognitoScreen(
                             }
                         }
                         Text(
-                            text = "${uiState.activeTab.trackersBlocked} blocked",
+                            text = "$trackersBlocked blocked",
                             style = MaterialTheme.typography.labelLarge,
                             color = ShieldEmerald,
                             fontWeight = FontWeight.Bold

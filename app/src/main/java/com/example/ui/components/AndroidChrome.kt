@@ -76,6 +76,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -92,6 +93,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.browser.rememberVoiceSearchController
+import com.example.model.BrowserTab
 import com.example.ui.theme.DangerRose
 import com.example.ui.theme.IncognitoAccent
 import com.example.ui.theme.ShieldEmerald
@@ -102,6 +104,11 @@ import com.example.viewmodel.BrowserUiState
 
 @Composable
 fun AndroidBrowserShell(
+    activeTab: BrowserTab,
+    tabCount: Int,
+    isBookmarked: Boolean,
+    showSearchOverlay: Boolean,
+    showBottomMenuSheet: Boolean,
     uiState: BrowserUiState,
     isFramed: Boolean,
     canGoBack: Boolean,
@@ -127,9 +134,8 @@ fun AndroidBrowserShell(
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
-    val activeTab = uiState.activeTab
     val isBottomAddress = uiState.settings.isBottomAddressBar
-    var autoStartVoice by remember { mutableStateOf(false) }
+    var autoStartVoice by rememberSaveable { mutableStateOf(false) }
 
     val shellContent: @Composable () -> Unit = {
         Box(
@@ -149,7 +155,7 @@ fun AndroidBrowserShell(
                         url = activeTab.url,
                         isIncognito = activeTab.isIncognito,
                         trackersBlocked = activeTab.trackersBlocked,
-                        isBookmarked = uiState.isCurrentPageBookmarked,
+                        isBookmarked = isBookmarked,
                         applyStatusBarInsets = !isFramed,
                         showSidebarButton = true,
                         onOpenSidebar = onOpenSidebar,
@@ -189,7 +195,7 @@ fun AndroidBrowserShell(
                         url = activeTab.url,
                         isIncognito = activeTab.isIncognito,
                         trackersBlocked = activeTab.trackersBlocked,
-                        isBookmarked = uiState.isCurrentPageBookmarked,
+                        isBookmarked = isBookmarked,
                         applyStatusBarInsets = false,
                         showSidebarButton = false,
                         onOpenSidebar = onOpenSidebar,
@@ -210,7 +216,7 @@ fun AndroidBrowserShell(
                 AndroidBottomNavBar(
                     canGoBack = canGoBack,
                     canGoForward = canGoForward,
-                    tabCount = uiState.tabs.size,
+                    tabCount = tabCount,
                     isIncognito = activeTab.isIncognito,
                     isTabsPage = activeTab.url == "velto://tabs",
                     applyNavBarInsets = !isFramed,
@@ -224,7 +230,7 @@ fun AndroidBrowserShell(
 
             // Tap-to-Search Overlay
             AnimatedVisibility(
-                visible = uiState.showSearchOverlay,
+                visible = showSearchOverlay,
                 enter = fadeIn(),
                 exit = fadeOut()
             ) {
@@ -280,7 +286,7 @@ fun AndroidBrowserShell(
     }
 
     // Material You Bottom Sheet Menu
-    if (uiState.showBottomMenuSheet) {
+    if (showBottomMenuSheet) {
         AndroidBottomSheetMenu(
             uiState = uiState,
             onDismiss = { onOpenBottomMenu(false) },
@@ -674,7 +680,7 @@ private fun TapToSearchOverlay(
     onShowToast: (String) -> Unit,
     onOpenQrScanner: () -> Unit
 ) {
-    var query by remember(initialQuery) { mutableStateOf(initialQuery) }
+    var query by rememberSaveable(initialQuery) { mutableStateOf(initialQuery) }
 
     val voiceController = rememberVoiceSearchController(
         onPartialResult = { partial -> query = partial },
@@ -855,7 +861,11 @@ private fun TapToSearchOverlay(
                 )
             } else {
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(matchingItems) { (title, url) ->
+                    items(
+                        items = matchingItems,
+                        key = { it.second },
+                        contentType = { "search_suggestion" }
+                    ) { (title, url) ->
                         Surface(
                             shape = RoundedCornerShape(12.dp),
                             color = MaterialTheme.colorScheme.surface,

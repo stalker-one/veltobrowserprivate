@@ -65,6 +65,7 @@ import com.example.viewmodel.BrowserUiState
 fun SettingsScreen(
     uiState: BrowserUiState,
     isDesktopMode: Boolean,
+    selectedSection: SettingsSection,
     onSelectSection: (SettingsSection) -> Unit,
     onToggleDarkMode: () -> Unit,
     onToggleBookmarksBar: () -> Unit,
@@ -106,7 +107,7 @@ fun SettingsScreen(
                         modifier = Modifier.padding(bottom = 8.dp)
                     )
                     SettingsSection.entries.forEach { section ->
-                        val selected = uiState.selectedSettingsSection == section
+                        val selected = selectedSection == section
                         val icon = when (section) {
                             SettingsSection.APPEARANCE -> Icons.Filled.Palette
                             SettingsSection.PRIVACY -> Icons.Filled.Shield
@@ -155,7 +156,7 @@ fun SettingsScreen(
         ) {
             val showAll = !isDesktopMode
 
-            if (showAll || uiState.selectedSettingsSection == SettingsSection.APPEARANCE) {
+            if (showAll || selectedSection == SettingsSection.APPEARANCE) {
                 item {
                     SettingsGroupCard(
                         title = "Appearance & Themes",
@@ -216,7 +217,7 @@ fun SettingsScreen(
                 }
             }
 
-            if (showAll || uiState.selectedSettingsSection == SettingsSection.PRIVACY) {
+            if (showAll || selectedSection == SettingsSection.PRIVACY) {
                 item {
                     SettingsGroupCard(
                         title = "Privacy & Velto Shield",
@@ -249,7 +250,7 @@ fun SettingsScreen(
                 }
             }
 
-            if (showAll || uiState.selectedSettingsSection == SettingsSection.SEARCH) {
+            if (showAll || selectedSection == SettingsSection.SEARCH) {
                 item {
                     SettingsGroupCard(
                         title = "Search Engine",
@@ -277,7 +278,7 @@ fun SettingsScreen(
                 }
             }
 
-            if (showAll || uiState.selectedSettingsSection == SettingsSection.DOWNLOADS) {
+            if (showAll || selectedSection == SettingsSection.DOWNLOADS) {
                 item {
                     SettingsGroupCard(
                         title = "Downloads",
@@ -302,7 +303,7 @@ fun SettingsScreen(
                 }
             }
 
-            if (showAll || uiState.selectedSettingsSection == SettingsSection.UPDATES) {
+            if (showAll || selectedSection == SettingsSection.UPDATES) {
                 item {
                     SettingsGroupCard(
                         title = "App Updates & Local APK",

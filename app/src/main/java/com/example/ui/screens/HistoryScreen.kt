@@ -37,6 +37,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,7 +58,7 @@ fun HistoryScreen(
     onRemoveItem: (String) -> Unit,
     onOpenClearDialog: () -> Unit
 ) {
-    var searchQuery by remember { mutableStateOf("") }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
 
     val filtered = remember(uiState.history, searchQuery) {
         uiState.history.filter { item ->
@@ -158,7 +159,7 @@ fun HistoryScreen(
                     modifier = Modifier.fillMaxSize()
                 ) {
                     grouped.forEach { (group, itemsInGroup) ->
-                        item(key = "header_${group.name}") {
+                        item(key = "header_${group.name}", contentType = "history_header") {
                             Text(
                                 text = group.label,
                                 style = MaterialTheme.typography.titleSmall,
@@ -167,7 +168,7 @@ fun HistoryScreen(
                                 modifier = Modifier.padding(top = 6.dp, bottom = 2.dp)
                             )
                         }
-                        items(itemsInGroup, key = { it.id }) { item ->
+                        items(itemsInGroup, key = { it.id }, contentType = { "history_item" }) { item ->
                             HistoryRowCard(
                                 item = item,
                                 onOpen = { onOpenUrl(item.url, item.title) },

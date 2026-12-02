@@ -18,7 +18,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -60,7 +61,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -85,6 +86,10 @@ import com.example.viewmodel.BrowserUiState
 
 @Composable
 fun DesktopBrowserShell(
+    tabs: List<BrowserTab>,
+    activeTab: BrowserTab,
+    isBookmarked: Boolean,
+    showDesktopMenu: Boolean,
     uiState: BrowserUiState,
     canGoBack: Boolean,
     canGoForward: Boolean,
@@ -107,8 +112,7 @@ fun DesktopBrowserShell(
     onSummarizeAi: () -> Unit,
     content: @Composable () -> Unit
 ) {
-    val activeTab = uiState.activeTab
-    var omniboxText by remember(activeTab.id, activeTab.url) { mutableStateOf(activeTab.url) }
+    var omniboxText by rememberSaveable(activeTab.id, activeTab.url) { mutableStateOf(activeTab.url) }
 
     LaunchedEffect(activeTab.url) {
         omniboxText = activeTab.url
@@ -126,8 +130,8 @@ fun DesktopBrowserShell(
     ) {
         // 1. Desktop Tab Strip + Window Dots
         DesktopTabStrip(
-            tabs = uiState.tabs,
-            activeTabId = uiState.activeTabId,
+            tabs = tabs,
+            activeTabId = activeTab.id,
             onSelectTab = onSelectTab,
             onCloseTab = onCloseTab,
             onNewTab = { onNewTab(false) }
@@ -258,9 +262,9 @@ fun DesktopBrowserShell(
                         modifier = Modifier.size(28.dp).testTag("desktop_bookmark_star")
                     ) {
                         Icon(
-                            imageVector = if (uiState.isCurrentPageBookmarked) Icons.Filled.Star else Icons.Outlined.StarOutline,
+                            imageVector = if (isBookmarked) Icons.Filled.Star else Icons.Outlined.StarOutline,
                             contentDescription = "Bookmark this page",
-                            tint = if (uiState.isCurrentPageBookmarked) WarningAmber else MaterialTheme.colorScheme.onSurfaceVariant,
+                            tint = if (isBookmarked) WarningAmber else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(17.dp)
                         )
                     }
@@ -343,7 +347,7 @@ fun DesktopBrowserShell(
                         Icon(Icons.Filled.MoreVert, contentDescription = "Browser Menu", modifier = Modifier.size(18.dp))
                     }
                     DropdownMenu(
-                        expanded = uiState.showDesktopMenu,
+                        expanded = showDesktopMenu,
                         onDismissRequest = { onToggleDesktopMenu(false) }
                     ) {
                         DropdownMenuItem(
@@ -469,14 +473,16 @@ private fun DesktopTabStrip(
         Spacer(Modifier.width(12.dp))
 
         // Open Tabs Row
-        Row(
+        LazyRow(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .weight(1f)
-                .horizontalScroll(rememberScrollState())
+            modifier = Modifier.weight(1f)
         ) {
-            tabs.forEach { tab ->
+            items(
+                items = tabs,
+                key = { it.id },
+                contentType = { "desktop_tab" }
+            ) { tab ->
                 val isSelected = tab.id == activeTabId
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -526,11 +532,13 @@ private fun DesktopTabStrip(
                 }
             }
 
-            IconButton(
-                onClick = onNewTab,
-                modifier = Modifier.size(30.dp).testTag("desktop_new_tab_button")
-            ) {
-                Icon(Icons.Filled.Add, contentDescription = "New Tab", modifier = Modifier.size(16.dp))
+            item(key = "desktop_new_tab_btn", contentType = "new_tab_button") {
+                IconButton(
+                    onClick = onNewTab,
+                    modifier = Modifier.size(30.dp).testTag("desktop_new_tab_button")
+                ) {
+                    Icon(Icons.Filled.Add, contentDescription = "New Tab", modifier = Modifier.size(16.dp))
+                }
             }
         }
     }
@@ -541,16 +549,19 @@ private fun DesktopBookmarksBar(
     bookmarks: List<BookmarkItem>,
     onOpenBookmark: (String) -> Unit
 ) {
-    Row(
+    LazyRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier
             .fillMaxWidth()
             .background(MaterialTheme.colorScheme.surface)
-            .horizontalScroll(rememberScrollState())
             .padding(horizontal = 12.dp, vertical = 5.dp)
     ) {
-        bookmarks.forEach { bm ->
+        items(
+            items = bookmarks,
+            key = { it.id },
+            contentType = { "bookmark_bar_pill" }
+        ) { bm ->
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier

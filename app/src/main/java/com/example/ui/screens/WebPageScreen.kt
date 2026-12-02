@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.os.Bundle
 import android.view.ViewGroup
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,6 +15,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.rememberUpdatedState
@@ -33,9 +35,11 @@ fun WebPageScreen(
     isIncognito: Boolean,
     isDesktopSite: Boolean,
     zoomPercent: Int,
-    loadProgress: Int,
+    savedBundle: Bundle?,
+    progressProvider: () -> Int,
     adBlockEnabled: Boolean,
     darkReaderEnabled: Boolean,
+    onSaveWebBundle: (Bundle) -> Unit,
     onMetadataUpdate: (title: String?, isLoading: Boolean, currentUrl: String?, progress: Int) -> Unit,
     onTrackerBlocked: () -> Unit,
     onStartDownload: (url: String, fileName: String, mimeType: String) -> Unit,
@@ -46,18 +50,19 @@ fun WebPageScreen(
     val latestMetadataCallback by rememberUpdatedState(onMetadataUpdate)
     val latestTrackerCallback by rememberUpdatedState(onTrackerBlocked)
     val latestDownloadCallback by rememberUpdatedState(onStartDownload)
+    val latestSaveBundle by rememberUpdatedState(onSaveWebBundle)
+
+    DisposableEffect(tabId) {
+        onDispose {
+            WebViewPool.saveTabState(tabId)?.let { bundle ->
+                latestSaveBundle(bundle)
+            }
+        }
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
-            if (loadProgress in 1..99) {
-                LinearProgressIndicator(
-                    progress = { loadProgress / 100f },
-                    color = VeltoBlue,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(3.dp)
-                )
-            }
+            WebLoadProgressBar(progressProvider = progressProvider)
 
             key(tabId) {
                 AndroidView(
@@ -66,6 +71,7 @@ fun WebPageScreen(
                             context = context,
                             tabId = tabId,
                             initialUrl = url,
+                            savedBundle = savedBundle,
                             isIncognito = isIncognito,
                             isDesktopSite = isDesktopSite,
                             zoomPercent = zoomPercent,
@@ -87,7 +93,7 @@ fun WebPageScreen(
                         webView
                     },
                     update = { webView ->
-                        WebViewPool.applySettings(
+                        WebViewPool.applySettingsIfChanged(
                             webView = webView,
                             isDesktopSite = isDesktopSite,
                             zoomPercent = zoomPercent,
@@ -109,6 +115,22 @@ fun WebPageScreen(
                 .align(Alignment.BottomEnd)
                 .padding(16.dp)
                 .testTag("web_ai_summarize_fab")
+        )
+    }
+}
+
+@Composable
+private fun WebLoadProgressBar(
+    progressProvider: () -> Int
+) {
+    val loadProgress = progressProvider()
+    if (loadProgress in 1..99) {
+        LinearProgressIndicator(
+            progress = { loadProgress / 100f },
+            color = VeltoBlue,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(3.dp)
         )
     }
 }

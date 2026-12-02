@@ -34,6 +34,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,7 +57,7 @@ fun ExtensionsScreen(
     onToggleExtension: (String) -> Unit,
     onLaunchAiSummarizer: () -> Unit
 ) {
-    var searchQuery by remember { mutableStateOf("") }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
 
     val filtered = remember(uiState.extensions, searchQuery) {
         uiState.extensions.filter { ext ->
@@ -130,7 +131,7 @@ fun ExtensionsScreen(
                 )
             }
 
-            items(filtered, key = { it.id }) { ext ->
+            items(filtered, key = { it.id }, contentType = { "extension_card" }) { ext ->
                 ExtensionCard(
                     item = ext,
                     totalTrackersBlocked = uiState.totalTrackersBlocked,

@@ -47,6 +47,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -73,6 +74,10 @@ private data class DrawerPageEntry(
 
 @Composable
 fun VeltoSidebarDrawerContent(
+    activeUrl: String,
+    isIncognito: Boolean,
+    tabCount: Int,
+    platformMode: PlatformMode,
     uiState: BrowserUiState,
     onCloseDrawer: () -> Unit,
     onNavigatePage: (String) -> Unit,
@@ -80,22 +85,23 @@ fun VeltoSidebarDrawerContent(
     onToggleDarkMode: () -> Unit,
     onToggleBottomAddressBar: () -> Unit
 ) {
-    val activeUrl = uiState.activeTab.url
-    val pages = listOf(
-        DrawerPageEntry("Start Page", "velto://start", Icons.Filled.Home),
-        DrawerPageEntry("Tabs Switcher", "velto://tabs", Icons.Filled.Tab, "${uiState.tabs.size}"),
-        DrawerPageEntry("Incognito Mode", "velto://incognito", Icons.Outlined.VisibilityOff),
-        DrawerPageEntry("Bookmarks", "velto://bookmarks", Icons.Filled.Bookmark, "${uiState.bookmarks.size}"),
-        DrawerPageEntry("History", "velto://history", Icons.Outlined.History),
-        DrawerPageEntry(
-            "Downloads",
-            "velto://downloads",
-            Icons.Filled.Download,
-            if (uiState.activeDownloadCount > 0) "${uiState.activeDownloadCount} active" else null
-        ),
-        DrawerPageEntry("Extensions", "velto://extensions", Icons.Filled.Extension, "${uiState.enabledExtensionCount}"),
-        DrawerPageEntry("Settings", "velto://settings", Icons.Filled.Settings)
-    )
+    val pages = remember(tabCount, uiState.bookmarks.size, uiState.activeDownloadCount, uiState.enabledExtensionCount) {
+        listOf(
+            DrawerPageEntry("Start Page", "velto://start", Icons.Filled.Home),
+            DrawerPageEntry("Tabs Switcher", "velto://tabs", Icons.Filled.Tab, "$tabCount"),
+            DrawerPageEntry("Incognito Mode", "velto://incognito", Icons.Outlined.VisibilityOff),
+            DrawerPageEntry("Bookmarks", "velto://bookmarks", Icons.Filled.Bookmark, "${uiState.bookmarks.size}"),
+            DrawerPageEntry("History", "velto://history", Icons.Outlined.History),
+            DrawerPageEntry(
+                "Downloads",
+                "velto://downloads",
+                Icons.Filled.Download,
+                if (uiState.activeDownloadCount > 0) "${uiState.activeDownloadCount} active" else null
+            ),
+            DrawerPageEntry("Extensions", "velto://extensions", Icons.Filled.Extension, "${uiState.enabledExtensionCount}"),
+            DrawerPageEntry("Settings", "velto://settings", Icons.Filled.Settings)
+        )
+    }
 
     ModalDrawerSheet(
         drawerContainerColor = MaterialTheme.colorScheme.surface,
@@ -118,7 +124,7 @@ fun VeltoSidebarDrawerContent(
             ) {
                 VeltoCompassLogo(
                     size = 32.dp,
-                    isIncognito = uiState.activeTab.isIncognito
+                    isIncognito = isIncognito
                 )
                 Spacer(Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
@@ -227,7 +233,7 @@ fun VeltoSidebarDrawerContent(
 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 PlatformMode.entries.forEach { mode ->
-                    val selected = uiState.platformMode == mode
+                    val selected = platformMode == mode
                     val icon = when (mode) {
                         PlatformMode.ANDROID_FULLSCREEN -> Icons.Filled.Fullscreen
                         PlatformMode.ANDROID_APP -> Icons.Filled.PhoneAndroid
@@ -296,7 +302,7 @@ fun VeltoSidebarDrawerContent(
                 Switch(checked = uiState.settings.isDarkMode, onCheckedChange = { onToggleDarkMode() })
             }
 
-            if (uiState.platformMode != PlatformMode.DESKTOP_UI) {
+            if (platformMode != PlatformMode.DESKTOP_UI) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier

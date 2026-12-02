@@ -56,12 +56,13 @@ import java.util.Locale
 @Composable
 fun DownloadsScreen(
     uiState: BrowserUiState,
+    selectedFilter: DownloadFilter,
     onSelectFilter: (DownloadFilter) -> Unit,
     onDeleteDownload: (String) -> Unit,
     onOpenSystemDownloads: () -> Unit
 ) {
-    val filtered = remember(uiState.downloads, uiState.downloadFilter) {
-        when (uiState.downloadFilter) {
+    val filtered = remember(uiState.downloads, selectedFilter) {
+        when (selectedFilter) {
             DownloadFilter.ALL -> uiState.downloads
             DownloadFilter.ACTIVE -> uiState.downloads.filter {
                 it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.PAUSED
@@ -122,7 +123,7 @@ fun DownloadsScreen(
             // Filter Tabs
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 DownloadFilter.entries.forEach { filter ->
-                    val selected = uiState.downloadFilter == filter
+                    val selected = selectedFilter == filter
                     Text(
                         text = filter.label,
                         style = MaterialTheme.typography.labelLarge,
@@ -172,7 +173,7 @@ fun DownloadsScreen(
                     contentPadding = PaddingValues(bottom = 16.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    items(filtered, key = { it.id }) { item ->
+                    items(filtered, key = { it.id }, contentType = { "download_card" }) { item ->
                         DownloadCard(
                             item = item,
                             onOpenSystemDownloads = onOpenSystemDownloads,

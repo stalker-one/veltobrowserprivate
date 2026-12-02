@@ -48,11 +48,11 @@ import com.example.ui.theme.IncognitoAccent
 import com.example.ui.theme.ShieldEmerald
 import com.example.ui.theme.VeltoBlue
 import com.example.ui.theme.VeltoCyan
-import com.example.viewmodel.BrowserUiState
 
 @Composable
 fun TabSwitcherScreen(
-    uiState: BrowserUiState,
+    tabs: List<BrowserTab>,
+    activeTabId: String,
     onSelectTab: (String) -> Unit,
     onCloseTab: (String) -> Unit,
     onNewStandardTab: () -> Unit,
@@ -75,7 +75,7 @@ fun TabSwitcherScreen(
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "${uiState.tabs.size} open tabs · Velto Shield active",
+                    text = "${tabs.size} open tabs · Velto Shield active",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -106,10 +106,10 @@ fun TabSwitcherScreen(
             contentPadding = PaddingValues(bottom = 16.dp),
             modifier = Modifier.weight(1f)
         ) {
-            items(uiState.tabs, key = { it.id }) { tab ->
+            items(tabs, key = { it.id }, contentType = { "tab_card" }) { tab ->
                 VisualTabCard(
                     tab = tab,
-                    isActive = tab.id == uiState.activeTabId,
+                    isActive = tab.id == activeTabId,
                     onClick = { onSelectTab(tab.id) },
                     onClose = { onCloseTab(tab.id) }
                 )

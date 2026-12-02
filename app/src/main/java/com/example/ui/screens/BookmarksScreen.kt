@@ -43,6 +43,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -60,6 +61,8 @@ import com.example.viewmodel.BrowserUiState
 fun BookmarksScreen(
     uiState: BrowserUiState,
     isDesktopMode: Boolean,
+    selectedFolder: String,
+    isGridView: Boolean,
     onSelectFolder: (String) -> Unit,
     onToggleGridView: () -> Unit,
     onOpenAddDialog: () -> Unit,
@@ -73,12 +76,12 @@ fun BookmarksScreen(
         "Reading List",
         "Work & Design"
     )
-    var searchQuery by remember { mutableStateOf("") }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
 
-    val filtered = remember(uiState.bookmarks, uiState.selectedBookmarkFolder, searchQuery) {
+    val filtered = remember(uiState.bookmarks, selectedFolder, searchQuery) {
         uiState.bookmarks.filter { item ->
-            val matchesFolder = uiState.selectedBookmarkFolder == "All Bookmarks" ||
-                item.folder == uiState.selectedBookmarkFolder
+            val matchesFolder = selectedFolder == "All Bookmarks" ||
+                item.folder == selectedFolder
             val matchesSearch = searchQuery.isBlank() ||
                 item.title.contains(searchQuery, ignoreCase = true) ||
                 item.url.contains(searchQuery, ignoreCase = true)
@@ -107,7 +110,7 @@ fun BookmarksScreen(
                         modifier = Modifier.padding(bottom = 6.dp)
                     )
                     folders.forEach { folder ->
-                        val selected = uiState.selectedBookmarkFolder == folder
+                        val selected = selectedFolder == folder
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
@@ -157,7 +160,7 @@ fun BookmarksScreen(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "${filtered.size} saved in ${uiState.selectedBookmarkFolder}",
+                        text = "${filtered.size} saved in $selectedFolder",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -169,7 +172,7 @@ fun BookmarksScreen(
                         modifier = Modifier.testTag("bookmarks_view_toggle")
                     ) {
                         Icon(
-                            imageVector = if (uiState.isBookmarkGridView) Icons.AutoMirrored.Filled.ViewList else Icons.Filled.GridView,
+                            imageVector = if (isGridView) Icons.AutoMirrored.Filled.ViewList else Icons.Filled.GridView,
                             contentDescription = "Toggle Grid or List view"
                         )
                     }
@@ -208,7 +211,7 @@ fun BookmarksScreen(
                         .horizontalScroll(rememberScrollState())
                 ) {
                     folders.forEach { folder ->
-                        val selected = uiState.selectedBookmarkFolder == folder
+                        val selected = selectedFolder == folder
                         Text(
                             text = folder,
                             style = MaterialTheme.typography.labelMedium,
@@ -239,7 +242,7 @@ fun BookmarksScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-            } else if (uiState.isBookmarkGridView) {
+            } else if (isGridView) {
                 LazyVerticalGrid(
                     columns = GridCells.Adaptive(minSize = 160.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -247,7 +250,7 @@ fun BookmarksScreen(
                     contentPadding = PaddingValues(bottom = 16.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    items(filtered, key = { it.id }) { bm ->
+                    items(filtered, key = { it.id }, contentType = { "bookmark_card" }) { bm ->
                         BookmarkCard(
                             item = bm,
                             onOpen = { onOpenBookmark(bm.url, bm.title) },
@@ -261,7 +264,7 @@ fun BookmarksScreen(
                     contentPadding = PaddingValues(bottom = 16.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    items(filtered, key = { it.id }) { bm ->
+                    items(filtered, key = { it.id }, contentType = { "bookmark_card" }) { bm ->
                         BookmarkCard(
                             item = bm,
                             onOpen = { onOpenBookmark(bm.url, bm.title) },

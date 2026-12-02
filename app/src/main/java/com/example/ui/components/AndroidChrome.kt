@@ -103,6 +103,7 @@ import com.example.viewmodel.BrowserUiState
 fun AndroidBrowserShell(
     uiState: BrowserUiState,
     isFramed: Boolean,
+    onOpenSidebar: () -> Unit,
     onNavigateUrl: (String) -> Unit,
     onNavigateInput: (String) -> Unit,
     onBack: () -> Unit,
@@ -138,22 +139,26 @@ fun AndroidBrowserShell(
                     SimulatedAndroidStatusBar(isIncognito = activeTab.isIncognito)
                 }
 
-                // Quick Page Inspector Strip
-                QuickPageInspectorStrip(
-                    currentUrl = activeTab.url,
-                    onSelectPage = onNavigateUrl
-                )
-
-                // Top Address Bar (when Bottom Address Bar toggle is OFF)
+                // Top Address Bar (when Bottom Address Bar toggle is OFF) or sleek Sidebar Header (when Bottom Address Bar is ON)
                 if (!isBottomAddress) {
                     AndroidAddressBar(
                         url = activeTab.url,
                         isIncognito = activeTab.isIncognito,
                         trackersBlocked = activeTab.trackersBlocked,
                         isBookmarked = uiState.isCurrentPageBookmarked,
+                        applyStatusBarInsets = !isFramed,
+                        showSidebarButton = true,
+                        onOpenSidebar = onOpenSidebar,
                         onTapOmnibox = { onOpenSearchOverlay(true) },
                         onToggleBookmark = onToggleBookmark,
                         onReload = onReload
+                    )
+                } else {
+                    AndroidTopSidebarHeader(
+                        isIncognito = activeTab.isIncognito,
+                        trackersBlocked = activeTab.trackersBlocked,
+                        applyStatusBarInsets = !isFramed,
+                        onOpenSidebar = onOpenSidebar
                     )
                 }
 
@@ -174,6 +179,9 @@ fun AndroidBrowserShell(
                         isIncognito = activeTab.isIncognito,
                         trackersBlocked = activeTab.trackersBlocked,
                         isBookmarked = uiState.isCurrentPageBookmarked,
+                        applyStatusBarInsets = false,
+                        showSidebarButton = false,
+                        onOpenSidebar = onOpenSidebar,
                         onTapOmnibox = { onOpenSearchOverlay(true) },
                         onToggleBookmark = onToggleBookmark,
                         onReload = onReload
@@ -222,6 +230,7 @@ fun AndroidBrowserShell(
             contentAlignment = Alignment.Center,
             modifier = Modifier
                 .fillMaxSize()
+                .statusBarsPadding()
                 .navigationBarsPadding()
                 .padding(vertical = 8.dp, horizontal = 12.dp)
         ) {
@@ -319,47 +328,66 @@ private fun SimulatedAndroidStatusBar(isIncognito: Boolean) {
 }
 
 @Composable
-private fun QuickPageInspectorStrip(
-    currentUrl: String,
-    onSelectPage: (String) -> Unit
+private fun AndroidTopSidebarHeader(
+    isIncognito: Boolean,
+    trackersBlocked: Int,
+    applyStatusBarInsets: Boolean,
+    onOpenSidebar: () -> Unit
 ) {
-    val pages = listOf(
-        "Start" to "velto://start",
-        "Tabs" to "velto://tabs",
-        "Incognito" to "velto://incognito",
-        "Bookmarks" to "velto://bookmarks",
-        "History" to "velto://history",
-        "Downloads" to "velto://downloads",
-        "Extensions" to "velto://extensions",
-        "Settings" to "velto://settings"
-    )
-
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.92f))
-            .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 12.dp, vertical = 6.dp)
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 1.dp,
+        modifier = Modifier.fillMaxWidth()
     ) {
-        pages.forEach { (label, url) ->
-            val selected = currentUrl.equals(url, ignoreCase = true)
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(if (applyStatusBarInsets) Modifier.statusBarsPadding() else Modifier)
+                .padding(horizontal = 8.dp, vertical = 4.dp)
+        ) {
+            IconButton(
+                onClick = onOpenSidebar,
                 modifier = Modifier
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(
-                        if (selected) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.surfaceVariant
-                    )
-                    .clickable { onSelectPage(url) }
-                    .padding(horizontal = 10.dp, vertical = 5.dp)
-                    .testTag("inspector_${label.lowercase()}")
+                    .minimumInteractiveComponentSize()
+                    .testTag("android_sidebar_menu_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Menu,
+                    contentDescription = "Open sidebar menu",
+                    tint = MaterialTheme.colorScheme.onSurface
+                )
+            }
+            VeltoCompassLogo(size = 20.dp, isIncognito = isIncognito)
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = if (isIncognito) "Velto Incognito" else "Velto-Browser",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f)
             )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(ShieldEmerald.copy(alpha = 0.14f))
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Shield,
+                    contentDescription = "Velto Shield",
+                    tint = ShieldEmerald,
+                    modifier = Modifier.size(13.dp)
+                )
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    text = "$trackersBlocked",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = ShieldEmerald,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            Spacer(Modifier.width(6.dp))
         }
     }
 }
@@ -370,6 +398,9 @@ private fun AndroidAddressBar(
     isIncognito: Boolean,
     trackersBlocked: Int,
     isBookmarked: Boolean,
+    applyStatusBarInsets: Boolean,
+    showSidebarButton: Boolean,
+    onOpenSidebar: () -> Unit,
     onTapOmnibox: () -> Unit,
     onToggleBookmark: () -> Unit,
     onReload: () -> Unit
@@ -383,8 +414,24 @@ private fun AndroidAddressBar(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 7.dp)
+                .then(if (applyStatusBarInsets) Modifier.statusBarsPadding() else Modifier)
+                .padding(start = if (showSidebarButton) 4.dp else 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp)
         ) {
+            if (showSidebarButton) {
+                IconButton(
+                    onClick = onOpenSidebar,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("android_sidebar_menu_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Menu,
+                        contentDescription = "Open sidebar menu",
+                        tint = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier

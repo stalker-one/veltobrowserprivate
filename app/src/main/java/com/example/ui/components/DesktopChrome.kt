@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -34,6 +35,7 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Remove
@@ -84,6 +86,7 @@ import com.example.viewmodel.BrowserUiState
 @Composable
 fun DesktopBrowserShell(
     uiState: BrowserUiState,
+    onOpenSidebar: () -> Unit,
     onSelectTab: (String) -> Unit,
     onCloseTab: (String) -> Unit,
     onNewTab: (Boolean) -> Unit,
@@ -112,20 +115,20 @@ fun DesktopBrowserShell(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .statusBarsPadding()
             .navigationBarsPadding()
-            .padding(horizontal = 8.dp, vertical = 6.dp)
+            .padding(horizontal = 6.dp, vertical = 4.dp)
             .clip(RoundedCornerShape(16.dp))
             .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(16.dp))
             .background(MaterialTheme.colorScheme.background)
     ) {
-        // 1. Desktop Tab Strip + Window Dots + Quick Page Pills
+        // 1. Desktop Tab Strip + Window Dots
         DesktopTabStrip(
             tabs = uiState.tabs,
             activeTabId = uiState.activeTabId,
             onSelectTab = onSelectTab,
             onCloseTab = onCloseTab,
-            onNewTab = { onNewTab(false) },
-            onNavigateQuickPage = onNavigateUrl
+            onNewTab = { onNewTab(false) }
         )
 
         // 2. Desktop Navigation & Omnibox Toolbar
@@ -140,6 +143,12 @@ fun DesktopBrowserShell(
                     .fillMaxWidth()
                     .padding(horizontal = 8.dp, vertical = 6.dp)
             ) {
+                IconButton(
+                    onClick = onOpenSidebar,
+                    modifier = Modifier.size(38.dp).testTag("desktop_sidebar_menu_button")
+                ) {
+                    Icon(Icons.Filled.Menu, contentDescription = "Open sidebar menu", modifier = Modifier.size(19.dp))
+                }
                 IconButton(
                     onClick = onBack,
                     enabled = activeTab.backStack.isNotEmpty(),
@@ -439,18 +448,8 @@ private fun DesktopTabStrip(
     activeTabId: String,
     onSelectTab: (String) -> Unit,
     onCloseTab: (String) -> Unit,
-    onNewTab: () -> Unit,
-    onNavigateQuickPage: (String) -> Unit
+    onNewTab: () -> Unit
 ) {
-    val quickPages = listOf(
-        "Start" to "velto://start",
-        "Bookmarks" to "velto://bookmarks",
-        "History" to "velto://history",
-        "Downloads" to "velto://downloads",
-        "Extensions" to "velto://extensions",
-        "Settings" to "velto://settings"
-    )
-
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
@@ -530,22 +529,6 @@ private fun DesktopTabStrip(
                 modifier = Modifier.size(30.dp).testTag("desktop_new_tab_button")
             ) {
                 Icon(Icons.Filled.Add, contentDescription = "New Tab", modifier = Modifier.size(16.dp))
-            }
-
-            Spacer(Modifier.width(8.dp))
-
-            // Quick Page Switcher Pills
-            quickPages.forEach { (label, url) ->
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.65f))
-                        .clickable { onNavigateQuickPage(url) }
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
-                )
             }
         }
     }

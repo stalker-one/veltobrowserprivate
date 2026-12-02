@@ -4,14 +4,17 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -26,8 +29,8 @@ import com.example.ui.components.AndroidBrowserShell
 import com.example.ui.components.ClearBrowsingDataDialog
 import com.example.ui.components.DesktopBrowserShell
 import com.example.ui.components.QrScannerDialog
-import com.example.ui.components.StudioTopBar
 import com.example.ui.components.VeltoAiSheet
+import com.example.ui.components.VeltoSidebarDrawerContent
 import com.example.ui.components.VeltoToastBanner
 import com.example.ui.screens.BookmarksScreen
 import com.example.ui.screens.DownloadsScreen
@@ -41,6 +44,7 @@ import com.example.ui.screens.WebPageScreen
 import com.example.ui.theme.VeltoBrowserTheme
 import com.example.viewmodel.BrowserUiState
 import com.example.viewmodel.BrowserViewModel
+import kotlinx.coroutines.launch
 
 @Composable
 fun VeltoBrowserApp(
@@ -48,17 +52,21 @@ fun VeltoBrowserApp(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     var initializedLayout by rememberSaveable { mutableStateOf(false) }
+    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
 
     val activeTab = uiState.activeTab
     val isIncognitoTheme = activeTab.isIncognito || uiState.currentPage is VeltoPage.Incognito
 
     BackHandler(
-        enabled = uiState.showSearchOverlay ||
+        enabled = drawerState.isOpen ||
+            uiState.showSearchOverlay ||
             uiState.showAiSheet ||
             uiState.showBottomMenuSheet ||
             activeTab.backStack.isNotEmpty()
     ) {
         when {
+            drawerState.isOpen -> scope.launch { drawerState.close() }
             uiState.showSearchOverlay -> viewModel.setSearchOverlayVisible(false)
             uiState.showAiSheet -> viewModel.dismissAiSheet()
             uiState.showBottomMenuSheet -> viewModel.setBottomMenuVisible(false)
@@ -70,98 +78,103 @@ fun VeltoBrowserApp(
         darkTheme = uiState.settings.isDarkMode,
         isIncognito = isIncognitoTheme
     ) {
-        BoxWithConstraints(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(MaterialTheme.colorScheme.background)
-        ) {
-            val isWideScreen = maxWidth >= 760.dp
-            LaunchedEffect(isWideScreen) {
-                if (!initializedLayout) {
-                    initializedLayout = true
-                    viewModel.initializeDefaultPlatform(isWideScreen)
-                }
-            }
-
-            Column(modifier = Modifier.fillMaxSize()) {
-                StudioTopBar(
-                    platformMode = uiState.platformMode,
-                    isDarkMode = uiState.settings.isDarkMode,
-                    isIncognito = activeTab.isIncognito,
+        ModalNavigationDrawer(
+            drawerState = drawerState,
+            gesturesEnabled = !uiState.showSearchOverlay,
+            drawerContent = {
+                VeltoSidebarDrawerContent(
+                    uiState = uiState,
+                    onCloseDrawer = { scope.launch { drawerState.close() } },
+                    onNavigatePage = { url -> viewModel.navigateToUrl(url) },
                     onSelectPlatform = viewModel::setPlatformMode,
-                    onToggleDarkMode = viewModel::toggleDarkMode
+                    onToggleDarkMode = viewModel::toggleDarkMode,
+                    onToggleBottomAddressBar = viewModel::toggleBottomAddressBar
                 )
+            }
+        ) {
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.background)
+            ) {
+                val isWideScreen = maxWidth >= 760.dp
+                LaunchedEffect(isWideScreen) {
+                    if (!initializedLayout) {
+                        initializedLayout = true
+                        viewModel.initializeDefaultPlatform(isWideScreen)
+                    }
+                }
 
-                Box(modifier = Modifier.weight(1f)) {
-                    when (uiState.platformMode) {
-                        PlatformMode.DESKTOP_UI -> {
-                            DesktopBrowserShell(
+                when (uiState.platformMode) {
+                    PlatformMode.DESKTOP_UI -> {
+                        DesktopBrowserShell(
+                            uiState = uiState,
+                            onOpenSidebar = { scope.launch { drawerState.open() } },
+                            onSelectTab = viewModel::selectTab,
+                            onCloseTab = viewModel::closeTab,
+                            onNewTab = { incognito -> viewModel.createNewTab(isIncognito = incognito) },
+                            onNavigateUrl = { url -> viewModel.navigateToUrl(url) },
+                            onNavigateInput = viewModel::navigateToInput,
+                            onBack = { viewModel.goBack() },
+                            onForward = { viewModel.goForward() },
+                            onReload = viewModel::reloadCurrentTab,
+                            onHome = viewModel::goHome,
+                            onToggleBookmark = viewModel::toggleCurrentBookmark,
+                            onToggleTheme = viewModel::toggleDarkMode,
+                            onToggleDesktopMenu = viewModel::setDesktopMenuVisible,
+                            onAdjustZoom = viewModel::adjustZoom,
+                            onResetZoom = viewModel::resetZoom,
+                            onToggleBookmarksBar = viewModel::toggleBookmarksBar,
+                            onSummarizeAi = { viewModel.summarizeCurrentPage() }
+                        ) {
+                            VeltoPageViewport(
                                 uiState = uiState,
-                                onSelectTab = viewModel::selectTab,
-                                onCloseTab = viewModel::closeTab,
-                                onNewTab = { incognito -> viewModel.createNewTab(isIncognito = incognito) },
-                                onNavigateUrl = { url -> viewModel.navigateToUrl(url) },
-                                onNavigateInput = viewModel::navigateToInput,
-                                onBack = { viewModel.goBack() },
-                                onForward = { viewModel.goForward() },
-                                onReload = viewModel::reloadCurrentTab,
-                                onHome = viewModel::goHome,
-                                onToggleBookmark = viewModel::toggleCurrentBookmark,
-                                onToggleTheme = viewModel::toggleDarkMode,
-                                onToggleDesktopMenu = viewModel::setDesktopMenuVisible,
-                                onAdjustZoom = viewModel::adjustZoom,
-                                onResetZoom = viewModel::resetZoom,
-                                onToggleBookmarksBar = viewModel::toggleBookmarksBar,
-                                onSummarizeAi = { viewModel.summarizeCurrentPage() }
-                            ) {
-                                VeltoPageViewport(
-                                    uiState = uiState,
-                                    isDesktopMode = true,
-                                    viewModel = viewModel
-                                )
-                            }
+                                isDesktopMode = true,
+                                viewModel = viewModel
+                            )
                         }
-                        PlatformMode.ANDROID_APP, PlatformMode.ANDROID_FULLSCREEN -> {
-                            AndroidBrowserShell(
+                    }
+                    PlatformMode.ANDROID_APP, PlatformMode.ANDROID_FULLSCREEN -> {
+                        AndroidBrowserShell(
+                            uiState = uiState,
+                            isFramed = uiState.platformMode == PlatformMode.ANDROID_APP,
+                            onOpenSidebar = { scope.launch { drawerState.open() } },
+                            onNavigateUrl = { url -> viewModel.navigateToUrl(url) },
+                            onNavigateInput = viewModel::navigateToInput,
+                            onBack = { viewModel.goBack() },
+                            onForward = { viewModel.goForward() },
+                            onHome = viewModel::goHome,
+                            onReload = viewModel::reloadCurrentTab,
+                            onToggleBookmark = viewModel::toggleCurrentBookmark,
+                            onOpenSearchOverlay = viewModel::setSearchOverlayVisible,
+                            onOpenBottomMenu = viewModel::setBottomMenuVisible,
+                            onOpenQrScanner = { viewModel.setQrScannerDialogVisible(true) },
+                            onNewTab = { incognito -> viewModel.createNewTab(isIncognito = incognito) },
+                            onToggleNightMode = viewModel::toggleDarkMode,
+                            onToggleDesktopSite = viewModel::toggleDesktopSite,
+                            onToggleBottomAddressBar = viewModel::toggleBottomAddressBar,
+                            onAskVeltoAi = viewModel::askVeltoAi,
+                            onSummarizePage = { viewModel.summarizeCurrentPage() },
+                            onShowToast = viewModel::showToast
+                        ) {
+                            VeltoPageViewport(
                                 uiState = uiState,
-                                isFramed = uiState.platformMode == PlatformMode.ANDROID_APP,
-                                onNavigateUrl = { url -> viewModel.navigateToUrl(url) },
-                                onNavigateInput = viewModel::navigateToInput,
-                                onBack = { viewModel.goBack() },
-                                onForward = { viewModel.goForward() },
-                                onHome = viewModel::goHome,
-                                onReload = viewModel::reloadCurrentTab,
-                                onToggleBookmark = viewModel::toggleCurrentBookmark,
-                                onOpenSearchOverlay = viewModel::setSearchOverlayVisible,
-                                onOpenBottomMenu = viewModel::setBottomMenuVisible,
-                                onOpenQrScanner = { viewModel.setQrScannerDialogVisible(true) },
-                                onNewTab = { incognito -> viewModel.createNewTab(isIncognito = incognito) },
-                                onToggleNightMode = viewModel::toggleDarkMode,
-                                onToggleDesktopSite = viewModel::toggleDesktopSite,
-                                onToggleBottomAddressBar = viewModel::toggleBottomAddressBar,
-                                onAskVeltoAi = viewModel::askVeltoAi,
-                                onSummarizePage = { viewModel.summarizeCurrentPage() },
-                                onShowToast = viewModel::showToast
-                            ) {
-                                VeltoPageViewport(
-                                    uiState = uiState,
-                                    isDesktopMode = false,
-                                    viewModel = viewModel
-                                )
-                            }
+                                isDesktopMode = false,
+                                viewModel = viewModel
+                            )
                         }
                     }
                 }
-            }
 
-            // Toast Notification Banner
-            VeltoToastBanner(
-                message = uiState.toastMessage,
-                onDismiss = viewModel::dismissToast,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 86.dp)
-            )
+                // Toast Notification Banner
+                VeltoToastBanner(
+                    message = uiState.toastMessage,
+                    onDismiss = viewModel::dismissToast,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 86.dp)
+                )
+            }
         }
 
         // Modals & AI Sheet

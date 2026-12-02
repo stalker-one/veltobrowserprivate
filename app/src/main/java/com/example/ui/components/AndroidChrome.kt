@@ -11,8 +11,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -74,6 +72,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -92,6 +91,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.browser.rememberVoiceSearchController
+import com.example.ui.theme.DangerRose
 import com.example.ui.theme.IncognitoAccent
 import com.example.ui.theme.ShieldEmerald
 import com.example.ui.theme.VeltoBlue
@@ -103,6 +104,8 @@ import com.example.viewmodel.BrowserUiState
 fun AndroidBrowserShell(
     uiState: BrowserUiState,
     isFramed: Boolean,
+    canGoBack: Boolean,
+    canGoForward: Boolean,
     onOpenSidebar: () -> Unit,
     onNavigateUrl: (String) -> Unit,
     onNavigateInput: (String) -> Unit,
@@ -126,6 +129,7 @@ fun AndroidBrowserShell(
     val context = LocalContext.current
     val activeTab = uiState.activeTab
     val isBottomAddress = uiState.settings.isBottomAddressBar
+    var autoStartVoice by remember { mutableStateOf(false) }
 
     val shellContent: @Composable () -> Unit = {
         Box(
@@ -149,7 +153,14 @@ fun AndroidBrowserShell(
                         applyStatusBarInsets = !isFramed,
                         showSidebarButton = true,
                         onOpenSidebar = onOpenSidebar,
-                        onTapOmnibox = { onOpenSearchOverlay(true) },
+                        onTapOmnibox = {
+                            autoStartVoice = false
+                            onOpenSearchOverlay(true)
+                        },
+                        onTapVoiceSearch = {
+                            autoStartVoice = true
+                            onOpenSearchOverlay(true)
+                        },
                         onToggleBookmark = onToggleBookmark,
                         onReload = onReload
                     )
@@ -182,7 +193,14 @@ fun AndroidBrowserShell(
                         applyStatusBarInsets = false,
                         showSidebarButton = false,
                         onOpenSidebar = onOpenSidebar,
-                        onTapOmnibox = { onOpenSearchOverlay(true) },
+                        onTapOmnibox = {
+                            autoStartVoice = false
+                            onOpenSearchOverlay(true)
+                        },
+                        onTapVoiceSearch = {
+                            autoStartVoice = true
+                            onOpenSearchOverlay(true)
+                        },
                         onToggleBookmark = onToggleBookmark,
                         onReload = onReload
                     )
@@ -190,8 +208,8 @@ fun AndroidBrowserShell(
 
                 // Thumb-friendly Bottom Navigation Bar
                 AndroidBottomNavBar(
-                    canGoBack = activeTab.backStack.isNotEmpty(),
-                    canGoForward = activeTab.forwardStack.isNotEmpty(),
+                    canGoBack = canGoBack,
+                    canGoForward = canGoForward,
                     tabCount = uiState.tabs.size,
                     isIncognito = activeTab.isIncognito,
                     isTabsPage = activeTab.url == "velto://tabs",
@@ -213,10 +231,17 @@ fun AndroidBrowserShell(
                 TapToSearchOverlay(
                     initialQuery = if (activeTab.url.startsWith("velto://")) "" else activeTab.url,
                     uiState = uiState,
-                    onDismiss = { onOpenSearchOverlay(false) },
+                    autoStartVoice = autoStartVoice,
+                    onAutoStartConsumed = { autoStartVoice = false },
+                    onDismiss = {
+                        autoStartVoice = false
+                        onOpenSearchOverlay(false)
+                    },
                     onSubmit = onNavigateInput,
                     onAskAi = onAskVeltoAi,
+                    onShowToast = onShowToast,
                     onOpenQrScanner = {
+                        autoStartVoice = false
                         onOpenSearchOverlay(false)
                         onOpenQrScanner()
                     }
@@ -402,6 +427,7 @@ private fun AndroidAddressBar(
     showSidebarButton: Boolean,
     onOpenSidebar: () -> Unit,
     onTapOmnibox: () -> Unit,
+    onTapVoiceSearch: () -> Unit,
     onToggleBookmark: () -> Unit,
     onReload: () -> Unit
 ) {
@@ -445,7 +471,7 @@ private fun AndroidAddressBar(
                         shape = RoundedCornerShape(22.dp)
                     )
                     .clickable { onTapOmnibox() }
-                    .padding(horizontal = 12.dp)
+                    .padding(start = 12.dp, end = 4.dp)
                     .testTag("android_address_bar")
             ) {
                 Icon(
@@ -463,26 +489,41 @@ private fun AndroidAddressBar(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
-                Spacer(Modifier.width(6.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
+                Spacer(Modifier.width(4.dp))
+                if (trackersBlocked > 0) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(ShieldEmerald.copy(alpha = 0.14f))
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Shield,
+                            contentDescription = "Blocked trackers",
+                            tint = ShieldEmerald,
+                            modifier = Modifier.size(11.dp)
+                        )
+                        Spacer(Modifier.width(3.dp))
+                        Text(
+                            text = "$trackersBlocked",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ShieldEmerald,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = onTapVoiceSearch,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(ShieldEmerald.copy(alpha = 0.14f))
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                        .size(36.dp)
+                        .testTag("android_address_mic_button")
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.Shield,
-                        contentDescription = "Blocked trackers",
-                        tint = ShieldEmerald,
-                        modifier = Modifier.size(11.dp)
-                    )
-                    Spacer(Modifier.width(3.dp))
-                    Text(
-                        text = "$trackersBlocked",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = ShieldEmerald,
-                        fontWeight = FontWeight.Bold
+                        imageVector = Icons.Filled.Mic,
+                        contentDescription = "Voice search",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }
@@ -621,17 +662,36 @@ private fun AndroidBottomNavBar(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TapToSearchOverlay(
     initialQuery: String,
     uiState: BrowserUiState,
+    autoStartVoice: Boolean,
+    onAutoStartConsumed: () -> Unit,
     onDismiss: () -> Unit,
     onSubmit: (String) -> Unit,
     onAskAi: (String) -> Unit,
+    onShowToast: (String) -> Unit,
     onOpenQrScanner: () -> Unit
 ) {
-    var query by remember { mutableStateOf(initialQuery) }
+    var query by remember(initialQuery) { mutableStateOf(initialQuery) }
+
+    val voiceController = rememberVoiceSearchController(
+        onPartialResult = { partial -> query = partial },
+        onFinalResult = { spoken ->
+            query = spoken
+            onSubmit(spoken)
+        },
+        onError = { message -> onShowToast(message) }
+    )
+
+    LaunchedEffect(autoStartVoice) {
+        if (autoStartVoice) {
+            onAutoStartConsumed()
+            voiceController.startVoiceSearch()
+        }
+    }
+
     val matchingItems = remember(query, uiState.bookmarks, uiState.history) {
         if (query.isBlank()) {
             uiState.bookmarks.take(4).map { it.title to it.url }
@@ -642,15 +702,9 @@ private fun TapToSearchOverlay(
                     it.first.contains(query, ignoreCase = true) ||
                         it.second.contains(query, ignoreCase = true)
                 }
-                .take(6)
+                .take(8)
         }
     }
-
-    val voiceQuickQueries = listOf(
-        "Jetpack Compose adaptive layouts",
-        "developer.android.com",
-        "velto://extensions"
-    )
 
     Surface(
         color = MaterialTheme.colorScheme.background,
@@ -677,10 +731,20 @@ private fun TapToSearchOverlay(
                     leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                     trailingIcon = {
                         Row {
-                            IconButton(onClick = { query = "Latest AI browser innovations" }) {
-                                Icon(Icons.Filled.Mic, contentDescription = "Voice Search")
+                            IconButton(
+                                onClick = { voiceController.startVoiceSearch() },
+                                modifier = Modifier.testTag("search_overlay_voice_button")
+                            ) {
+                                Icon(
+                                    Icons.Filled.Mic,
+                                    contentDescription = if (voiceController.isListening) "Stop listening" else "Voice Search",
+                                    tint = if (voiceController.isListening) DangerRose else MaterialTheme.colorScheme.primary
+                                )
                             }
-                            IconButton(onClick = onOpenQrScanner) {
+                            IconButton(
+                                onClick = onOpenQrScanner,
+                                modifier = Modifier.testTag("search_overlay_qr_button")
+                            ) {
                                 Icon(Icons.Filled.QrCodeScanner, contentDescription = "QR Scanner")
                             }
                         }
@@ -693,10 +757,42 @@ private fun TapToSearchOverlay(
                 )
                 Spacer(Modifier.width(8.dp))
                 IconButton(
-                    onClick = onDismiss,
+                    onClick = {
+                        voiceController.stopVoiceSearch()
+                        onDismiss()
+                    },
                     modifier = Modifier.minimumInteractiveComponentSize()
                 ) {
                     Icon(Icons.Filled.Close, contentDescription = "Close search")
+                }
+            }
+
+            if (voiceController.isListening) {
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(DangerRose.copy(alpha = 0.12f))
+                        .border(1.dp, DangerRose.copy(alpha = 0.4f), RoundedCornerShape(14.dp))
+                        .clickable { voiceController.stopVoiceSearch() }
+                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                        .testTag("voice_listening_banner")
+                ) {
+                    Icon(
+                        Icons.Filled.Mic,
+                        contentDescription = null,
+                        tint = DangerRose,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        text = "${voiceController.statusText ?: "Listening..."} · Tap to stop",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = DangerRose,
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
             }
 
@@ -715,6 +811,7 @@ private fun TapToSearchOverlay(
                     )
                     .border(1.dp, VeltoBlue.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
                     .clickable {
+                        voiceController.stopVoiceSearch()
                         onAskAi(query.ifBlank { "What can Velto-Browser do?" })
                     }
                     .padding(14.dp)
@@ -736,60 +833,49 @@ private fun TapToSearchOverlay(
                 }
             }
 
-            Spacer(Modifier.height(14.dp))
-
-            Text(
-                text = "Voice & Quick Jump",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(Modifier.height(8.dp))
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                voiceQuickQueries.forEach { suggestion ->
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        modifier = Modifier.clickable { onSubmit(suggestion) }
-                    ) {
-                        Text(
-                            text = suggestion,
-                            style = MaterialTheme.typography.labelMedium,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-                        )
-                    }
-                }
-            }
-
             Spacer(Modifier.height(16.dp))
 
             Text(
-                text = if (query.isBlank()) "Quick Bookmarks" else "Suggestions",
+                text = if (query.isBlank()) "Saved Bookmarks" else "Matching History & Bookmarks",
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Spacer(Modifier.height(8.dp))
 
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(matchingItems) { (title, url) ->
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(12.dp))
-                            .clickable { onSubmit(url) }
-                    ) {
-                        Column(modifier = Modifier.padding(12.dp)) {
-                            Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 1)
-                            Text(
-                                url,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary,
-                                maxLines = 1
-                            )
+            if (matchingItems.isEmpty()) {
+                Text(
+                    text = if (query.isBlank()) {
+                        "No bookmarks saved yet. Type a URL or tap the mic icon to speak."
+                    } else {
+                        "Press Go to search ${uiState.settings.searchEngine.label} for \"$query\"."
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 12.dp)
+                )
+            } else {
+                LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(matchingItems) { (title, url) ->
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(12.dp))
+                                .clickable {
+                                    voiceController.stopVoiceSearch()
+                                    onSubmit(url)
+                                }
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp)) {
+                                Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 1)
+                                Text(
+                                    url,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1
+                                )
+                            }
                         }
                     }
                 }

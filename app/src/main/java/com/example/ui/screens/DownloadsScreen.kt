@@ -19,12 +19,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -41,14 +40,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.model.DownloadFilter
 import com.example.model.DownloadItem
 import com.example.model.DownloadStatus
+import com.example.ui.theme.DangerRose
 import com.example.ui.theme.ShieldEmerald
 import com.example.ui.theme.VeltoBlue
-import com.example.ui.theme.VeltoCyan
 import com.example.ui.theme.WarningAmber
 import com.example.viewmodel.BrowserUiState
 import java.util.Locale
@@ -57,9 +57,8 @@ import java.util.Locale
 fun DownloadsScreen(
     uiState: BrowserUiState,
     onSelectFilter: (DownloadFilter) -> Unit,
-    onTogglePause: (String) -> Unit,
     onDeleteDownload: (String) -> Unit,
-    onStartTestDownload: () -> Unit
+    onOpenSystemDownloads: () -> Unit
 ) {
     val filtered = remember(uiState.downloads, uiState.downloadFilter) {
         when (uiState.downloadFilter) {
@@ -90,36 +89,31 @@ fun DownloadsScreen(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = "Turbo Downloads",
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Icon(
-                            Icons.Filled.Bolt,
-                            contentDescription = "Turbo Engine",
-                            tint = VeltoCyan,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
                     Text(
-                        text = "Multi-thread UC-style accelerator · ${uiState.activeDownloadCount} active",
+                        text = "Downloads",
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = if (uiState.activeDownloadCount > 0) {
+                            "${uiState.activeDownloadCount} active via Android DownloadManager"
+                        } else {
+                            "Managed by Android system DownloadManager"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
 
                 Button(
-                    onClick = onStartTestDownload,
+                    onClick = onOpenSystemDownloads,
                     shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = VeltoBlue),
-                    modifier = Modifier.testTag("downloads_test_button")
+                    modifier = Modifier.testTag("downloads_open_system_button")
                 ) {
-                    Icon(Icons.Filled.Add, null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Test File")
+                    Icon(Icons.Filled.FolderOpen, null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("System Downloads")
                 }
             }
 
@@ -153,11 +147,24 @@ fun DownloadsScreen(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    Text(
-                        text = "No downloads in ${uiState.downloadFilter.label}. Tap + Test File to simulate Turbo speed.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.padding(24.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Download,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(44.dp)
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            text = "No downloads yet. Files downloaded from websites appear here.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+                    }
                 }
             } else {
                 LazyColumn(
@@ -168,7 +175,7 @@ fun DownloadsScreen(
                     items(filtered, key = { it.id }) { item ->
                         DownloadCard(
                             item = item,
-                            onTogglePause = { onTogglePause(item.id) },
+                            onOpenSystemDownloads = onOpenSystemDownloads,
                             onDelete = { onDeleteDownload(item.id) }
                         )
                     }
@@ -181,13 +188,14 @@ fun DownloadsScreen(
 @Composable
 private fun DownloadCard(
     item: DownloadItem,
-    onTogglePause: () -> Unit,
+    onOpenSystemDownloads: () -> Unit,
     onDelete: () -> Unit
 ) {
     val badgeColor = when (item.status) {
         DownloadStatus.DOWNLOADING -> VeltoBlue
         DownloadStatus.PAUSED -> WarningAmber
         DownloadStatus.COMPLETED -> ShieldEmerald
+        DownloadStatus.FAILED -> DangerRose
     }
 
     Surface(
@@ -196,6 +204,7 @@ private fun DownloadCard(
         border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         modifier = Modifier
             .fillMaxWidth()
+            .clickable { onOpenSystemDownloads() }
             .testTag("download_card_${item.id}")
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
@@ -223,45 +232,47 @@ private fun DownloadCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Text(
-                        text = String.format(
+                    val sizeSummary = if (item.totalMb > 0f) {
+                        String.format(
                             Locale.US,
                             "%.1f MB / %.1f MB · %s",
                             item.downloadedMb,
                             item.totalMb,
-                            if (item.status == DownloadStatus.DOWNLOADING) {
-                                String.format(Locale.US, "%.1f MB/s", item.speedMbps)
-                            } else {
-                                item.status.label
-                            }
-                        ),
+                            item.status.label
+                        )
+                    } else {
+                        String.format(
+                            Locale.US,
+                            "%.1f MB · %s",
+                            item.downloadedMb,
+                            item.status.label
+                        )
+                    }
+                    Text(
+                        text = sizeSummary,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
 
-                if (item.status != DownloadStatus.COMPLETED) {
-                    IconButton(
-                        onClick = onTogglePause,
-                        modifier = Modifier.testTag("toggle_download_${item.id}")
-                    ) {
+                when (item.status) {
+                    DownloadStatus.COMPLETED -> {
                         Icon(
-                            imageVector = if (item.status == DownloadStatus.DOWNLOADING) {
-                                Icons.Filled.Pause
-                            } else {
-                                Icons.Filled.PlayArrow
-                            },
-                            contentDescription = "Pause or Resume",
-                            tint = badgeColor
+                            Icons.Filled.CheckCircle,
+                            contentDescription = "Completed",
+                            tint = ShieldEmerald,
+                            modifier = Modifier.padding(horizontal = 8.dp).size(20.dp)
                         )
                     }
-                } else {
-                    Icon(
-                        Icons.Filled.CheckCircle,
-                        contentDescription = "Completed",
-                        tint = ShieldEmerald,
-                        modifier = Modifier.padding(horizontal = 10.dp).size(20.dp)
-                    )
+                    DownloadStatus.FAILED -> {
+                        Icon(
+                            Icons.Filled.ErrorOutline,
+                            contentDescription = "Failed",
+                            tint = DangerRose,
+                            modifier = Modifier.padding(horizontal = 8.dp).size(20.dp)
+                        )
+                    }
+                    else -> Unit
                 }
 
                 IconButton(
@@ -276,17 +287,28 @@ private fun DownloadCard(
                 }
             }
 
-            if (item.status != DownloadStatus.COMPLETED) {
+            if (item.status == DownloadStatus.DOWNLOADING || item.status == DownloadStatus.PAUSED) {
                 Spacer(Modifier.height(10.dp))
-                LinearProgressIndicator(
-                    progress = { item.progress },
-                    color = badgeColor,
-                    trackColor = MaterialTheme.colorScheme.surfaceVariant,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(6.dp)
-                        .clip(RoundedCornerShape(4.dp))
-                )
+                if (item.totalMb > 0f) {
+                    LinearProgressIndicator(
+                        progress = { item.progress },
+                        color = badgeColor,
+                        trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                    )
+                } else {
+                    LinearProgressIndicator(
+                        color = badgeColor,
+                        trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                    )
+                }
             }
         }
     }

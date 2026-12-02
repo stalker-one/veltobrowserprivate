@@ -18,13 +18,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Star
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -46,17 +44,16 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.model.ExtensionItem
+import com.example.ui.theme.ShieldEmerald
 import com.example.ui.theme.TileColors
 import com.example.ui.theme.VeltoBlue
 import com.example.ui.theme.VeltoCyan
-import com.example.ui.theme.WarningAmber
 import com.example.viewmodel.BrowserUiState
 
 @Composable
 fun ExtensionsScreen(
     uiState: BrowserUiState,
     onToggleExtension: (String) -> Unit,
-    onInstallExtension: (String) -> Unit,
     onLaunchAiSummarizer: () -> Unit
 ) {
     var searchQuery by remember { mutableStateOf("") }
@@ -66,6 +63,7 @@ fun ExtensionsScreen(
             searchQuery.isBlank() ||
                 ext.name.contains(searchQuery, ignoreCase = true) ||
                 ext.description.contains(searchQuery, ignoreCase = true) ||
+                ext.capabilitySummary.contains(searchQuery, ignoreCase = true) ||
                 ext.category.contains(searchQuery, ignoreCase = true)
         }
     }
@@ -83,7 +81,7 @@ fun ExtensionsScreen(
                 .widthIn(max = 860.dp)
                 .fillMaxSize()
         ) {
-            // Store Banner
+            // Updated Engine Add-ons Banner
             item {
                 Box(
                     modifier = Modifier
@@ -95,16 +93,16 @@ fun ExtensionsScreen(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Velto Extensions & Add-ons",
+                                text = "Velto Built-In Extensions",
                                 style = MaterialTheme.typography.headlineSmall,
                                 color = Color.White,
                                 fontWeight = FontWeight.Bold
                             )
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                text = "${uiState.enabledExtensionCount} active add-ons · Powered by Firefox WebExtensions & Velto AI",
+                                text = "${uiState.enabledExtensionCount} of ${uiState.extensions.size} live browser modules active",
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = Color.White.copy(alpha = 0.9f)
+                                color = Color.White.copy(alpha = 0.92f)
                             )
                         }
                         Icon(
@@ -122,7 +120,7 @@ fun ExtensionsScreen(
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    placeholder = { Text("Search extensions store...") },
+                    placeholder = { Text("Filter active extensions...") },
                     singleLine = true,
                     shape = RoundedCornerShape(16.dp),
                     leadingIcon = { Icon(Icons.Filled.Search, null) },
@@ -135,8 +133,8 @@ fun ExtensionsScreen(
             items(filtered, key = { it.id }) { ext ->
                 ExtensionCard(
                     item = ext,
+                    totalTrackersBlocked = uiState.totalTrackersBlocked,
                     onToggle = { onToggleExtension(ext.id) },
-                    onInstall = { onInstallExtension(ext.id) },
                     onLaunchSummarizer = if (ext.id == "ext_ai_summarizer") onLaunchAiSummarizer else null
                 )
             }
@@ -147,11 +145,12 @@ fun ExtensionsScreen(
 @Composable
 private fun ExtensionCard(
     item: ExtensionItem,
+    totalTrackersBlocked: Int,
     onToggle: () -> Unit,
-    onInstall: () -> Unit,
     onLaunchSummarizer: (() -> Unit)?
 ) {
     val accent = TileColors[item.accentIndex % TileColors.size]
+    val statusColor = if (item.isEnabled) ShieldEmerald else MaterialTheme.colorScheme.onSurfaceVariant
 
     Surface(
         shape = RoundedCornerShape(18.dp),
@@ -171,7 +170,11 @@ private fun ExtensionCard(
                         .background(accent.copy(alpha = 0.15f))
                 ) {
                     Icon(
-                        imageVector = if (item.id == "ext_ai_summarizer") Icons.Filled.AutoAwesome else Icons.Filled.Extension,
+                        imageVector = when (item.id) {
+                            "ext_ai_summarizer" -> Icons.Filled.AutoAwesome
+                            "ext_adblock" -> Icons.Filled.Shield
+                            else -> Icons.Filled.Extension
+                        },
                         contentDescription = item.name,
                         tint = accent,
                         modifier = Modifier.size(24.dp)
@@ -187,7 +190,12 @@ private fun ExtensionCard(
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
-                        Spacer(Modifier.width(8.dp))
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         Text(
                             text = item.category,
                             style = MaterialTheme.typography.labelSmall,
@@ -197,32 +205,30 @@ private fun ExtensionCard(
                                 .background(accent.copy(alpha = 0.12f))
                                 .padding(horizontal = 7.dp, vertical = 2.dp)
                         )
+                        Text(
+                            text = "v${item.version}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = if (item.isEnabled) "Active" else "Paused",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = statusColor,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(statusColor.copy(alpha = 0.12f))
+                                .padding(horizontal = 7.dp, vertical = 2.dp)
+                        )
                     }
-                    Text(
-                        text = "${item.author} · v${item.version}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
                 }
 
-                if (item.isInstalled) {
+                if (item.id != "ext_ai_summarizer") {
                     Switch(
                         checked = item.isEnabled,
                         onCheckedChange = { onToggle() },
                         modifier = Modifier.testTag("toggle_ext_${item.id}")
                     )
-                } else {
-                    Button(
-                        onClick = onInstall,
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = VeltoBlue),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        modifier = Modifier.testTag("install_ext_${item.id}")
-                    ) {
-                        Icon(Icons.Filled.Add, null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Add", style = MaterialTheme.typography.labelMedium)
-                    }
                 }
             }
 
@@ -239,22 +245,31 @@ private fun ExtensionCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
                     Icon(
-                        Icons.Filled.Star,
+                        imageVector = Icons.Filled.CheckCircle,
                         contentDescription = null,
-                        tint = WarningAmber,
+                        tint = statusColor,
                         modifier = Modifier.size(15.dp)
                     )
-                    Spacer(Modifier.width(4.dp))
+                    Spacer(Modifier.width(6.dp))
+                    val summaryText = if (item.id == "ext_adblock") {
+                        "${item.capabilitySummary} · $totalTrackersBlocked blocked"
+                    } else {
+                        item.capabilitySummary
+                    }
                     Text(
-                        text = "${item.rating} · ${item.usersCount} users",
+                        text = summaryText,
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
 
-                if (onLaunchSummarizer != null && item.isInstalled && item.isEnabled) {
+                if (onLaunchSummarizer != null && item.isEnabled) {
+                    Spacer(Modifier.width(8.dp))
                     OutlinedButton(
                         onClick = onLaunchSummarizer,
                         shape = RoundedCornerShape(12.dp),
@@ -263,7 +278,7 @@ private fun ExtensionCard(
                     ) {
                         Icon(Icons.Filled.AutoAwesome, null, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Summarize Page", style = MaterialTheme.typography.labelMedium)
+                        Text("Summarize Current Tab", style = MaterialTheme.typography.labelMedium)
                     }
                 }
             }

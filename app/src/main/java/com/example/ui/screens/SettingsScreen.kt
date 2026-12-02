@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -20,16 +23,22 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -42,9 +51,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
 import com.example.model.SearchEngine
 import com.example.model.SettingsSection
 import com.example.ui.components.VeltoCompassLogo
+import com.example.ui.theme.DangerRose
+import com.example.ui.theme.ShieldEmerald
+import com.example.ui.theme.VeltoBlue
+import com.example.ui.theme.WarningAmber
 import com.example.viewmodel.BrowserUiState
 
 @Composable
@@ -60,9 +74,17 @@ fun SettingsScreen(
     onToggleTrackerShield: () -> Unit,
     onToggleHttpsOnly: () -> Unit,
     onSelectSearchEngine: (SearchEngine) -> Unit,
-    onToggleTurboEngine: () -> Unit
+    onInspectLocalApk: (Uri) -> Unit,
+    onOpenDeviceDownloads: () -> Unit
 ) {
     val settings = uiState.settings
+    val apkPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            onInspectLocalApk(uri)
+        }
+    }
 
     Row(modifier = Modifier.fillMaxSize()) {
         if (isDesktopMode) {
@@ -90,7 +112,7 @@ fun SettingsScreen(
                             SettingsSection.PRIVACY -> Icons.Filled.Shield
                             SettingsSection.SEARCH -> Icons.Filled.Search
                             SettingsSection.DOWNLOADS -> Icons.Filled.Download
-                            SettingsSection.ABOUT -> Icons.Filled.Info
+                            SettingsSection.UPDATES -> Icons.Filled.SystemUpdate
                         }
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -202,7 +224,7 @@ fun SettingsScreen(
                     ) {
                         SettingsSwitchRow(
                             title = "Velto Ad-Blocker",
-                            subtitle = "Block intrusive banners, popups, and auto-play ad frames",
+                            subtitle = "Block known ad network hosts inside WebView requests",
                             checked = settings.adBlockerEnabled,
                             onCheckedChange = { onToggleAdBlocker() },
                             testTag = "settings_adblock_switch"
@@ -210,7 +232,7 @@ fun SettingsScreen(
                         HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
                         SettingsSwitchRow(
                             title = "Tracker & Fingerprint Shield",
-                            subtitle = "Strip cross-site tracking parameters and analytics beacons",
+                            subtitle = "Block analytics and cross-site tracker scripts",
                             checked = settings.trackerShieldEnabled,
                             onCheckedChange = { onToggleTrackerShield() },
                             testTag = "settings_tracker_switch"
@@ -261,51 +283,145 @@ fun SettingsScreen(
                         title = "Downloads",
                         modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth()
                     ) {
-                        Column(modifier = Modifier.padding(vertical = 4.dp)) {
-                            Text("Download Location", style = MaterialTheme.typography.titleSmall)
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = settings.downloadsDirectory,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                        Spacer(Modifier.height(6.dp))
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
-                        SettingsSwitchRow(
-                            title = "Turbo Multi-Thread Engine",
-                            subtitle = "Split downloads across parallel streams for maximum throughput",
-                            checked = settings.turboEngineEnabled,
-                            onCheckedChange = { onToggleTurboEngine() },
-                            testTag = "settings_turbo_switch"
+                        Text(
+                            text = "Files are saved directly to your device Downloads folder via Android DownloadManager.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        Spacer(Modifier.height(12.dp))
+                        OutlinedButton(
+                            onClick = onOpenDeviceDownloads,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.testTag("settings_open_system_downloads")
+                        ) {
+                            Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Open Device Downloads")
+                        }
                     }
                 }
             }
 
-            if (showAll || uiState.selectedSettingsSection == SettingsSection.ABOUT) {
+            if (showAll || uiState.selectedSettingsSection == SettingsSection.UPDATES) {
                 item {
                     SettingsGroupCard(
-                        title = "About Velto-Browser",
+                        title = "App Updates & Local APK",
                         modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth()
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(vertical = 6.dp)
+                            modifier = Modifier.padding(vertical = 4.dp)
                         ) {
                             VeltoCompassLogo(size = 38.dp)
                             Spacer(Modifier.width(12.dp))
                             Column {
                                 Text(
-                                    text = "Velto-Browser v4.2.0 (Android & Desktop Studio)",
+                                    text = "Velto-Browser v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = "Chromium Blink WebView · Velto Shield · Firebase AI Logic",
+                                    text = "Package ID: ${BuildConfig.APPLICATION_ID}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
+                            }
+                        }
+
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            text = "Verify and install local APK updates directly from device storage or Downloads without redirecting to GitHub.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.height(12.dp))
+
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    apkPickerLauncher.launch(
+                                        arrayOf("application/vnd.android.package-archive", "*/*")
+                                    )
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("settings_select_local_apk")
+                            ) {
+                                Icon(Icons.Filled.SystemUpdate, null, modifier = Modifier.size(17.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Select Local APK")
+                            }
+
+                            Button(
+                                onClick = onOpenDeviceDownloads,
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = VeltoBlue),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("settings_install_from_downloads")
+                            ) {
+                                Icon(Icons.Filled.FolderOpen, null, modifier = Modifier.size(17.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Install from Downloads")
+                            }
+                        }
+
+                        uiState.localApkInspection?.let { inspection ->
+                            Spacer(Modifier.height(12.dp))
+                            val bannerColor = when {
+                                inspection.isCompatiblePackage && inspection.isNewerOrSame -> ShieldEmerald
+                                inspection.isCompatiblePackage -> WarningAmber
+                                else -> DangerRose
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = bannerColor.copy(alpha = 0.12f),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, bannerColor.copy(alpha = 0.45f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("local_apk_inspection_result")
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.Top,
+                                    modifier = Modifier.padding(12.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (inspection.isCompatiblePackage && inspection.isNewerOrSame) {
+                                            Icons.Filled.CheckCircle
+                                        } else {
+                                            Icons.Filled.Warning
+                                        },
+                                        contentDescription = null,
+                                        tint = bannerColor,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Spacer(Modifier.width(10.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = inspection.fileName,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = bannerColor
+                                        )
+                                        if (inspection.packageName != null) {
+                                            Text(
+                                                text = "${inspection.packageName} · v${inspection.versionName} (build ${inspection.versionCode})",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                        }
+                                        Spacer(Modifier.height(4.dp))
+                                        Text(
+                                            text = inspection.statusMessage,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
                             }
                         }
                     }

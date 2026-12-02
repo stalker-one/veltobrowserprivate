@@ -1,5 +1,7 @@
 package com.example.model
 
+import androidx.compose.runtime.Immutable
+
 enum class PlatformMode(val label: String) {
     DESKTOP_UI("Desktop UI"),
     ANDROID_APP("Android App"),
@@ -7,13 +9,13 @@ enum class PlatformMode(val label: String) {
 }
 
 sealed class VeltoPage(val url: String, val title: String) {
-    data object Start : VeltoPage("velto://start", "Velto Start")
-    data object Tabs : VeltoPage("velto://tabs", "Tab Switcher")
+    data object Start : VeltoPage("velto://start", "New Tab")
+    data object Tabs : VeltoPage("velto://tabs", "Tabs")
     data object Incognito : VeltoPage("velto://incognito", "Private Incognito")
-    data object Bookmarks : VeltoPage("velto://bookmarks", "Bookmarks Manager")
-    data object History : VeltoPage("velto://history", "Browsing History")
-    data object Downloads : VeltoPage("velto://downloads", "Turbo Downloads")
-    data object Extensions : VeltoPage("velto://extensions", "Extensions Store")
+    data object Bookmarks : VeltoPage("velto://bookmarks", "Bookmarks")
+    data object History : VeltoPage("velto://history", "History")
+    data object Downloads : VeltoPage("velto://downloads", "Downloads")
+    data object Extensions : VeltoPage("velto://extensions", "Extensions")
     data object Settings : VeltoPage("velto://settings", "Settings")
     data class Web(val webUrl: String, val pageTitle: String = webUrl) : VeltoPage(webUrl, pageTitle)
 
@@ -34,6 +36,7 @@ sealed class VeltoPage(val url: String, val title: String) {
     }
 }
 
+@Immutable
 data class BrowserTab(
     val id: String,
     val url: String,
@@ -41,30 +44,21 @@ data class BrowserTab(
     val isIncognito: Boolean = false,
     val backStack: List<String> = emptyList(),
     val forwardStack: List<String> = emptyList(),
-    val trackersBlocked: Int = 14,
-    val isLoading: Boolean = false
+    val trackersBlocked: Int = 0,
+    val isLoading: Boolean = false,
+    val loadProgress: Int = 0
 )
 
+@Immutable
 data class SpeedDialItem(
     val id: String,
     val title: String,
     val url: String,
     val badge: String,
-    val subtitle: String,
     val colorIndex: Int
 )
 
-data class DiscoverArticle(
-    val id: String,
-    val title: String,
-    val source: String,
-    val category: String,
-    val readTime: String,
-    val url: String,
-    val summary: String,
-    val accentIndex: Int
-)
-
+@Immutable
 data class BookmarkItem(
     val id: String,
     val title: String,
@@ -75,9 +69,10 @@ data class BookmarkItem(
 
 enum class HistoryGroup(val label: String) {
     TODAY("Today"),
-    YESTERDAY("Yesterday")
+    EARLIER("Earlier")
 }
 
+@Immutable
 data class HistoryItem(
     val id: String,
     val title: String,
@@ -89,7 +84,8 @@ data class HistoryItem(
 enum class DownloadStatus(val label: String) {
     DOWNLOADING("Downloading"),
     PAUSED("Paused"),
-    COMPLETED("Completed")
+    COMPLETED("Completed"),
+    FAILED("Failed")
 }
 
 enum class DownloadFilter(val label: String) {
@@ -98,13 +94,14 @@ enum class DownloadFilter(val label: String) {
     COMPLETED("Completed")
 }
 
+@Immutable
 data class DownloadItem(
     val id: String,
+    val systemDownloadId: Long,
     val fileName: String,
     val url: String,
     val totalMb: Float,
     val downloadedMb: Float,
-    val speedMbps: Float,
     val status: DownloadStatus,
     val fileType: String
 ) {
@@ -112,16 +109,14 @@ data class DownloadItem(
         get() = if (totalMb <= 0f) 0f else (downloadedMb / totalMb).coerceIn(0f, 1f)
 }
 
+@Immutable
 data class ExtensionItem(
     val id: String,
     val name: String,
-    val author: String,
-    val description: String,
     val version: String,
-    val rating: String,
-    val usersCount: String,
+    val description: String,
+    val capabilitySummary: String,
     val category: String,
-    val isInstalled: Boolean,
     val isEnabled: Boolean,
     val accentIndex: Int
 )
@@ -131,7 +126,7 @@ enum class SettingsSection(val label: String) {
     PRIVACY("Privacy & Velto Shield"),
     SEARCH("Search Engine"),
     DOWNLOADS("Downloads"),
-    ABOUT("About Velto-Browser")
+    UPDATES("App Updates & Local APK")
 }
 
 enum class SearchEngine(val label: String, val searchUrlTemplate: String) {
@@ -141,6 +136,7 @@ enum class SearchEngine(val label: String, val searchUrlTemplate: String) {
     BING("Bing", "https://www.bing.com/search?q=%s")
 }
 
+@Immutable
 data class BrowserSettings(
     val isDarkMode: Boolean = false,
     val showBookmarksBar: Boolean = true,
@@ -151,9 +147,18 @@ data class BrowserSettings(
     val trackerShieldEnabled: Boolean = true,
     val httpsOnlyEnabled: Boolean = true,
     val searchEngine: SearchEngine = SearchEngine.GOOGLE,
-    val downloadsDirectory: String = "/storage/emulated/0/Download/Velto",
-    val turboEngineEnabled: Boolean = true,
     val wallpaperIndex: Int = 0
+)
+
+@Immutable
+data class LocalApkInspection(
+    val fileName: String,
+    val packageName: String?,
+    val versionName: String?,
+    val versionCode: Long?,
+    val isCompatiblePackage: Boolean,
+    val isNewerOrSame: Boolean,
+    val statusMessage: String
 )
 
 sealed interface AiUiState {

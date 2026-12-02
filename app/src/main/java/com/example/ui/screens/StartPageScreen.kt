@@ -18,23 +18,28 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Wallpaper
-import androidx.compose.material.icons.filled.WbSunny
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -57,16 +62,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
-import com.example.model.DiscoverArticle
+import com.example.browser.rememberVoiceSearchController
 import com.example.model.SpeedDialItem
 import com.example.ui.components.VeltoCompassLogo
+import com.example.ui.theme.DangerRose
 import com.example.ui.theme.ShieldEmerald
 import com.example.ui.theme.TileColors
 import com.example.ui.theme.VeltoBlue
 import com.example.ui.theme.VeltoCyan
-import com.example.ui.theme.WarningAmber
 import com.example.viewmodel.BrowserUiState
-import java.util.Locale
 
 @Composable
 fun StartPageScreen(
@@ -75,11 +79,24 @@ fun StartPageScreen(
     onSearchSubmit: (String) -> Unit,
     onOpenUrl: (String, String?) -> Unit,
     onAskVeltoAi: (String) -> Unit,
-    onSummarizeArticle: (DiscoverArticle) -> Unit,
-    onCycleWallpaper: () -> Unit
+    onCycleWallpaper: () -> Unit,
+    onAddSpeedDial: (title: String, url: String) -> Unit,
+    onRemoveSpeedDial: (id: String) -> Unit,
+    onShowToast: (String) -> Unit
 ) {
     var searchQuery by remember { mutableStateOf("") }
+    var showAddShortcutDialog by remember { mutableStateOf(false) }
+    var editShortcutsMode by remember { mutableStateOf(false) }
     val wallpaperIndex = uiState.settings.wallpaperIndex
+
+    val voiceController = rememberVoiceSearchController(
+        onPartialResult = { partial -> searchQuery = partial },
+        onFinalResult = { spoken ->
+            searchQuery = spoken
+            onSearchSubmit(spoken)
+        },
+        onError = onShowToast
+    )
 
     Box(modifier = Modifier.fillMaxSize()) {
         // Wallpaper Background Layer
@@ -120,10 +137,10 @@ fun StartPageScreen(
         LazyColumn(
             horizontalAlignment = Alignment.CenterHorizontally,
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp),
             modifier = Modifier.fillMaxSize()
         ) {
-            // Top Status Pills: Weather, Turbo Data Saver, Wallpaper Switcher
+            // Top Controls: Real Velto Shield Counter (when > 0) + Wallpaper Switcher
             item {
                 Row(
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -132,34 +149,7 @@ fun StartPageScreen(
                         .widthIn(max = 820.dp)
                         .fillMaxWidth()
                 ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Surface(
-                            shape = RoundedCornerShape(20.dp),
-                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-                            border = androidx.compose.foundation.BorderStroke(
-                                1.dp,
-                                MaterialTheme.colorScheme.outline
-                            )
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                            ) {
-                                Icon(
-                                    Icons.Filled.WbSunny,
-                                    contentDescription = "Weather",
-                                    tint = WarningAmber,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    text = "22°C · Sunny",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
-                        }
-
+                    if (uiState.totalTrackersBlocked > 0) {
                         Surface(
                             shape = RoundedCornerShape(20.dp),
                             color = ShieldEmerald.copy(alpha = 0.14f),
@@ -173,24 +163,22 @@ fun StartPageScreen(
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                             ) {
                                 Icon(
-                                    Icons.Filled.Bolt,
-                                    contentDescription = "Turbo Data Saver",
+                                    Icons.Filled.Shield,
+                                    contentDescription = "Velto Shield",
                                     tint = ShieldEmerald,
-                                    modifier = Modifier.size(16.dp)
+                                    modifier = Modifier.size(15.dp)
                                 )
-                                Spacer(Modifier.width(4.dp))
+                                Spacer(Modifier.width(6.dp))
                                 Text(
-                                    text = String.format(
-                                        Locale.US,
-                                        "%.1f MB Saved",
-                                        uiState.dataSavedMb
-                                    ),
+                                    text = "${uiState.totalTrackersBlocked} trackers blocked",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = ShieldEmerald,
                                     fontWeight = FontWeight.Bold
                                 )
                             }
                         }
+                    } else {
+                        Spacer(Modifier.width(1.dp))
                     }
 
                     Surface(
@@ -224,17 +212,17 @@ fun StartPageScreen(
                 }
             }
 
-            // Hero Branding + Search Bar with Velto AI Action
+            // Hero Branding + Search Bar with Voice Mic & Velto AI Action
             item {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
                         .widthIn(max = 680.dp)
                         .fillMaxWidth()
-                        .padding(top = 8.dp)
+                        .padding(top = 12.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        VeltoCompassLogo(size = 42.dp)
+                        VeltoCompassLogo(size = 44.dp)
                         Spacer(Modifier.width(10.dp))
                         Text(
                             text = "Velto-Browser",
@@ -248,17 +236,23 @@ fun StartPageScreen(
                     }
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        text = "Chrome Speed · Firefox Privacy · UC Turbo Hub",
+                        text = "Fast · Private · AI-Powered",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Spacer(Modifier.height(16.dp))
+                    Spacer(Modifier.height(18.dp))
 
                     OutlinedTextField(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
                         placeholder = {
-                            Text("Search ${uiState.settings.searchEngine.label} or enter URL...")
+                            Text(
+                                if (voiceController.isListening) {
+                                    voiceController.statusText ?: "Listening..."
+                                } else {
+                                    "Search ${uiState.settings.searchEngine.label} or enter URL..."
+                                }
+                            )
                         },
                         singleLine = true,
                         shape = RoundedCornerShape(28.dp),
@@ -276,39 +270,59 @@ fun StartPageScreen(
                         trailingIcon = {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .padding(end = 6.dp)
-                                    .clip(RoundedCornerShape(20.dp))
-                                    .background(Brush.linearGradient(listOf(VeltoBlue, VeltoCyan)))
-                                    .clickable {
-                                        onAskVeltoAi(
-                                            searchQuery.ifBlank {
-                                                "Give me today's top web engineering insights"
-                                            }
-                                        )
-                                    }
-                                    .padding(horizontal = 12.dp, vertical = 7.dp)
-                                    .testTag("start_velto_ai_button")
+                                modifier = Modifier.padding(end = 6.dp)
                             ) {
-                                Icon(
-                                    Icons.Filled.AutoAwesome,
-                                    contentDescription = "Velto AI",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Spacer(Modifier.width(5.dp))
-                                Text(
-                                    text = "Velto AI",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = Color.White,
-                                    fontWeight = FontWeight.Bold
-                                )
+                                IconButton(
+                                    onClick = { voiceController.startVoiceSearch() },
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .testTag("start_voice_search_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Mic,
+                                        contentDescription = if (voiceController.isListening) "Stop voice search" else "Voice search",
+                                        tint = if (voiceController.isListening) DangerRose else MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
+                                Spacer(Modifier.width(2.dp))
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(20.dp))
+                                        .background(Brush.linearGradient(listOf(VeltoBlue, VeltoCyan)))
+                                        .clickable {
+                                            voiceController.stopVoiceSearch()
+                                            onAskVeltoAi(
+                                                searchQuery.ifBlank {
+                                                    "What can Velto-Browser help me research today?"
+                                                }
+                                            )
+                                        }
+                                        .padding(horizontal = 12.dp, vertical = 7.dp)
+                                        .testTag("start_velto_ai_button")
+                                ) {
+                                    Icon(
+                                        Icons.Filled.AutoAwesome,
+                                        contentDescription = "Velto AI",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(
+                                        text = "Velto AI",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = Color.White,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
                             }
                         },
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                         keyboardActions = KeyboardActions(
                             onSearch = {
                                 if (searchQuery.isNotBlank()) {
+                                    voiceController.stopVoiceSearch()
                                     onSearchSubmit(searchQuery)
                                 }
                             }
@@ -320,18 +334,44 @@ fun StartPageScreen(
                 }
             }
 
-            // Speed Dial 8-Tile Shortcut Grid
+            // Speed Dial Customizable Shortcut Grid
             item {
                 Column(
                     modifier = Modifier
                         .widthIn(max = 820.dp)
                         .fillMaxWidth()
                 ) {
-                    Text(
-                        text = "Speed Dial",
-                        style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.padding(bottom = 10.dp)
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 10.dp)
+                    ) {
+                        Text(
+                            text = "Speed Dial",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (uiState.speedDial.isNotEmpty()) {
+                                TextButton(
+                                    onClick = { editShortcutsMode = !editShortcutsMode },
+                                    modifier = Modifier.testTag("speed_dial_edit_toggle")
+                                ) {
+                                    Text(if (editShortcutsMode) "Done" else "Edit")
+                                }
+                            }
+                            TextButton(
+                                onClick = { showAddShortcutDialog = true },
+                                modifier = Modifier.testTag("speed_dial_add_button")
+                            ) {
+                                Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Add Shortcut")
+                            }
+                        }
+                    }
 
                     val columns = 4
                     val rows = uiState.speedDial.chunked(columns)
@@ -344,7 +384,9 @@ fun StartPageScreen(
                                 rowItems.forEach { tile ->
                                     SpeedDialTileCard(
                                         item = tile,
+                                        showRemove = editShortcutsMode,
                                         onClick = { onOpenUrl(tile.url, tile.title) },
+                                        onRemove = { onRemoveSpeedDial(tile.id) },
                                         modifier = Modifier.weight(1f)
                                     )
                                 }
@@ -356,47 +398,26 @@ fun StartPageScreen(
                     }
                 }
             }
-
-            // Discover News Feed Header
-            item {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier
-                        .widthIn(max = 820.dp)
-                        .fillMaxWidth()
-                ) {
-                    Text(
-                        text = "Discover Feed",
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                    Text(
-                        text = "${uiState.totalTrackersBlocked} trackers blocked",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = ShieldEmerald
-                    )
-                }
-            }
-
-            // Discover News Cards
-            items(uiState.discoverFeed, key = { it.id }) { article ->
-                DiscoverArticleCard(
-                    article = article,
-                    onOpen = { onOpenUrl(article.url, article.title) },
-                    onSummarize = { onSummarizeArticle(article) },
-                    modifier = Modifier
-                        .widthIn(max = 820.dp)
-                        .fillMaxWidth()
-                )
-            }
         }
+    }
+
+    if (showAddShortcutDialog) {
+        AddSpeedDialDialog(
+            onDismiss = { showAddShortcutDialog = false },
+            onConfirm = { title, url ->
+                showAddShortcutDialog = false
+                onAddSpeedDial(title, url)
+            }
+        )
     }
 }
 
 @Composable
 private fun SpeedDialTileCard(
     item: SpeedDialItem,
+    showRemove: Boolean,
     onClick: () -> Unit,
+    onRemove: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val accent = TileColors[item.colorIndex % TileColors.size]
@@ -410,126 +431,102 @@ private fun SpeedDialTileCard(
             .clickable { onClick() }
             .testTag("speed_dial_${item.id}")
     ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier.padding(vertical = 12.dp, horizontal = 6.dp)
-        ) {
-            Box(
-                contentAlignment = Alignment.Center,
+        Box(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(accent.copy(alpha = 0.15f))
+                    .fillMaxWidth()
+                    .padding(vertical = 14.dp, horizontal = 6.dp)
             ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(42.dp)
+                        .clip(CircleShape)
+                        .background(accent.copy(alpha = 0.15f))
+                ) {
+                    Text(
+                        text = item.badge,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = accent,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
                 Text(
-                    text = item.badge,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = accent,
-                    fontWeight = FontWeight.Bold
+                    text = item.title,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center
                 )
             }
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = item.title,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center
-            )
-            Text(
-                text = item.subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 10.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center
-            )
+
+            if (showRemove) {
+                IconButton(
+                    onClick = onRemove,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .size(26.dp)
+                        .testTag("remove_speed_dial_${item.id}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = "Remove ${item.title}",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun DiscoverArticleCard(
-    article: DiscoverArticle,
-    onOpen: () -> Unit,
-    onSummarize: () -> Unit,
-    modifier: Modifier = Modifier
+private fun AddSpeedDialDialog(
+    onDismiss: () -> Unit,
+    onConfirm: (title: String, url: String) -> Unit
 ) {
-    val accent = TileColors[article.accentIndex % TileColors.size]
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
-        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-        modifier = modifier
-            .clip(RoundedCornerShape(18.dp))
-            .clickable { onOpen() }
-            .testTag("discover_${article.id}")
-    ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = article.category,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = accent,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(accent.copy(alpha = 0.14f))
-                            .padding(horizontal = 8.dp, vertical = 3.dp)
-                    )
-                    Text(
-                        text = "${article.source} · ${article.readTime}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+    var title by remember { mutableStateOf("") }
+    var url by remember { mutableStateOf("") }
 
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(VeltoBlue.copy(alpha = 0.10f))
-                        .clickable { onSummarize() }
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
-                        .testTag("summarize_${article.id}")
-                ) {
-                    Icon(
-                        Icons.Filled.AutoAwesome,
-                        contentDescription = "AI Summarize",
-                        tint = VeltoBlue,
-                        modifier = Modifier.size(13.dp)
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        text = "AI Brief",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = VeltoBlue,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Add Speed Dial Shortcut") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it },
+                    label = { Text("Title") },
+                    placeholder = { Text("e.g. Android Developers") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("speed_dial_title_input")
+                )
+                OutlinedTextField(
+                    value = url,
+                    onValueChange = { url = it },
+                    label = { Text("Website URL") },
+                    placeholder = { Text("https://developer.android.com") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("speed_dial_url_input")
+                )
             }
-            Spacer(Modifier.height(10.dp))
-            Text(
-                text = article.title,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold
-            )
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = article.summary,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(title, url) },
+                enabled = url.isNotBlank(),
+                modifier = Modifier.testTag("confirm_add_speed_dial")
+            ) {
+                Text("Add")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
         }
-    }
+    )
 }

@@ -1,11 +1,6 @@
 package com.example.ui.screens
 
-import android.annotation.SuppressLint
-import android.graphics.Bitmap
-import android.webkit.WebChromeClient
-import android.webkit.WebSettings
-import android.webkit.WebView
-import android.webkit.WebViewClient
+import android.view.ViewGroup
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -20,28 +15,37 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.example.browser.WebViewPool
 import com.example.ui.theme.VeltoBlue
 
-@SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun WebPageScreen(
     tabId: String,
     url: String,
+    isIncognito: Boolean,
     isDesktopSite: Boolean,
     zoomPercent: Int,
-    onProgressMetadata: (title: String?, isLoading: Boolean, currentUrl: String?) -> Unit,
+    loadProgress: Int,
+    adBlockEnabled: Boolean,
+    darkReaderEnabled: Boolean,
+    onMetadataUpdate: (title: String?, isLoading: Boolean, currentUrl: String?, progress: Int) -> Unit,
+    onTrackerBlocked: () -> Unit,
+    onStartDownload: (url: String, fileName: String, mimeType: String) -> Unit,
     onSummarizePage: () -> Unit
 ) {
-    var loadProgress by remember(tabId) { mutableIntStateOf(0) }
+    val latestAdBlock by rememberUpdatedState(adBlockEnabled)
+    val latestDarkReader by rememberUpdatedState(darkReaderEnabled)
+    val latestMetadataCallback by rememberUpdatedState(onMetadataUpdate)
+    val latestTrackerCallback by rememberUpdatedState(onTrackerBlocked)
+    val latestDownloadCallback by rememberUpdatedState(onStartDownload)
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -55,48 +59,44 @@ fun WebPageScreen(
                 )
             }
 
-            AndroidView(
-                factory = { context ->
-                    WebView(context).apply {
-                        settings.javaScriptEnabled = true
-                        settings.domStorageEnabled = true
-                        settings.loadWithOverviewMode = true
-                        settings.useWideViewPort = true
-                        settings.builtInZoomControls = true
-                        settings.displayZoomControls = false
-                        settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-
-                        webViewClient = object : WebViewClient() {
-                            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                                onProgressMetadata(view?.title, true, url)
+            key(tabId) {
+                AndroidView(
+                    factory = { context ->
+                        val webView = WebViewPool.getOrCreate(
+                            context = context,
+                            tabId = tabId,
+                            initialUrl = url,
+                            isIncognito = isIncognito,
+                            isDesktopSite = isDesktopSite,
+                            zoomPercent = zoomPercent,
+                            adBlockEnabled = { latestAdBlock },
+                            darkReaderEnabled = { latestDarkReader },
+                            onMetadataUpdate = { title, loading, currentUrl, progress ->
+                                latestMetadataCallback(title, loading, currentUrl, progress)
+                            },
+                            onTrackerBlocked = { latestTrackerCallback() },
+                            onStartDownload = { dlUrl, fileName, mimeType ->
+                                latestDownloadCallback(dlUrl, fileName, mimeType)
                             }
-
-                            override fun onPageFinished(view: WebView?, url: String?) {
-                                onProgressMetadata(view?.title, false, url)
-                            }
-                        }
-
-                        webChromeClient = object : WebChromeClient() {
-                            override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                                loadProgress = newProgress
-                            }
-                        }
-                        loadUrl(url)
-                    }
-                },
-                update = { webView ->
-                    webView.settings.textZoom = zoomPercent
-                    webView.settings.userAgentString = if (isDesktopSite) {
-                        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
-                    } else {
-                        null
-                    }
-                    if (webView.url != url && url.startsWith("http")) {
-                        webView.loadUrl(url)
-                    }
-                },
-                modifier = Modifier.fillMaxSize()
-            )
+                        )
+                        (webView.parent as? ViewGroup)?.removeView(webView)
+                        webView.layoutParams = ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT
+                        )
+                        webView
+                    },
+                    update = { webView ->
+                        WebViewPool.applySettings(
+                            webView = webView,
+                            isDesktopSite = isDesktopSite,
+                            zoomPercent = zoomPercent,
+                            darkReader = latestDarkReader
+                        )
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
         }
 
         ExtendedFloatingActionButton(

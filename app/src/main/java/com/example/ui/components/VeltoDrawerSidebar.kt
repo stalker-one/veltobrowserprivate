@@ -88,7 +88,7 @@ fun VeltoSidebarDrawerContent(
         DrawerPageEntry("Bookmarks", "velto://bookmarks", Icons.Filled.Bookmark, "${uiState.bookmarks.size}"),
         DrawerPageEntry("History", "velto://history", Icons.Outlined.History),
         DrawerPageEntry(
-            "Turbo Downloads",
+            "Downloads",
             "velto://downloads",
             Icons.Filled.Download,
             if (uiState.activeDownloadCount > 0) "${uiState.activeDownloadCount} active" else null

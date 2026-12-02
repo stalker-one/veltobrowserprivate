@@ -86,6 +86,8 @@ import com.example.viewmodel.BrowserUiState
 @Composable
 fun DesktopBrowserShell(
     uiState: BrowserUiState,
+    canGoBack: Boolean,
+    canGoForward: Boolean,
     onOpenSidebar: () -> Unit,
     onSelectTab: (String) -> Unit,
     onCloseTab: (String) -> Unit,
@@ -151,14 +153,14 @@ fun DesktopBrowserShell(
                 }
                 IconButton(
                     onClick = onBack,
-                    enabled = activeTab.backStack.isNotEmpty(),
+                    enabled = canGoBack,
                     modifier = Modifier.size(38.dp).testTag("desktop_back_button")
                 ) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", modifier = Modifier.size(18.dp))
                 }
                 IconButton(
                     onClick = onForward,
-                    enabled = activeTab.forwardStack.isNotEmpty(),
+                    enabled = canGoForward,
                     modifier = Modifier.size(38.dp).testTag("desktop_forward_button")
                 ) {
                     Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Forward", modifier = Modifier.size(18.dp))
@@ -425,8 +427,8 @@ fun DesktopBrowserShell(
             }
         }
 
-        // 3. Optional Bookmarks Bar
-        if (uiState.settings.showBookmarksBar) {
+        // 3. Optional Bookmarks Bar (hidden when empty)
+        if (uiState.settings.showBookmarksBar && uiState.bookmarks.isNotEmpty()) {
             DesktopBookmarksBar(
                 bookmarks = uiState.bookmarks.take(7),
                 onOpenBookmark = onNavigateUrl

@@ -2,7 +2,6 @@ package com.example.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -12,8 +11,10 @@ import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -56,14 +57,22 @@ fun VeltoBrowserApp(
     val scope = rememberCoroutineScope()
 
     val activeTab = uiState.activeTab
-    val isIncognitoTheme = activeTab.isIncognito || uiState.currentPage is VeltoPage.Incognito
+    val isIncognitoTheme by remember(activeTab.isIncognito, uiState.currentPage) {
+        derivedStateOf { activeTab.isIncognito || uiState.currentPage is VeltoPage.Incognito }
+    }
+    val canGoBack = remember(activeTab.id, activeTab.url, activeTab.backStack, activeTab.loadProgress) {
+        viewModel.canCurrentTabGoBack()
+    }
+    val canGoForward = remember(activeTab.id, activeTab.url, activeTab.forwardStack, activeTab.loadProgress) {
+        viewModel.canCurrentTabGoForward()
+    }
 
     BackHandler(
         enabled = drawerState.isOpen ||
             uiState.showSearchOverlay ||
             uiState.showAiSheet ||
             uiState.showBottomMenuSheet ||
-            activeTab.backStack.isNotEmpty()
+            canGoBack
     ) {
         when {
             drawerState.isOpen -> scope.launch { drawerState.close() }
@@ -109,6 +118,8 @@ fun VeltoBrowserApp(
                     PlatformMode.DESKTOP_UI -> {
                         DesktopBrowserShell(
                             uiState = uiState,
+                            canGoBack = canGoBack,
+                            canGoForward = canGoForward,
                             onOpenSidebar = { scope.launch { drawerState.open() } },
                             onSelectTab = viewModel::selectTab,
                             onCloseTab = viewModel::closeTab,
@@ -138,6 +149,8 @@ fun VeltoBrowserApp(
                         AndroidBrowserShell(
                             uiState = uiState,
                             isFramed = uiState.platformMode == PlatformMode.ANDROID_APP,
+                            canGoBack = canGoBack,
+                            canGoForward = canGoForward,
                             onOpenSidebar = { scope.launch { drawerState.open() } },
                             onNavigateUrl = { url -> viewModel.navigateToUrl(url) },
                             onNavigateInput = viewModel::navigateToInput,
@@ -231,12 +244,10 @@ private fun VeltoPageViewport(
                 onSearchSubmit = viewModel::navigateToInput,
                 onOpenUrl = { url, title -> viewModel.navigateToUrl(url, title) },
                 onAskVeltoAi = viewModel::askVeltoAi,
-                onSummarizeArticle = { article ->
-                    viewModel.summarizeCurrentPage(
-                        "Article Title: ${article.title}\nSource: ${article.source}\nSummary: ${article.summary}"
-                    )
-                },
-                onCycleWallpaper = viewModel::cycleWallpaper
+                onCycleWallpaper = viewModel::cycleWallpaper,
+                onAddSpeedDial = viewModel::addSpeedDialShortcut,
+                onRemoveSpeedDial = viewModel::removeSpeedDialShortcut,
+                onShowToast = viewModel::showToast
             )
         }
         is VeltoPage.Tabs -> {
@@ -282,16 +293,14 @@ private fun VeltoPageViewport(
             DownloadsScreen(
                 uiState = uiState,
                 onSelectFilter = viewModel::setDownloadFilter,
-                onTogglePause = viewModel::toggleDownloadPause,
                 onDeleteDownload = viewModel::deleteDownload,
-                onStartTestDownload = viewModel::startTestTurboDownload
+                onOpenSystemDownloads = viewModel::openDeviceDownloadsToInstallApk
             )
         }
         is VeltoPage.Extensions -> {
             ExtensionsScreen(
                 uiState = uiState,
                 onToggleExtension = viewModel::toggleExtensionEnabled,
-                onInstallExtension = viewModel::installExtension,
                 onLaunchAiSummarizer = { viewModel.summarizeCurrentPage() }
             )
         }
@@ -308,23 +317,32 @@ private fun VeltoPageViewport(
                 onToggleTrackerShield = viewModel::toggleTrackerShield,
                 onToggleHttpsOnly = viewModel::toggleHttpsOnly,
                 onSelectSearchEngine = viewModel::setSearchEngine,
-                onToggleTurboEngine = viewModel::toggleTurboEngine
+                onInspectLocalApk = viewModel::inspectLocalApk,
+                onOpenDeviceDownloads = viewModel::openDeviceDownloadsToInstallApk
             )
         }
         is VeltoPage.Web -> {
+            val tab = uiState.activeTab
             WebPageScreen(
-                tabId = uiState.activeTab.id,
+                tabId = tab.id,
                 url = page.webUrl,
+                isIncognito = tab.isIncognito,
                 isDesktopSite = uiState.settings.isDesktopSite || isDesktopMode,
                 zoomPercent = uiState.settings.zoomPercent,
-                onProgressMetadata = { title, loading, currentUrl ->
-                    viewModel.updateActiveWebTitleAndLoading(
-                        tabId = uiState.activeTab.id,
+                loadProgress = tab.loadProgress,
+                adBlockEnabled = uiState.settings.adBlockerEnabled && uiState.settings.trackerShieldEnabled,
+                darkReaderEnabled = uiState.darkReaderEnabled,
+                onMetadataUpdate = { title, loading, currentUrl, progress ->
+                    viewModel.updateActiveWebMetadata(
+                        tabId = tab.id,
                         title = title,
                         isLoading = loading,
-                        currentUrl = currentUrl
+                        currentUrl = currentUrl,
+                        progress = progress
                     )
                 },
+                onTrackerBlocked = { viewModel.incrementTrackerBlocked(tab.id) },
+                onStartDownload = viewModel::enqueueRealDownload,
                 onSummarizePage = { viewModel.summarizeCurrentPage() }
             )
         }

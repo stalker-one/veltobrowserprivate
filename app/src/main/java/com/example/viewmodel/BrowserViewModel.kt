@@ -11,18 +11,25 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.browser.LocalApkUpdater
 import com.example.data.BrowserRepository
+import com.example.data.OnlineExtensionCatalog
+import com.example.firebase.signOutGoogle
 import com.example.model.AiUiState
 import com.example.model.BookmarkItem
 import com.example.model.BrowserSettings
 import com.example.model.DownloadItem
 import com.example.model.DownloadStatus
 import com.example.model.ExtensionItem
+import com.example.model.FontStyle
 import com.example.model.HistoryGroup
 import com.example.model.HistoryItem
 import com.example.model.LocalApkInspection
+import com.example.model.OnlineExtensionCatalogItem
 import com.example.model.SearchEngine
 import com.example.model.SpeedDialItem
+import com.example.model.ThemeStyle
+import com.example.model.UiCornerStyle
 import com.example.model.VeltoPage
+import com.google.firebase.firestore.FirebaseFirestore
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -42,13 +49,20 @@ private const val TAG = "BrowserViewModel"
 
 @Immutable
 data class BrowserUiState(
+    val userId: String = "",
+    val userDisplayName: String = "",
+    val userEmail: String = "",
+    val isCloudSynced: Boolean = false,
     val settings: BrowserSettings = BrowserSettings(),
     val speedDial: List<SpeedDialItem> = emptyList(),
     val bookmarks: List<BookmarkItem> = emptyList(),
     val history: List<HistoryItem> = emptyList(),
     val downloads: List<DownloadItem> = emptyList(),
     val extensions: List<ExtensionItem> = emptyList(),
-    val darkReaderEnabled: Boolean = false,
+    val onlineCatalog: List<OnlineExtensionCatalogItem> = OnlineExtensionCatalog.defaultCatalog,
+    val aiSuggestedExtensions: List<OnlineExtensionCatalogItem> = emptyList(),
+    val isSearchingOnlineExtensions: Boolean = false,
+    val onlineExtensionError: String? = null,
     val totalTrackersBlocked: Int = 0,
     val localApkInspection: LocalApkInspection? = null,
     val showAiSheet: Boolean = false,
@@ -62,45 +76,125 @@ data class BrowserUiState(
     val enabledExtensionCount: Int
         get() = extensions.count { it.isEnabled }
 
+    val darkReaderEnabled: Boolean
+        get() = extensions.any { it.scriptKey == "dark_reader" && it.isEnabled }
+
+    val youtubeAdBlockEnabled: Boolean
+        get() = extensions.any { it.scriptKey == "youtube_total_adblock" && it.isEnabled } ||
+            (settings.adBlockerEnabled && settings.trackerShieldEnabled)
+
+    val sponsorBlockEnabled: Boolean
+        get() = extensions.any {
+            (it.scriptKey == "sponsorblock_skip" || it.scriptKey == "youtube_total_adblock") && it.isEnabled
+        }
+
+    val cookieHiderEnabled: Boolean
+        get() = extensions.any { it.scriptKey == "cookie_hider" && it.isEnabled }
+
+    val amoledWebEnabled: Boolean
+        get() = extensions.any { it.scriptKey == "amoled_web" && it.isEnabled }
+
+    val readerFocusEnabled: Boolean
+        get() = extensions.any { it.scriptKey == "reader_focus" && it.isEnabled }
+
+    val videoBoostEnabled: Boolean
+        get() = extensions.any { it.scriptKey == "video_boost" && it.isEnabled }
+
+    val utmStripperEnabled: Boolean
+        get() = extensions.any { it.scriptKey == "utm_stripper" && it.isEnabled }
+
     fun isBookmarked(url: String): Boolean =
         bookmarks.any { it.url.equals(url, ignoreCase = true) }
+
+    fun isExtensionInstalled(id: String): Boolean =
+        extensions.any { it.id == id }
 }
 
-class BrowserViewModel(application: Application) : AndroidViewModel(application) {
+class BrowserViewModel(
+    application: Application,
+    firestore: FirebaseFirestore,
+    private val userId: String,
+    private val userDisplayName: String,
+    private val userEmail: String
+) : AndroidViewModel(application) {
 
-    private val repository = BrowserRepository(application)
+    private val repository = BrowserRepository(
+        context = application,
+        firestore = firestore,
+        userId = userId,
+        userDisplayName = userDisplayName,
+        userEmail = userEmail
+    )
+
     private var downloadPollJob: Job? = null
     private var toastJob: Job? = null
     private var aiJob: Job? = null
+    private var onlineSearchJob: Job? = null
 
-    private val _uiState = MutableStateFlow(createInitialState())
+    private val _uiState = MutableStateFlow(
+        BrowserUiState(
+            userId = userId,
+            userDisplayName = userDisplayName.ifBlank { "Velto User" },
+            userEmail = userEmail,
+            speedDial = BrowserRepository.defaultSpeedDial(),
+            extensions = BrowserRepository.defaultBuiltInExtensions(),
+            downloads = repository.loadDownloads()
+        )
+    )
     val uiState: StateFlow<BrowserUiState> = _uiState.asStateFlow()
 
     init {
+        viewModelScope.launch {
+            repository.ensureUserSeeded().onFailure { e ->
+                Log.w(TAG, "Cloud seeding issue", e)
+            }
+        }
+        viewModelScope.launch {
+            repository.observeProfile().collect { profile ->
+                _uiState.update { state ->
+                    state.copy(
+                        isCloudSynced = true,
+                        settings = profile.settings,
+                        totalTrackersBlocked = profile.totalTrackersBlocked
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            repository.observeSpeedDial().collect { items ->
+                if (items.isNotEmpty()) {
+                    _uiState.update { it.copy(speedDial = items) }
+                }
+            }
+        }
+        viewModelScope.launch {
+            repository.observeBookmarks().collect { items ->
+                _uiState.update { it.copy(bookmarks = items) }
+            }
+        }
+        viewModelScope.launch {
+            repository.observeHistory().collect { items ->
+                _uiState.update { it.copy(history = items) }
+            }
+        }
+        viewModelScope.launch {
+            repository.observeExtensions().collect { items ->
+                if (items.isNotEmpty()) {
+                    _uiState.update { it.copy(extensions = items) }
+                }
+            }
+        }
+
         if (_uiState.value.downloads.any { it.status == DownloadStatus.DOWNLOADING && it.systemDownloadId > 0L }) {
             startDownloadProgressPolling()
         }
-    }
-
-    private fun createInitialState(): BrowserUiState {
-        val settings = repository.loadSettings()
-        return BrowserUiState(
-            settings = settings,
-            speedDial = repository.loadSpeedDial(),
-            bookmarks = repository.loadBookmarks(),
-            history = repository.loadHistory(),
-            downloads = repository.loadDownloads(),
-            extensions = repository.loadExtensions(settings),
-            darkReaderEnabled = repository.isDarkReaderEnabled(),
-            totalTrackersBlocked = repository.loadTotalTrackersBlocked()
-        )
     }
 
     fun showToast(message: String) {
         toastJob?.cancel()
         _uiState.update { it.copy(toastMessage = message) }
         toastJob = viewModelScope.launch {
-            delay(2500L)
+            delay(2400L)
             _uiState.update { it.copy(toastMessage = null) }
         }
     }
@@ -109,15 +203,21 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         _uiState.update { it.copy(toastMessage = null) }
     }
 
+    fun refreshInternalPage(page: VeltoPage) {
+        viewModelScope.launch {
+            repository.ensureUserSeeded()
+        }
+        showToast("Refreshed ${page.title}")
+    }
+
     fun incrementTotalTrackersBlocked() {
-        _uiState.update { state ->
-            val nextTotal = state.totalTrackersBlocked + 1
-            repository.saveTotalTrackersBlocked(nextTotal)
-            state.copy(totalTrackersBlocked = nextTotal)
+        _uiState.update { it.copy(totalTrackersBlocked = it.totalTrackersBlocked + 1) }
+        viewModelScope.launch {
+            repository.incrementTrackersBlocked()
         }
     }
 
-    // --- Speed Dial Customization ---
+    // --- Speed Dial ---
 
     fun addSpeedDialShortcut(title: String, rawUrl: String) {
         val trimmed = rawUrl.trim()
@@ -135,21 +235,24 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             title = cleanTitle,
             url = url,
             badge = badge,
-            colorIndex = _uiState.value.speedDial.size % 8
+            colorIndex = _uiState.value.speedDial.size % 8,
+            sortOrder = (_uiState.value.speedDial.maxOfOrNull { it.sortOrder } ?: 0) + 1
         )
-        _uiState.update { state ->
-            val updated = state.speedDial + item
-            repository.saveSpeedDial(updated)
-            state.copy(speedDial = updated)
+        _uiState.update { it.copy(speedDial = it.speedDial + item) }
+        viewModelScope.launch {
+            repository.addSpeedDial(item).onFailure {
+                showToast("Failed to sync Speed Dial item")
+            }
         }
         showToast("Added \"$cleanTitle\" to Speed Dial")
     }
 
     fun removeSpeedDialShortcut(id: String) {
         _uiState.update { state ->
-            val updated = state.speedDial.filterNot { it.id == id }
-            repository.saveSpeedDial(updated)
-            state.copy(speedDial = updated)
+            state.copy(speedDial = state.speedDial.filterNot { it.id == id })
+        }
+        viewModelScope.launch {
+            repository.removeSpeedDial(id)
         }
     }
 
@@ -177,20 +280,24 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             createdAt = SimpleDateFormat("MMM d, h:mm a", Locale.getDefault()).format(Date())
         )
         _uiState.update { state ->
-            val updated = listOf(newBookmark) + state.bookmarks.filterNot {
-                it.url.equals(cleanUrl, ignoreCase = true)
-            }
-            repository.saveBookmarks(updated)
-            state.copy(bookmarks = updated)
+            state.copy(
+                bookmarks = listOf(newBookmark) + state.bookmarks.filterNot {
+                    it.url.equals(cleanUrl, ignoreCase = true)
+                }
+            )
+        }
+        viewModelScope.launch {
+            repository.addBookmark(newBookmark)
         }
         showToast("Bookmarked \"$cleanTitle\"")
     }
 
     fun deleteBookmark(id: String) {
         _uiState.update { state ->
-            val updated = state.bookmarks.filterNot { it.id == id }
-            repository.saveBookmarks(updated)
-            state.copy(bookmarks = updated)
+            state.copy(bookmarks = state.bookmarks.filterNot { it.id == id })
+        }
+        viewModelScope.launch {
+            repository.deleteBookmark(id)
         }
         showToast("Bookmark removed")
     }
@@ -207,17 +314,19 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             group = HistoryGroup.TODAY
         )
         _uiState.update { state ->
-            val updated = (listOf(item) + state.history).take(100)
-            repository.saveHistory(updated)
-            state.copy(history = updated)
+            state.copy(history = (listOf(item) + state.history).take(100))
+        }
+        viewModelScope.launch {
+            repository.addHistory(item)
         }
     }
 
     fun removeHistoryItem(id: String) {
         _uiState.update { state ->
-            val updated = state.history.filterNot { it.id == id }
-            repository.saveHistory(updated)
-            state.copy(history = updated)
+            state.copy(history = state.history.filterNot { it.id == id })
+        }
+        viewModelScope.launch {
+            repository.deleteHistoryItem(id)
         }
     }
 
@@ -235,7 +344,6 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
         _uiState.update { state ->
             val updatedHistory = if (clearHistory) emptyList() else state.history
-            if (clearHistory) repository.saveHistory(emptyList())
             val updatedDownloads = if (clearDownloads) {
                 val filtered = state.downloads.filter { it.status == DownloadStatus.DOWNLOADING }
                 repository.saveDownloads(filtered)
@@ -243,15 +351,15 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             } else {
                 state.downloads
             }
-            state.copy(
-                history = updatedHistory,
-                downloads = updatedDownloads
-            )
+            state.copy(history = updatedHistory, downloads = updatedDownloads)
+        }
+        if (clearHistory) {
+            viewModelScope.launch { repository.clearAllHistory() }
         }
         showToast("Selected browsing data cleared")
     }
 
-    // --- Real Device Downloads via DownloadManager ---
+    // --- Downloads ---
 
     fun enqueueRealDownload(url: String, fileName: String, mimeType: String) {
         try {
@@ -355,28 +463,106 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    // --- Real Functional Extensions ---
+    // --- Extensions & Online Extensions Store ---
 
     fun toggleExtensionEnabled(id: String, activeTitle: String = "", activeUrl: String = "") {
+        val currentExt = _uiState.value.extensions.firstOrNull { it.id == id } ?: return
+        val nextEnabled = !currentExt.isEnabled
+
         when (id) {
+            "ext_ai_summarizer" -> {
+                summarizePage(activeTitle, activeUrl)
+                return
+            }
             "ext_adblock" -> {
-                val next = !(_uiState.value.settings.adBlockerEnabled && _uiState.value.settings.trackerShieldEnabled)
-                updateSettings { it.copy(adBlockerEnabled = next, trackerShieldEnabled = next) }
+                updateSettings { it.copy(adBlockerEnabled = nextEnabled, trackerShieldEnabled = nextEnabled) }
             }
-            "ext_darkreader" -> {
-                val next = !_uiState.value.darkReaderEnabled
-                repository.setDarkReaderEnabled(next)
-                _uiState.update { state ->
-                    state.copy(
-                        darkReaderEnabled = next,
-                        extensions = repository.loadExtensions(state.settings)
-                    )
+            "ext_desktop_view" -> {
+                updateSettings { it.copy(isDesktopSite = nextEnabled) }
+            }
+            "ext_https_guard" -> {
+                updateSettings { it.copy(httpsOnlyEnabled = nextEnabled) }
+            }
+        }
+
+        _uiState.update { state ->
+            state.copy(
+                extensions = state.extensions.map { ext ->
+                    if (ext.id == id) ext.copy(isEnabled = nextEnabled) else ext
                 }
-                showToast(if (next) "Dark Reader enabled for webpages" else "Dark Reader disabled")
+            )
+        }
+        viewModelScope.launch {
+            repository.setExtensionEnabled(id, nextEnabled)
+        }
+        showToast("${currentExt.name} ${if (nextEnabled) "enabled" else "paused"}")
+    }
+
+    fun installOnlineExtension(item: OnlineExtensionCatalogItem) {
+        val newExt = ExtensionItem(
+            id = item.id,
+            name = item.name,
+            version = item.version,
+            description = item.description,
+            capabilitySummary = item.capabilitySummary,
+            category = item.category,
+            isEnabled = true,
+            accentIndex = item.accentIndex,
+            isBuiltIn = false,
+            scriptKey = item.scriptKey
+        )
+        _uiState.update { state ->
+            val withoutOld = state.extensions.filterNot { it.id == newExt.id }
+            state.copy(extensions = withoutOld + newExt)
+        }
+        viewModelScope.launch {
+            repository.installExtension(item).onFailure {
+                showToast("Installed locally; cloud sync pending")
             }
-            "ext_desktop_view" -> toggleDesktopSite()
-            "ext_https_guard" -> toggleHttpsOnly()
-            "ext_ai_summarizer" -> summarizePage(activeTitle, activeUrl)
+        }
+        showToast("Installed & enabled \"${item.name}\"")
+    }
+
+    fun uninstallExtension(id: String) {
+        val target = _uiState.value.extensions.firstOrNull { it.id == id } ?: return
+        if (target.isBuiltIn) {
+            showToast("Core extensions can be paused using the toggle")
+            return
+        }
+        _uiState.update { state ->
+            state.copy(extensions = state.extensions.filterNot { it.id == id })
+        }
+        viewModelScope.launch {
+            repository.uninstallExtension(id)
+        }
+        showToast("Removed \"${target.name}\"")
+    }
+
+    fun suggestOnlineExtensionsWithAi(query: String) {
+        onlineSearchJob?.cancel()
+        _uiState.update {
+            it.copy(isSearchingOnlineExtensions = true, onlineExtensionError = null)
+        }
+        onlineSearchJob = viewModelScope.launch {
+            repository.suggestOnlineExtensions(query).fold(
+                onSuccess = { suggestions ->
+                    _uiState.update {
+                        it.copy(
+                            isSearchingOnlineExtensions = false,
+                            aiSuggestedExtensions = suggestions,
+                            onlineExtensionError = null
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(
+                            isSearchingOnlineExtensions = false,
+                            onlineExtensionError = err.localizedMessage ?: "Unable to fetch online suggestions."
+                        )
+                    }
+                }
+            )
         }
     }
 
@@ -396,10 +582,25 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    // --- Settings ---
+    // --- Settings, Themes, Fonts & Styles ---
 
     fun toggleDarkMode() {
         updateSettings { it.copy(isDarkMode = !it.isDarkMode) }
+    }
+
+    fun setThemeStyle(style: ThemeStyle) {
+        updateSettings { it.copy(themeStyle = style) }
+        showToast("Theme set to ${style.label}")
+    }
+
+    fun setFontStyle(fontStyle: FontStyle) {
+        updateSettings { it.copy(fontStyle = fontStyle) }
+        showToast("Font set to ${fontStyle.label}")
+    }
+
+    fun setCornerStyle(cornerStyle: UiCornerStyle) {
+        updateSettings { it.copy(cornerStyle = cornerStyle) }
+        showToast("Design style set to ${cornerStyle.label}")
     }
 
     fun toggleBookmarksBar() {
@@ -408,8 +609,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     fun adjustZoom(delta: Int) {
         updateSettings {
-            val next = (it.zoomPercent + delta).coerceIn(75, 150)
-            it.copy(zoomPercent = next)
+            it.copy(zoomPercent = (it.zoomPercent + delta).coerceIn(75, 150))
         }
     }
 
@@ -426,19 +626,26 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     fun toggleDesktopSite() {
         val next = !_uiState.value.settings.isDesktopSite
         updateSettings { it.copy(isDesktopSite = next) }
+        syncBuiltInExtension("ext_desktop_view", next)
         showToast(if (next) "Desktop site mode enabled" else "Mobile site mode enabled")
     }
 
     fun toggleAdBlocker() {
-        updateSettings { it.copy(adBlockerEnabled = !it.adBlockerEnabled) }
+        val next = !_uiState.value.settings.adBlockerEnabled
+        updateSettings { it.copy(adBlockerEnabled = next) }
+        syncBuiltInExtension("ext_adblock", next && _uiState.value.settings.trackerShieldEnabled)
     }
 
     fun toggleTrackerShield() {
-        updateSettings { it.copy(trackerShieldEnabled = !it.trackerShieldEnabled) }
+        val next = !_uiState.value.settings.trackerShieldEnabled
+        updateSettings { it.copy(trackerShieldEnabled = next) }
+        syncBuiltInExtension("ext_adblock", _uiState.value.settings.adBlockerEnabled && next)
     }
 
     fun toggleHttpsOnly() {
-        updateSettings { it.copy(httpsOnlyEnabled = !it.httpsOnlyEnabled) }
+        val next = !_uiState.value.settings.httpsOnlyEnabled
+        updateSettings { it.copy(httpsOnlyEnabled = next) }
+        syncBuiltInExtension("ext_https_guard", next)
     }
 
     fun setSearchEngine(engine: SearchEngine) {
@@ -450,14 +657,30 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         updateSettings { it.copy(wallpaperIndex = (it.wallpaperIndex + 1) % 3) }
     }
 
-    private fun updateSettings(transform: (BrowserSettings) -> BrowserSettings) {
+    fun signOut(context: Context) {
+        viewModelScope.launch {
+            signOutGoogle(context)
+        }
+    }
+
+    private fun syncBuiltInExtension(id: String, enabled: Boolean) {
         _uiState.update { state ->
-            val updated = transform(state.settings)
-            repository.saveSettings(updated)
             state.copy(
-                settings = updated,
-                extensions = repository.loadExtensions(updated)
+                extensions = state.extensions.map {
+                    if (it.id == id) it.copy(isEnabled = enabled) else it
+                }
             )
+        }
+        viewModelScope.launch {
+            repository.setExtensionEnabled(id, enabled)
+        }
+    }
+
+    private fun updateSettings(transform: (BrowserSettings) -> BrowserSettings) {
+        val updated = transform(_uiState.value.settings)
+        _uiState.update { it.copy(settings = updated) }
+        viewModelScope.launch {
+            repository.saveSettings(updated)
         }
     }
 

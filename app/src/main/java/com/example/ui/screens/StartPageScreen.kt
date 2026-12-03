@@ -2,11 +2,12 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -18,7 +19,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Wallpaper
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -65,12 +66,11 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.browser.rememberVoiceSearchController
 import com.example.model.SpeedDialItem
+import com.example.ui.components.SpeedDialBrandIcon
 import com.example.ui.components.VeltoCompassLogo
 import com.example.ui.theme.DangerRose
 import com.example.ui.theme.ShieldEmerald
 import com.example.ui.theme.TileColors
-import com.example.ui.theme.VeltoBlue
-import com.example.ui.theme.VeltoCyan
 import com.example.viewmodel.BrowserUiState
 
 @Composable
@@ -89,6 +89,8 @@ fun StartPageScreen(
     var showAddShortcutDialog by rememberSaveable { mutableStateOf(false) }
     var editShortcutsMode by rememberSaveable { mutableStateOf(false) }
     val wallpaperIndex = uiState.settings.wallpaperIndex
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val secondaryColor = MaterialTheme.colorScheme.secondary
 
     val voiceController = rememberVoiceSearchController(
         onPartialResult = { partial -> searchQuery = partial },
@@ -100,7 +102,6 @@ fun StartPageScreen(
     )
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // Wallpaper Background Layer
         when (wallpaperIndex) {
             1 -> {
                 Image(
@@ -120,11 +121,11 @@ fun StartPageScreen(
             }
             else -> {
                 val bgSurface = MaterialTheme.colorScheme.background
-                val bgGradient = remember(bgSurface) {
+                val bgGradient = remember(bgSurface, primaryColor, secondaryColor) {
                     Brush.verticalGradient(
                         listOf(
-                            VeltoBlue.copy(alpha = 0.08f),
-                            VeltoCyan.copy(alpha = 0.04f),
+                            primaryColor.copy(alpha = 0.08f),
+                            secondaryColor.copy(alpha = 0.04f),
                             bgSurface
                         )
                     )
@@ -143,8 +144,7 @@ fun StartPageScreen(
             verticalArrangement = Arrangement.spacedBy(20.dp),
             modifier = Modifier.fillMaxSize()
         ) {
-            // Top Controls: Real Velto Shield Counter (when > 0) + Wallpaper Switcher
-            item {
+            item(key = "start_top_bar", contentType = "top_bar") {
                 Row(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
@@ -215,14 +215,13 @@ fun StartPageScreen(
                 }
             }
 
-            // Hero Branding + Search Bar with Voice Mic & Velto AI Action
-            item {
+            item(key = "start_hero_search", contentType = "hero") {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
                         .widthIn(max = 680.dp)
                         .fillMaxWidth()
-                        .padding(top = 12.dp)
+                        .padding(top = 8.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         VeltoCompassLogo(size = 44.dp)
@@ -230,7 +229,7 @@ fun StartPageScreen(
                         Text(
                             text = "Velto-Browser",
                             style = TextStyle(
-                                brush = Brush.linearGradient(listOf(VeltoBlue, VeltoCyan)),
+                                brush = Brush.linearGradient(listOf(primaryColor, secondaryColor)),
                                 fontSize = 30.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 letterSpacing = (-0.5).sp
@@ -239,7 +238,7 @@ fun StartPageScreen(
                     }
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        text = "Fast · Private · AI-Powered",
+                        text = "${uiState.settings.themeStyle.label} · ${uiState.settings.fontStyle.label}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -258,7 +257,7 @@ fun StartPageScreen(
                             )
                         },
                         singleLine = true,
-                        shape = RoundedCornerShape(28.dp),
+                        shape = MaterialTheme.shapes.extraLarge,
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedContainerColor = MaterialTheme.colorScheme.surface,
                             unfocusedContainerColor = MaterialTheme.colorScheme.surface
@@ -267,7 +266,7 @@ fun StartPageScreen(
                             Icon(
                                 Icons.Filled.Search,
                                 contentDescription = "Search",
-                                tint = MaterialTheme.colorScheme.primary
+                                tint = primaryColor
                             )
                         },
                         trailingIcon = {
@@ -284,7 +283,7 @@ fun StartPageScreen(
                                     Icon(
                                         imageVector = Icons.Filled.Mic,
                                         contentDescription = if (voiceController.isListening) "Stop voice search" else "Voice search",
-                                        tint = if (voiceController.isListening) DangerRose else MaterialTheme.colorScheme.primary,
+                                        tint = if (voiceController.isListening) DangerRose else primaryColor,
                                         modifier = Modifier.size(19.dp)
                                     )
                                 }
@@ -292,8 +291,8 @@ fun StartPageScreen(
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(20.dp))
-                                        .background(Brush.linearGradient(listOf(VeltoBlue, VeltoCyan)))
+                                        .clip(MaterialTheme.shapes.extraLarge)
+                                        .background(Brush.linearGradient(listOf(primaryColor, secondaryColor)))
                                         .clickable {
                                             voiceController.stopVoiceSearch()
                                             onAskVeltoAi(
@@ -337,8 +336,7 @@ fun StartPageScreen(
                 }
             }
 
-            // Speed Dial Customizable Shortcut Grid
-            item {
+            item(key = "start_speed_dial", contentType = "speed_dial") {
                 Column(
                     modifier = Modifier
                         .widthIn(max = 820.dp)
@@ -352,7 +350,7 @@ fun StartPageScreen(
                             .padding(bottom = 10.dp)
                     ) {
                         Text(
-                            text = "Speed Dial",
+                            text = "Speed Dial & Favorites",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -376,8 +374,10 @@ fun StartPageScreen(
                         }
                     }
 
-                    val columns = 4
-                    val rows = uiState.speedDial.chunked(columns)
+                    val columns = if (isDesktopMode) 6 else 4
+                    val rows = remember(uiState.speedDial, columns) {
+                        uiState.speedDial.chunked(columns)
+                    }
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         rows.forEach { rowItems ->
                             Row(
@@ -425,12 +425,12 @@ private fun SpeedDialTileCard(
 ) {
     val accent = TileColors[item.colorIndex % TileColors.size]
     Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
         tonalElevation = 1.dp,
         border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
+            .clip(MaterialTheme.shapes.medium)
             .clickable { onClick() }
             .testTag("speed_dial_${item.id}")
     ) {
@@ -439,22 +439,15 @@ private fun SpeedDialTileCard(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 14.dp, horizontal = 6.dp)
+                    .padding(vertical = 13.dp, horizontal = 6.dp)
             ) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .size(42.dp)
-                        .clip(CircleShape)
-                        .background(accent.copy(alpha = 0.15f))
-                ) {
-                    Text(
-                        text = item.badge,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = accent,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
+                SpeedDialBrandIcon(
+                    url = item.url,
+                    title = item.title,
+                    badge = item.badge,
+                    accentColor = accent,
+                    size = 44.dp
+                )
                 Spacer(Modifier.height(8.dp))
                 Text(
                     text = item.title,
@@ -486,6 +479,7 @@ private fun SpeedDialTileCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AddSpeedDialDialog(
     onDismiss: () -> Unit,
@@ -494,16 +488,46 @@ private fun AddSpeedDialDialog(
     var title by rememberSaveable { mutableStateOf("") }
     var url by rememberSaveable { mutableStateOf("") }
 
+    val quickSites = remember {
+        listOf(
+            "YouTube" to "https://m.youtube.com",
+            "X" to "https://x.com",
+            "Instagram" to "https://www.instagram.com",
+            "Reddit" to "https://www.reddit.com",
+            "ChatGPT" to "https://chatgpt.com",
+            "Android Dev" to "https://developer.android.com"
+        )
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Add Speed Dial Shortcut") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Quick picks:",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    quickSites.forEach { (presetTitle, presetUrl) ->
+                        AssistChip(
+                            onClick = {
+                                title = presetTitle
+                                url = presetUrl
+                            },
+                            label = { Text(presetTitle, style = MaterialTheme.typography.labelSmall) }
+                        )
+                    }
+                }
                 OutlinedTextField(
                     value = title,
                     onValueChange = { title = it },
                     label = { Text("Title") },
-                    placeholder = { Text("e.g. Android Developers") },
+                    placeholder = { Text("e.g. YouTube") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("speed_dial_title_input")
                 )
@@ -511,7 +535,7 @@ private fun AddSpeedDialDialog(
                     value = url,
                     onValueChange = { url = it },
                     label = { Text("Website URL") },
-                    placeholder = { Text("https://developer.android.com") },
+                    placeholder = { Text("https://m.youtube.com") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("speed_dial_url_input")
                 )

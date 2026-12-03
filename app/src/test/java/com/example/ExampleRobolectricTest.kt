@@ -5,8 +5,9 @@ import android.os.Bundle
 import androidx.compose.runtime.saveable.SaverScope
 import androidx.test.core.app.ApplicationProvider
 import com.example.browser.BrowserEngineState
+import com.example.data.BrowserRepository
+import com.example.data.OnlineExtensionCatalog
 import com.example.model.PlatformMode
-import com.example.viewmodel.BrowserViewModel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -28,19 +29,32 @@ class ExampleRobolectricTest {
   }
 
   @Test
-  fun `browser initializes cleanly without dummy tabs or records`() {
-    val app = ApplicationProvider.getApplicationContext<Application>()
-    val viewModel = BrowserViewModel(app)
-    val state = viewModel.uiState.value
-
-    assertTrue(state.bookmarks.isEmpty())
-    assertTrue(state.history.isEmpty())
-    assertTrue(state.downloads.isEmpty())
-    assertEquals(5, state.extensions.size)
+  fun `browser defaults exclude dummy tabs and include youtube adblock in online store`() {
+    assertEquals(6, BrowserRepository.defaultSpeedDial().size)
+    assertEquals(5, BrowserRepository.defaultBuiltInExtensions().size)
+    assertTrue(
+      OnlineExtensionCatalog.defaultCatalog.any {
+        it.scriptKey == "youtube_total_adblock"
+      }
+    )
 
     val engineState = BrowserEngineState()
     assertEquals(1, engineState.tabs.size)
     assertEquals("velto://start", engineState.activeTab.url)
+  }
+
+  @Test
+  fun `home and refresh work reliably across tabs and incognito`() {
+    val engineState = BrowserEngineState()
+    engineState.createNewTab(url = "velto://incognito", isIncognito = true)
+    assertEquals("velto://incognito", engineState.activeTab.url)
+
+    engineState.goHome(httpsOnlyEnabled = true)
+    assertEquals("velto://start", engineState.activeTab.url)
+
+    var internalRefreshed = false
+    engineState.reloadCurrentTab { internalRefreshed = true }
+    assertTrue(internalRefreshed)
   }
 
   @Test

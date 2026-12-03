@@ -18,17 +18,16 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.DesktopWindows
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SwapVert
@@ -61,8 +60,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.model.PlatformMode
 import com.example.ui.theme.ShieldEmerald
-import com.example.ui.theme.VeltoBlue
-import com.example.ui.theme.VeltoCyan
 import com.example.viewmodel.BrowserUiState
 
 private data class DrawerPageEntry(
@@ -99,7 +96,7 @@ fun VeltoSidebarDrawerContent(
                 if (uiState.activeDownloadCount > 0) "${uiState.activeDownloadCount} active" else null
             ),
             DrawerPageEntry("Extensions", "velto://extensions", Icons.Filled.Extension, "${uiState.enabledExtensionCount}"),
-            DrawerPageEntry("Settings", "velto://settings", Icons.Filled.Settings)
+            DrawerPageEntry("Settings & Themes", "velto://settings", Icons.Filled.Settings)
         )
     }
 
@@ -115,7 +112,6 @@ fun VeltoSidebarDrawerContent(
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 14.dp, vertical = 12.dp)
         ) {
-            // Sidebar Brand Header
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
@@ -131,7 +127,9 @@ fun VeltoSidebarDrawerContent(
                     Text(
                         text = "Velto-Browser",
                         style = TextStyle(
-                            brush = Brush.linearGradient(listOf(VeltoBlue, VeltoCyan)),
+                            brush = Brush.linearGradient(
+                                listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.secondary)
+                            ),
                             fontSize = 18.sp,
                             fontWeight = FontWeight.Bold
                         )
@@ -145,9 +143,16 @@ fun VeltoSidebarDrawerContent(
                         )
                         Spacer(Modifier.width(4.dp))
                         Text(
-                            text = "${uiState.totalTrackersBlocked} trackers blocked",
+                            text = "${uiState.totalTrackersBlocked} blocked",
                             style = MaterialTheme.typography.labelSmall,
                             color = ShieldEmerald
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Icon(
+                            Icons.Filled.CloudDone,
+                            contentDescription = "Synced",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(12.dp)
                         )
                     }
                 }
@@ -156,6 +161,57 @@ fun VeltoSidebarDrawerContent(
                     modifier = Modifier.testTag("sidebar_close_button")
                 ) {
                     Icon(Icons.Filled.Close, contentDescription = "Close sidebar")
+                }
+            }
+
+            if (uiState.userDisplayName.isNotBlank()) {
+                Spacer(Modifier.height(6.dp))
+                Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            onCloseDrawer()
+                            onNavigatePage("velto://settings")
+                        }
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primary)
+                        ) {
+                            Text(
+                                text = uiState.userDisplayName.take(2).uppercase(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = uiState.userDisplayName,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
+                            )
+                            if (uiState.userEmail.isNotBlank()) {
+                                Text(
+                                    text = uiState.userEmail,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
@@ -236,16 +292,14 @@ fun VeltoSidebarDrawerContent(
                     val selected = platformMode == mode
                     val icon = when (mode) {
                         PlatformMode.ANDROID_FULLSCREEN -> Icons.Filled.Fullscreen
-                        PlatformMode.ANDROID_APP -> Icons.Filled.PhoneAndroid
                         PlatformMode.DESKTOP_UI -> Icons.Filled.DesktopWindows
                     }
                     val label = when (mode) {
                         PlatformMode.ANDROID_FULLSCREEN -> "Android Fullscreen"
-                        PlatformMode.ANDROID_APP -> "Android Phone Frame"
                         PlatformMode.DESKTOP_UI -> "Desktop Browser UI"
                     }
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
+                        shape = MaterialTheme.shapes.small,
                         color = if (selected) MaterialTheme.colorScheme.primaryContainer
                         else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
                         modifier = Modifier
@@ -253,9 +307,9 @@ fun VeltoSidebarDrawerContent(
                             .border(
                                 width = if (selected) 1.dp else 0.dp,
                                 color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
-                                shape = RoundedCornerShape(12.dp)
+                                shape = MaterialTheme.shapes.small
                             )
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(MaterialTheme.shapes.small)
                             .clickable {
                                 onCloseDrawer()
                                 onSelectPlatform(mode)
@@ -291,7 +345,7 @@ fun VeltoSidebarDrawerContent(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(MaterialTheme.shapes.small)
                     .clickable { onToggleDarkMode() }
                     .padding(horizontal = 8.dp, vertical = 4.dp)
                     .testTag("sidebar_dark_mode_toggle")
@@ -307,7 +361,7 @@ fun VeltoSidebarDrawerContent(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(MaterialTheme.shapes.small)
                         .clickable { onToggleBottomAddressBar() }
                         .padding(horizontal = 8.dp, vertical = 4.dp)
                         .testTag("sidebar_bottom_bar_toggle")

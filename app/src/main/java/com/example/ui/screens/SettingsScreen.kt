@@ -7,7 +7,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,10 +23,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Palette
@@ -34,6 +42,7 @@ import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -47,20 +56,25 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
+import com.example.model.FontStyle
 import com.example.model.SearchEngine
 import com.example.model.SettingsSection
+import com.example.model.ThemeStyle
+import com.example.model.UiCornerStyle
 import com.example.ui.components.VeltoCompassLogo
 import com.example.ui.theme.DangerRose
 import com.example.ui.theme.ShieldEmerald
-import com.example.ui.theme.VeltoBlue
 import com.example.ui.theme.WarningAmber
+import com.example.ui.theme.fontFamilyFor
 import com.example.viewmodel.BrowserUiState
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     uiState: BrowserUiState,
@@ -68,6 +82,9 @@ fun SettingsScreen(
     selectedSection: SettingsSection,
     onSelectSection: (SettingsSection) -> Unit,
     onToggleDarkMode: () -> Unit,
+    onSelectThemeStyle: (ThemeStyle) -> Unit,
+    onSelectFontStyle: (FontStyle) -> Unit,
+    onSelectCornerStyle: (UiCornerStyle) -> Unit,
     onToggleBookmarksBar: () -> Unit,
     onAdjustZoom: (Int) -> Unit,
     onToggleBottomAddressBar: () -> Unit,
@@ -76,7 +93,8 @@ fun SettingsScreen(
     onToggleHttpsOnly: () -> Unit,
     onSelectSearchEngine: (SearchEngine) -> Unit,
     onInspectLocalApk: (Uri) -> Unit,
-    onOpenDeviceDownloads: () -> Unit
+    onOpenDeviceDownloads: () -> Unit,
+    onSignOut: () -> Unit
 ) {
     val settings = uiState.settings
     val apkPickerLauncher = rememberLauncherForActivityResult(
@@ -92,7 +110,7 @@ fun SettingsScreen(
             Surface(
                 color = MaterialTheme.colorScheme.surface,
                 modifier = Modifier
-                    .width(230.dp)
+                    .width(240.dp)
                     .fillMaxHeight()
                     .border(0.5.dp, MaterialTheme.colorScheme.outline)
             ) {
@@ -114,12 +132,13 @@ fun SettingsScreen(
                             SettingsSection.SEARCH -> Icons.Filled.Search
                             SettingsSection.DOWNLOADS -> Icons.Filled.Download
                             SettingsSection.UPDATES -> Icons.Filled.SystemUpdate
+                            SettingsSection.ACCOUNT -> Icons.Filled.AccountCircle
                         }
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(MaterialTheme.shapes.small)
                                 .background(
                                     if (selected) MaterialTheme.colorScheme.primaryContainer
                                     else Color.Transparent
@@ -157,18 +176,119 @@ fun SettingsScreen(
             val showAll = !isDesktopMode
 
             if (showAll || selectedSection == SettingsSection.APPEARANCE) {
-                item {
+                item(key = "settings_appearance") {
                     SettingsGroupCard(
-                        title = "Appearance & Themes",
+                        title = "Themes, Fonts & Design Style",
                         modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth()
                     ) {
                         SettingsSwitchRow(
                             title = "Dark Mode",
-                            subtitle = "Use deep slate nocturnal palette across all pages",
+                            subtitle = "Switch between light and nocturnal dark surfaces",
                             checked = settings.isDarkMode,
                             onCheckedChange = { onToggleDarkMode() },
                             testTag = "settings_dark_mode_switch"
                         )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            text = "Color Theme",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            ThemeStyle.entries.forEach { theme ->
+                                val selected = settings.themeStyle == theme
+                                val primary = Color(theme.primaryHex)
+                                val secondary = Color(theme.secondaryHex)
+                                Surface(
+                                    shape = MaterialTheme.shapes.small,
+                                    color = if (selected) primary.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                    border = androidx.compose.foundation.BorderStroke(
+                                        width = if (selected) 2.dp else 1.dp,
+                                        color = if (selected) primary else MaterialTheme.colorScheme.outline
+                                    ),
+                                    modifier = Modifier
+                                        .clip(MaterialTheme.shapes.small)
+                                        .clickable { onSelectThemeStyle(theme) }
+                                        .testTag("settings_theme_${theme.name.lowercase()}")
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                    ) {
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier
+                                                .size(20.dp)
+                                                .clip(CircleShape)
+                                                .background(Brush.linearGradient(listOf(primary, secondary)))
+                                        ) {
+                                            if (selected) {
+                                                Icon(Icons.Filled.Check, null, tint = Color.White, modifier = Modifier.size(13.dp))
+                                            }
+                                        }
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(theme.label, style = MaterialTheme.typography.labelLarge)
+                                    }
+                                }
+                            }
+                        }
+
+                        Spacer(Modifier.height(14.dp))
+                        Text(
+                            text = "Typography & Font Family",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            FontStyle.entries.forEach { font ->
+                                val selected = settings.fontStyle == font
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = { onSelectFontStyle(font) },
+                                    label = {
+                                        Text(
+                                            text = font.label,
+                                            fontFamily = fontFamilyFor(font),
+                                            style = MaterialTheme.typography.labelMedium
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("settings_font_${font.name.lowercase()}")
+                                )
+                            }
+                        }
+
+                        Spacer(Modifier.height(14.dp))
+                        Text(
+                            text = "Corner & Component Style",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            UiCornerStyle.entries.forEach { corner ->
+                                FilterChip(
+                                    selected = settings.cornerStyle == corner,
+                                    onClick = { onSelectCornerStyle(corner) },
+                                    label = { Text(corner.label, style = MaterialTheme.typography.labelMedium) },
+                                    modifier = Modifier.testTag("settings_corner_${corner.name.lowercase()}")
+                                )
+                            }
+                        }
+
+                        Spacer(Modifier.height(10.dp))
                         HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
                         SettingsSwitchRow(
                             title = "Show Bookmarks Bar (Desktop)",
@@ -218,14 +338,14 @@ fun SettingsScreen(
             }
 
             if (showAll || selectedSection == SettingsSection.PRIVACY) {
-                item {
+                item(key = "settings_privacy") {
                     SettingsGroupCard(
                         title = "Privacy & Velto Shield",
                         modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth()
                     ) {
                         SettingsSwitchRow(
                             title = "Velto Ad-Blocker",
-                            subtitle = "Block known ad network hosts inside WebView requests",
+                            subtitle = "Block ad network hosts & YouTube ad requests inside WebView",
                             checked = settings.adBlockerEnabled,
                             onCheckedChange = { onToggleAdBlocker() },
                             testTag = "settings_adblock_switch"
@@ -251,7 +371,7 @@ fun SettingsScreen(
             }
 
             if (showAll || selectedSection == SettingsSection.SEARCH) {
-                item {
+                item(key = "settings_search") {
                     SettingsGroupCard(
                         title = "Search Engine",
                         modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth()
@@ -261,7 +381,7 @@ fun SettingsScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .clip(MaterialTheme.shapes.small)
                                     .clickable { onSelectSearchEngine(engine) }
                                     .padding(vertical = 4.dp)
                                     .testTag("settings_engine_${engine.name.lowercase()}")
@@ -279,7 +399,7 @@ fun SettingsScreen(
             }
 
             if (showAll || selectedSection == SettingsSection.DOWNLOADS) {
-                item {
+                item(key = "settings_downloads") {
                     SettingsGroupCard(
                         title = "Downloads",
                         modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth()
@@ -292,7 +412,7 @@ fun SettingsScreen(
                         Spacer(Modifier.height(12.dp))
                         OutlinedButton(
                             onClick = onOpenDeviceDownloads,
-                            shape = RoundedCornerShape(14.dp),
+                            shape = MaterialTheme.shapes.small,
                             modifier = Modifier.testTag("settings_open_system_downloads")
                         ) {
                             Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -304,7 +424,7 @@ fun SettingsScreen(
             }
 
             if (showAll || selectedSection == SettingsSection.UPDATES) {
-                item {
+                item(key = "settings_updates") {
                     SettingsGroupCard(
                         title = "App Updates & Local APK",
                         modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth()
@@ -347,7 +467,7 @@ fun SettingsScreen(
                                         arrayOf("application/vnd.android.package-archive", "*/*")
                                     )
                                 },
-                                shape = RoundedCornerShape(14.dp),
+                                shape = MaterialTheme.shapes.small,
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("settings_select_local_apk")
@@ -359,8 +479,7 @@ fun SettingsScreen(
 
                             Button(
                                 onClick = onOpenDeviceDownloads,
-                                shape = RoundedCornerShape(14.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = VeltoBlue),
+                                shape = MaterialTheme.shapes.small,
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("settings_install_from_downloads")
@@ -379,7 +498,7 @@ fun SettingsScreen(
                                 else -> DangerRose
                             }
                             Surface(
-                                shape = RoundedCornerShape(14.dp),
+                                shape = MaterialTheme.shapes.small,
                                 color = bannerColor.copy(alpha = 0.12f),
                                 border = androidx.compose.foundation.BorderStroke(1.dp, bannerColor.copy(alpha = 0.45f)),
                                 modifier = Modifier
@@ -428,6 +547,78 @@ fun SettingsScreen(
                     }
                 }
             }
+
+            if (showAll || selectedSection == SettingsSection.ACCOUNT) {
+                item(key = "settings_account") {
+                    SettingsGroupCard(
+                        title = "Google Account & Firebase Sync",
+                        modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth()
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primaryContainer)
+                            ) {
+                                Text(
+                                    text = uiState.userDisplayName.take(2).uppercase().ifBlank { "VB" },
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = uiState.userDisplayName.ifBlank { "Signed In" },
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                if (uiState.userEmail.isNotBlank()) {
+                                    Text(
+                                        text = uiState.userEmail,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(ShieldEmerald.copy(alpha = 0.14f))
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Icon(Icons.Filled.CloudDone, null, tint = ShieldEmerald, modifier = Modifier.size(14.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = if (uiState.isCloudSynced) "Synced" else "Connecting",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = ShieldEmerald,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+
+                        Spacer(Modifier.height(14.dp))
+                        OutlinedButton(
+                            onClick = onSignOut,
+                            shape = MaterialTheme.shapes.small,
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = DangerRose),
+                            modifier = Modifier.testTag("settings_signout_button")
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.Logout, null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Sign Out")
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -439,7 +630,7 @@ private fun SettingsGroupCard(
     content: @Composable () -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(18.dp),
+        shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surface,
         border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         modifier = modifier

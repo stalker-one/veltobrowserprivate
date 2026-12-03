@@ -1,10 +1,12 @@
 package com.example.browser
 
+import android.net.Uri
 import android.os.Bundle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.Saver
@@ -77,6 +79,9 @@ class BrowserEngineState(
     var showQrScannerDialog by mutableStateOf(initialShowQrScannerDialog)
         private set
 
+    var refreshNonce by mutableIntStateOf(0)
+        private set
+
     private val _tabLoadProgress = mutableStateMapOf<String, Int>()
     private val _savedWebBundles = mutableMapOf<String, Bundle>().apply {
         putAll(initialWebBundles)
@@ -132,7 +137,7 @@ class BrowserEngineState(
             val fallback = BrowserTab(
                 id = "tab_${UUID.randomUUID().toString().take(8)}",
                 url = "velto://start",
-                title = "New Tab"
+                title = "Start Page"
             )
             tabs = listOf(fallback)
             activeTabId = fallback.id
@@ -147,7 +152,8 @@ class BrowserEngineState(
         rawInput: String,
         searchEngine: SearchEngine,
         httpsOnlyEnabled: Boolean,
-        onRecordHistory: (title: String, url: String) -> Unit
+        stripTrackingParams: Boolean = false,
+        onRecordHistory: (title: String, url: String) -> Unit = { _, _ -> }
     ) {
         val trimmed = rawInput.trim()
         if (trimmed.isEmpty()) return
@@ -156,6 +162,7 @@ class BrowserEngineState(
             url = resolvedUrl,
             customTitle = null,
             httpsOnlyEnabled = httpsOnlyEnabled,
+            stripTrackingParams = stripTrackingParams,
             onRecordHistory = onRecordHistory
         )
     }
@@ -164,18 +171,32 @@ class BrowserEngineState(
         url: String,
         customTitle: String? = null,
         httpsOnlyEnabled: Boolean = true,
+        stripTrackingParams: Boolean = false,
         onRecordHistory: (title: String, url: String) -> Unit = { _, _ -> }
     ) {
-        val cleanUrl = if (httpsOnlyEnabled && url.startsWith("http://", ignoreCase = true)) {
+        val httpsUrl = if (httpsOnlyEnabled && url.startsWith("http://", ignoreCase = true)) {
             "https://" + url.removePrefix("http://")
         } else {
             url
         }
+        val cleanUrl = if (stripTrackingParams && httpsUrl.startsWith("http", ignoreCase = true)) {
+            stripUtmParams(httpsUrl)
+        } else {
+            httpsUrl
+        }
 
         val page = VeltoPage.fromUrl(cleanUrl, customTitle ?: formatTitleFromUrl(cleanUrl))
         val current = activeTab
-        if (current.url == page.url) {
-            showSearchOverlay = false
+
+        showSearchOverlay = false
+        showBottomMenuSheet = false
+        showDesktopMenu = false
+
+        if (current.url.equals(page.url, ignoreCase = true)) {
+            if (page is VeltoPage.Web) {
+                _tabLoadProgress[current.id] = 12
+                WebViewPool.reloadOrLoad(current.id, page.webUrl)
+            }
             return
         }
 
@@ -183,6 +204,7 @@ class BrowserEngineState(
             _tabLoadProgress[current.id] = 10
             WebViewPool.loadUrl(current.id, page.webUrl)
         } else {
+            WebViewPool.stopLoading(current.id)
             _tabLoadProgress[current.id] = 100
         }
 
@@ -197,10 +219,6 @@ class BrowserEngineState(
                 )
             } else tab
         }
-
-        showSearchOverlay = false
-        showBottomMenuSheet = false
-        showDesktopMenu = false
 
         if (!current.isIncognito && page is VeltoPage.Web) {
             onRecordHistory(page.title, page.url)
@@ -254,6 +272,8 @@ class BrowserEngineState(
         val page = VeltoPage.fromUrl(previousUrl, formatTitleFromUrl(previousUrl))
         if (page is VeltoPage.Web) {
             WebViewPool.loadUrl(current.id, page.webUrl)
+        } else {
+            WebViewPool.stopLoading(current.id)
         }
         tabs = tabs.map { tab ->
             if (tab.id == activeTabId) {
@@ -278,6 +298,8 @@ class BrowserEngineState(
         val page = VeltoPage.fromUrl(nextUrl, formatTitleFromUrl(nextUrl))
         if (page is VeltoPage.Web) {
             WebViewPool.loadUrl(current.id, page.webUrl)
+        } else {
+            WebViewPool.stopLoading(current.id)
         }
         tabs = tabs.map { tab ->
             if (tab.id == activeTabId) {
@@ -304,18 +326,25 @@ class BrowserEngineState(
             (current.url.startsWith("http") && WebViewPool.canGoForward(current.id))
     }
 
-    fun reloadCurrentTab() {
+    fun reloadCurrentTab(onInternalPageRefresh: (VeltoPage) -> Unit = {}) {
         val current = activeTab
-        if (current.url.startsWith("http")) {
-            _tabLoadProgress[current.id] = 15
-            WebViewPool.reload(current.id)
+        refreshNonce++
+        if (current.url.startsWith("http", ignoreCase = true)) {
+            _tabLoadProgress[current.id] = 12
+            tabs = tabs.map { tab ->
+                if (tab.id == current.id) tab.copy(isLoading = true) else tab
+            }
+            WebViewPool.reloadOrLoad(current.id, current.url)
+        } else {
+            _tabLoadProgress[current.id] = 100
+            onInternalPageRefresh(VeltoPage.fromUrl(current.url, current.title))
         }
     }
 
     fun goHome(httpsOnlyEnabled: Boolean) {
-        val current = activeTab
         navigateToUrl(
-            url = if (current.isIncognito) "velto://incognito" else "velto://start",
+            url = "velto://start",
+            customTitle = "Start Page",
             httpsOnlyEnabled = httpsOnlyEnabled
         )
     }
@@ -383,6 +412,24 @@ class BrowserEngineState(
         return engine.searchUrlTemplate.replace("%s", encoded)
     }
 
+    private fun stripUtmParams(rawUrl: String): String {
+        return try {
+            val uri = Uri.parse(rawUrl)
+            val trackingKeys = setOf("utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content", "fbclid", "gclid", "si")
+            val names = uri.queryParameterNames
+            if (names.none { it in trackingKeys }) return rawUrl
+            val builder = uri.buildUpon().clearQuery()
+            names.filterNot { it in trackingKeys }.forEach { key ->
+                uri.getQueryParameters(key).forEach { value ->
+                    builder.appendQueryParameter(key, value)
+                }
+            }
+            builder.build().toString()
+        } catch (_: Exception) {
+            rawUrl
+        }
+    }
+
     private fun formatTitleFromUrl(url: String): String {
         return when {
             url.startsWith("velto://") -> VeltoPage.fromUrl(url).title
@@ -413,7 +460,7 @@ class BrowserEngineState(
         fun defaultInitialTab(): BrowserTab = BrowserTab(
             id = "tab_1",
             url = "velto://start",
-            title = "New Tab",
+            title = "Start Page",
             isIncognito = false,
             trackersBlocked = 0
         )

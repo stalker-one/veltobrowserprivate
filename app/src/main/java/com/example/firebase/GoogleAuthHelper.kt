@@ -1,0 +1,123 @@
+package com.example.firebase
+
+import android.content.Context
+import android.util.Log
+import androidx.credentials.ClearCredentialStateRequest
+import androidx.credentials.CredentialManager
+import androidx.credentials.CustomCredential
+import androidx.credentials.GetCredentialRequest
+import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.GetCredentialException
+import androidx.credentials.exceptions.NoCredentialException
+import com.example.R
+import com.google.android.libraries.identity.googleid.GetGoogleIdOption
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
+import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.auth.GoogleAuthProvider
+import com.google.firebase.auth.auth
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
+
+private const val TAG = "GoogleAuthHelper"
+
+sealed interface AuthResult {
+    data class Success(val user: FirebaseUser) : AuthResult
+    data object Cancelled : AuthResult
+    data class Error(val message: String) : AuthResult
+}
+
+fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
+    val listener = FirebaseAuth.AuthStateListener { auth ->
+        trySend(auth.currentUser)
+    }
+    addAuthStateListener(listener)
+    awaitClose { removeAuthStateListener(listener) }
+}
+
+suspend fun attemptAutoSignIn(context: Context): AuthResult {
+    val webClientId = context.getString(R.string.default_web_client_id)
+    val googleIdOption = GetGoogleIdOption.Builder()
+        .setFilterByAuthorizedAccounts(true)
+        .setServerClientId(webClientId)
+        .setAutoSelectEnabled(true)
+        .build()
+
+    val request = GetCredentialRequest.Builder()
+        .addCredentialOption(googleIdOption)
+        .build()
+
+    return executeCredentialSignIn(context, request, isSilent = true)
+}
+
+suspend fun onGoogleSignInClicked(context: Context): AuthResult {
+    val webClientId = context.getString(R.string.default_web_client_id)
+    val signInOption = GetSignInWithGoogleOption.Builder(webClientId)
+        .build()
+
+    val request = GetCredentialRequest.Builder()
+        .addCredentialOption(signInOption)
+        .build()
+
+    return executeCredentialSignIn(context, request, isSilent = false)
+}
+
+private suspend fun executeCredentialSignIn(
+    context: Context,
+    request: GetCredentialRequest,
+    isSilent: Boolean
+): AuthResult {
+    val credentialManager = CredentialManager.create(context)
+    return try {
+        val result = credentialManager.getCredential(context, request)
+        val credential = result.credential
+        if (credential is CustomCredential &&
+            credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
+        ) {
+            val googleIdTokenCredential = GoogleIdTokenCredential.createFrom(credential.data)
+            val firebaseCredential = GoogleAuthProvider.getCredential(googleIdTokenCredential.idToken, null)
+            val authResult = Firebase.auth.signInWithCredential(firebaseCredential).await()
+            val user = authResult.user
+            if (user != null) {
+                AuthResult.Success(user)
+            } else {
+                AuthResult.Error("Google sign-in completed without a Firebase user.")
+            }
+        } else {
+            AuthResult.Error("Unsupported credential type returned.")
+        }
+    } catch (_: GetCredentialCancellationException) {
+        AuthResult.Cancelled
+    } catch (_: NoCredentialException) {
+        if (isSilent) AuthResult.Cancelled
+        else AuthResult.Error("No Google account available on this device. Add a Google account in device Settings and try again.")
+    } catch (e: GetCredentialException) {
+        if (!isSilent) {
+            Log.e(TAG, "CredentialManager error", e)
+        }
+        AuthResult.Error(e.localizedMessage ?: "Google sign-in failed.")
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.e(TAG, "Unexpected sign-in error", e)
+        AuthResult.Error(e.localizedMessage ?: "Unable to sign in with Google.")
+    }
+}
+
+suspend fun signOutGoogle(context: Context) {
+    withContext(NonCancellable) {
+        try {
+            Firebase.auth.signOut()
+            CredentialManager.create(context).clearCredentialState(ClearCredentialStateRequest())
+        } catch (e: Exception) {
+            Log.e(TAG, "Error during sign out", e)
+        }
+    }
+}

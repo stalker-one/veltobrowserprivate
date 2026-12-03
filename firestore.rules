@@ -1,0 +1,208 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_.-]+$');
+    }
+
+    function isValidStr(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function isValidUserProfileCreate(data, userId) {
+      return data.keys().hasOnly([
+          'userId', 'displayName', 'email', 'darkMode', 'showBookmarksBar',
+          'zoomPercent', 'bottomAddressBar', 'desktopSite', 'adBlockerEnabled',
+          'trackerShieldEnabled', 'httpsOnlyEnabled', 'searchEngine', 'wallpaperIndex',
+          'themeStyle', 'fontStyle', 'cornerStyle', 'totalTrackersBlocked',
+          'createdAt', 'updatedAt'
+        ])
+        && data.userId == userId
+        && isValidStr(data.displayName, 0, 120)
+        && isValidStr(data.email, 0, 180)
+        && data.darkMode is bool
+        && data.showBookmarksBar is bool
+        && data.zoomPercent is int && data.zoomPercent >= 50 && data.zoomPercent <= 200
+        && data.bottomAddressBar is bool
+        && data.desktopSite is bool
+        && data.adBlockerEnabled is bool
+        && data.trackerShieldEnabled is bool
+        && data.httpsOnlyEnabled is bool
+        && isValidStr(data.searchEngine, 1, 32)
+        && data.wallpaperIndex is int && data.wallpaperIndex >= 0 && data.wallpaperIndex <= 10
+        && isValidStr(data.themeStyle, 1, 40)
+        && isValidStr(data.fontStyle, 1, 40)
+        && isValidStr(data.cornerStyle, 1, 40)
+        && data.totalTrackersBlocked is int && data.totalTrackersBlocked >= 0
+        && data.createdAt is timestamp && data.createdAt <= request.time
+        && data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidUserProfileUpdate(data, userId) {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'displayName', 'email', 'darkMode', 'showBookmarksBar',
+          'zoomPercent', 'bottomAddressBar', 'desktopSite', 'adBlockerEnabled',
+          'trackerShieldEnabled', 'httpsOnlyEnabled', 'searchEngine', 'wallpaperIndex',
+          'themeStyle', 'fontStyle', 'cornerStyle', 'totalTrackersBlocked',
+          'updatedAt'
+        ])
+        && data.userId == userId
+        && data.createdAt == resource.data.createdAt
+        && isValidStr(data.displayName, 0, 120)
+        && isValidStr(data.email, 0, 180)
+        && data.darkMode is bool
+        && data.showBookmarksBar is bool
+        && data.zoomPercent is int && data.zoomPercent >= 50 && data.zoomPercent <= 200
+        && data.bottomAddressBar is bool
+        && data.desktopSite is bool
+        && data.adBlockerEnabled is bool
+        && data.trackerShieldEnabled is bool
+        && data.httpsOnlyEnabled is bool
+        && isValidStr(data.searchEngine, 1, 32)
+        && data.wallpaperIndex is int && data.wallpaperIndex >= 0 && data.wallpaperIndex <= 10
+        && isValidStr(data.themeStyle, 1, 40)
+        && isValidStr(data.fontStyle, 1, 40)
+        && isValidStr(data.cornerStyle, 1, 40)
+        && data.totalTrackersBlocked is int && data.totalTrackersBlocked >= 0
+        && data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidBookmarkCreate(data) {
+      return data.keys().hasOnly(['title', 'url', 'folder', 'createdAtLabel', 'createdAt', 'updatedAt'])
+        && isValidStr(data.title, 1, 240)
+        && isValidStr(data.url, 1, 2048)
+        && isValidStr(data.folder, 1, 80)
+        && isValidStr(data.createdAtLabel, 0, 64)
+        && data.createdAt is timestamp && data.createdAt <= request.time
+        && data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidBookmarkUpdate(data) {
+      return request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['title', 'url', 'folder', 'createdAtLabel', 'updatedAt'])
+        && data.createdAt == resource.data.createdAt
+        && isValidStr(data.title, 1, 240)
+        && isValidStr(data.url, 1, 2048)
+        && isValidStr(data.folder, 1, 80)
+        && isValidStr(data.createdAtLabel, 0, 64)
+        && data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidSpeedDialCreate(data) {
+      return data.keys().hasOnly(['title', 'url', 'badge', 'colorIndex', 'sortOrder', 'createdAt', 'updatedAt'])
+        && isValidStr(data.title, 1, 120)
+        && isValidStr(data.url, 1, 2048)
+        && isValidStr(data.badge, 1, 6)
+        && data.colorIndex is int && data.colorIndex >= 0 && data.colorIndex <= 32
+        && data.sortOrder is int && data.sortOrder >= 0
+        && data.createdAt is timestamp && data.createdAt <= request.time
+        && data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidSpeedDialUpdate(data) {
+      return request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['title', 'url', 'badge', 'colorIndex', 'sortOrder', 'updatedAt'])
+        && data.createdAt == resource.data.createdAt
+        && isValidStr(data.title, 1, 120)
+        && isValidStr(data.url, 1, 2048)
+        && isValidStr(data.badge, 1, 6)
+        && data.colorIndex is int && data.colorIndex >= 0 && data.colorIndex <= 32
+        && data.sortOrder is int && data.sortOrder >= 0
+        && data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidHistoryCreate(data) {
+      return data.keys().hasOnly(['title', 'url', 'timeLabel', 'groupName', 'createdAt', 'updatedAt'])
+        && isValidStr(data.title, 1, 240)
+        && isValidStr(data.url, 1, 2048)
+        && isValidStr(data.timeLabel, 1, 64)
+        && data.groupName in ['TODAY', 'EARLIER']
+        && data.createdAt is timestamp && data.createdAt <= request.time
+        && data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidExtensionCreate(data) {
+      return data.keys().hasOnly([
+          'name', 'version', 'description', 'capabilitySummary',
+          'category', 'accentIndex', 'enabled', 'builtIn', 'scriptKey',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidStr(data.name, 1, 120)
+        && isValidStr(data.version, 1, 32)
+        && isValidStr(data.description, 1, 600)
+        && isValidStr(data.capabilitySummary, 1, 200)
+        && isValidStr(data.category, 1, 64)
+        && data.accentIndex is int && data.accentIndex >= 0 && data.accentIndex <= 32
+        && data.enabled is bool
+        && data.builtIn is bool
+        && isValidStr(data.scriptKey, 1, 64)
+        && data.createdAt is timestamp && data.createdAt <= request.time
+        && data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidExtensionUpdate(data) {
+      return request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['enabled', 'version', 'description', 'capabilitySummary', 'updatedAt'])
+        && data.createdAt == resource.data.createdAt
+        && data.builtIn == resource.data.builtIn
+        && data.scriptKey == resource.data.scriptKey
+        && data.enabled is bool
+        && isValidStr(data.version, 1, 32)
+        && isValidStr(data.description, 1, 600)
+        && isValidStr(data.capabilitySummary, 1, 200)
+        && data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /users/{userId} {
+      allow read: if isOwner(userId) && isValidId(userId);
+      allow create: if isOwner(userId) && isValidId(userId) && isValidUserProfileCreate(incoming(), userId);
+      allow update: if isOwner(userId) && isValidId(userId) && isValidUserProfileUpdate(incoming(), userId);
+      allow delete: if false;
+
+      match /bookmarks/{bookmarkId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(bookmarkId) && isValidBookmarkCreate(incoming());
+        allow update: if isOwner(userId) && isValidId(bookmarkId) && isValidBookmarkUpdate(incoming());
+        allow delete: if isOwner(userId);
+      }
+
+      match /speedDial/{dialId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(dialId) && isValidSpeedDialCreate(incoming());
+        allow update: if isOwner(userId) && isValidId(dialId) && isValidSpeedDialUpdate(incoming());
+        allow delete: if isOwner(userId);
+      }
+
+      match /history/{historyId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(historyId) && isValidHistoryCreate(incoming());
+        allow update: if false;
+        allow delete: if isOwner(userId);
+      }
+
+      match /extensions/{extensionId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(extensionId) && isValidExtensionCreate(incoming());
+        allow update: if isOwner(userId) && isValidId(extensionId) && isValidExtensionUpdate(incoming());
+        allow delete: if isOwner(userId) && resource.data.builtIn == false;
+      }
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

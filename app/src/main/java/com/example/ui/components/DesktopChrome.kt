@@ -320,18 +320,24 @@ fun DesktopBrowserShell(
                     )
                 }
 
-                // Profile avatar AM
+                // Profile avatar
+                val avatarInitials = uiState.userDisplayName
+                    .split(" ")
+                    .filter { it.isNotBlank() }
+                    .take(2)
+                    .joinToString("") { it.first().uppercase() }
+                    .ifBlank { "VB" }
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .size(30.dp)
                         .clip(CircleShape)
-                        .background(Brush.linearGradient(listOf(VeltoBlue, VeltoCyan)))
+                        .background(Brush.linearGradient(listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.secondary)))
                         .clickable { onNavigateUrl("velto://settings") }
                         .testTag("desktop_profile_avatar")
                 ) {
                     Text(
-                        text = "AM",
+                        text = avatarInitials,
                         style = MaterialTheme.typography.labelMedium,
                         color = Color.White,
                         fontWeight = FontWeight.Bold

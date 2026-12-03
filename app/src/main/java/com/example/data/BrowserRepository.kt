@@ -1,187 +1,737 @@
 package com.example.data
 
 import android.content.Context
+import android.util.Log
+import com.example.firebase.OperationType
+import com.example.firebase.handleFirestoreError
 import com.example.model.BookmarkItem
 import com.example.model.BrowserSettings
 import com.example.model.DownloadItem
 import com.example.model.DownloadStatus
 import com.example.model.ExtensionItem
+import com.example.model.FontStyle
 import com.example.model.HistoryGroup
 import com.example.model.HistoryItem
+import com.example.model.OnlineExtensionCatalogItem
 import com.example.model.SearchEngine
 import com.example.model.SpeedDialItem
+import com.example.model.ThemeStyle
+import com.example.model.UiCornerStyle
 import com.google.firebase.Firebase
+import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
+import com.google.firebase.ai.type.QuotaExceededException
+import com.google.firebase.ai.type.RequestTimeoutException
+import com.google.firebase.ai.type.Schema
+import com.google.firebase.ai.type.ServerException
+import com.google.firebase.ai.type.ThinkingLevel
+import com.google.firebase.ai.type.generationConfig
+import com.google.firebase.ai.type.thinkingConfig
+import com.google.firebase.firestore.DocumentSnapshot.ServerTimestampBehavior
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.snapshots
+import java.util.Locale
+import java.util.UUID
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONObject
 
-class BrowserRepository(context: Context) {
+private const val TAG = "BrowserRepository"
+private const val PRIMARY_AI_TIMEOUT_MS = 25_000L
+private const val FALLBACK_AI_TIMEOUT_MS = 35_000L
+private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
+private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
+private val TRANSIENT_PHRASES = listOf(
+    "unavailable", "overloaded", "high demand", "resource exhausted",
+    "resource_exhausted", "quota", "rate limit", "too many requests", "deadline exceeded"
+)
 
-    private val prefs = context.getSharedPreferences("velto_browser_prefs_v2", Context.MODE_PRIVATE)
+data class UserProfileState(
+    val settings: BrowserSettings = BrowserSettings(),
+    val totalTrackersBlocked: Int = 0
+)
 
-    private val geminiModel by lazy {
-        Firebase.ai.generativeModel("gemini-3.8-flash")
-    }
+class BrowserRepository(
+    context: Context,
+    private val firestore: FirebaseFirestore,
+    private val userId: String,
+    private val userDisplayName: String,
+    private val userEmail: String
+) {
+    private val prefs = context.getSharedPreferences("velto_local_downloads_$userId", Context.MODE_PRIVATE)
 
-    fun streamAiResponse(prompt: String): Flow<String> {
-        return geminiModel.generateContentStream(prompt).map { chunk ->
-            chunk.text.orEmpty()
-        }
-    }
+    private val userDocRef get() = firestore.collection("users").document(userId)
+    private val bookmarksCol get() = userDocRef.collection("bookmarks")
+    private val speedDialCol get() = userDocRef.collection("speedDial")
+    private val historyCol get() = userDocRef.collection("history")
+    private val extensionsCol get() = userDocRef.collection("extensions")
 
-    fun loadSpeedDial(): List<SpeedDialItem> {
-        val raw = prefs.getString("speed_dial_json", null)
-        if (raw == null) {
-            val defaults = defaultSpeedDial()
-            saveSpeedDial(defaults)
-            return defaults
-        }
-        return try {
-            val arr = JSONArray(raw)
-            (0 until arr.length()).map { idx ->
-                val o = arr.getJSONObject(idx)
-                SpeedDialItem(
-                    id = o.getString("id"),
-                    title = o.getString("title"),
-                    url = o.getString("url"),
-                    badge = o.getString("badge"),
-                    colorIndex = o.getInt("colorIndex")
-                )
+    private fun createAiModel(modelName: String, level: ThinkingLevel): GenerativeModel =
+        Firebase.ai.generativeModel(
+            modelName = modelName,
+            generationConfig = generationConfig {
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = level
+                }
             }
-        } catch (_: Exception) {
-            defaultSpeedDial()
-        }
+        )
+
+    private val primaryAiModel by lazy {
+        createAiModel("gemini-4-hydrogen", ThinkingLevel.LOW)
     }
 
-    fun saveSpeedDial(items: List<SpeedDialItem>) {
-        val arr = JSONArray()
-        items.forEach { item ->
-            arr.put(JSONObject().apply {
-                put("id", item.id)
-                put("title", item.title)
-                put("url", item.url)
-                put("badge", item.badge)
-                put("colorIndex", item.colorIndex)
-            })
-        }
-        prefs.edit().putString("speed_dial_json", arr.toString()).apply()
+    private val fallbackAiModel by lazy {
+        createAiModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL)
     }
 
-    private fun defaultSpeedDial(): List<SpeedDialItem> = listOf(
-        SpeedDialItem("sd_google", "Google", "https://www.google.com", "G", 0),
-        SpeedDialItem("sd_github", "GitHub", "https://github.com", "GH", 2),
-        SpeedDialItem("sd_wiki", "Wikipedia", "https://www.wikipedia.org", "W", 1),
-        SpeedDialItem("sd_youtube", "YouTube", "https://m.youtube.com", "YT", 6)
-    )
-
-    fun loadSettings(): BrowserSettings {
-        val raw = prefs.getString("settings_json", null) ?: return BrowserSettings()
-        return try {
-            val obj = JSONObject(raw)
-            BrowserSettings(
-                isDarkMode = obj.optBoolean("isDarkMode", false),
-                showBookmarksBar = obj.optBoolean("showBookmarksBar", true),
-                zoomPercent = obj.optInt("zoomPercent", 100).coerceIn(75, 150),
-                isBottomAddressBar = obj.optBoolean("isBottomAddressBar", false),
-                isDesktopSite = obj.optBoolean("isDesktopSite", false),
-                adBlockerEnabled = obj.optBoolean("adBlockerEnabled", true),
-                trackerShieldEnabled = obj.optBoolean("trackerShieldEnabled", true),
-                httpsOnlyEnabled = obj.optBoolean("httpsOnlyEnabled", true),
-                searchEngine = SearchEngine.entries.firstOrNull {
-                    it.name == obj.optString("searchEngine", SearchEngine.GOOGLE.name)
-                } ?: SearchEngine.GOOGLE,
-                wallpaperIndex = obj.optInt("wallpaperIndex", 0)
+    private val extensionSuggestionSchema by lazy {
+        Schema.obj(
+            mapOf(
+                "extensions" to Schema.array(
+                    Schema.obj(
+                        mapOf(
+                            "id" to Schema.string(),
+                            "name" to Schema.string(),
+                            "author" to Schema.string(),
+                            "version" to Schema.string(),
+                            "description" to Schema.string(),
+                            "capabilitySummary" to Schema.string(),
+                            "category" to Schema.string(),
+                            "scriptKey" to Schema.string()
+                        )
+                    )
+                )
             )
-        } catch (_: Exception) {
-            BrowserSettings()
+        )
+    }
+
+    private val primaryExtensionAiModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-4-hydrogen",
+            generationConfig = generationConfig {
+                thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.LOW }
+                responseMimeType = "application/json"
+                responseSchema = extensionSuggestionSchema
+                maxOutputTokens = 4096
+            }
+        )
+    }
+
+    private val fallbackExtensionAiModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-3.5-flash-lite",
+            generationConfig = generationConfig {
+                thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.MINIMAL }
+                responseMimeType = "application/json"
+                responseSchema = extensionSuggestionSchema
+                maxOutputTokens = 4096
+            }
+        )
+    }
+
+    private fun isTransientAiFailure(e: Exception): Boolean {
+        if (e is RequestTimeoutException || e is QuotaExceededException) return true
+        if (e is ServerException) {
+            val msg = e.message.orEmpty().lowercase()
+            if ("app check" in msg || NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(msg)) {
+                return false
+            }
+            return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(msg) ||
+                TRANSIENT_PHRASES.any { it in msg }
+        }
+        return false
+    }
+
+    fun streamAiResponse(prompt: String): Flow<String> = flow {
+        var emittedAny = false
+        try {
+            withTimeout(PRIMARY_AI_TIMEOUT_MS) {
+                primaryAiModel.generateContentStream(prompt).collect { chunk ->
+                    val txt = chunk.text.orEmpty()
+                    if (txt.isNotEmpty()) {
+                        emittedAny = true
+                        emit(txt)
+                    }
+                }
+            }
+        } catch (e: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            if (emittedAny) throw e
+            withTimeout(FALLBACK_AI_TIMEOUT_MS) {
+                fallbackAiModel.generateContentStream(prompt).collect { chunk ->
+                    val txt = chunk.text.orEmpty()
+                    if (txt.isNotEmpty()) emit(txt)
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (!emittedAny && isTransientAiFailure(e)) {
+                currentCoroutineContext().ensureActive()
+                withTimeout(FALLBACK_AI_TIMEOUT_MS) {
+                    fallbackAiModel.generateContentStream(prompt).collect { chunk ->
+                        val txt = chunk.text.orEmpty()
+                        if (txt.isNotEmpty()) emit(txt)
+                    }
+                }
+            } else {
+                throw e
+            }
         }
     }
 
-    fun saveSettings(settings: BrowserSettings) {
-        val obj = JSONObject().apply {
-            put("isDarkMode", settings.isDarkMode)
-            put("showBookmarksBar", settings.showBookmarksBar)
-            put("zoomPercent", settings.zoomPercent)
-            put("isBottomAddressBar", settings.isBottomAddressBar)
-            put("isDesktopSite", settings.isDesktopSite)
-            put("adBlockerEnabled", settings.adBlockerEnabled)
-            put("trackerShieldEnabled", settings.trackerShieldEnabled)
-            put("httpsOnlyEnabled", settings.httpsOnlyEnabled)
-            put("searchEngine", settings.searchEngine.name)
-            put("wallpaperIndex", settings.wallpaperIndex)
-        }
-        prefs.edit().putString("settings_json", obj.toString()).apply()
-    }
+    suspend fun suggestOnlineExtensions(query: String): Result<List<OnlineExtensionCatalogItem>> {
+        val cleanQuery = query.trim().ifBlank { "youtube adblock sponsorblock themes fonts privacy" }
+        val prompt = """
+            Suggest 4 practical browser extensions for an Android mobile/desktop browser based on this search request: "$cleanQuery".
+            For each extension return a clean snake_case id (starting with ext_ai_), concise name, author, version (like 2.1.0),
+            clear 1-2 sentence description, short capabilitySummary (under 36 chars), category (e.g. Video & AdBlock, Themes & Style, Fonts & Design, Privacy),
+            and scriptKey from one of: youtube_total_adblock, sponsorblock_skip, cookie_hider, amoled_web, reader_focus, video_boost, utm_stripper, velvet_polish, dark_reader.
+        """.trimIndent()
 
-    fun loadBookmarks(): List<BookmarkItem> {
-        val raw = prefs.getString("bookmarks_json", null) ?: return emptyList()
+        suspend fun runModel(model: GenerativeModel, timeoutMs: Long): String {
+            val sb = StringBuilder()
+            withTimeout(timeoutMs) {
+                model.generateContentStream(prompt).collect { chunk ->
+                    sb.append(chunk.text.orEmpty())
+                }
+            }
+            return sb.toString()
+        }
+
         return try {
-            val arr = JSONArray(raw)
-            (0 until arr.length()).map { idx ->
-                val o = arr.getJSONObject(idx)
-                BookmarkItem(
-                    id = o.getString("id"),
-                    title = o.getString("title"),
-                    url = o.getString("url"),
-                    folder = o.getString("folder"),
-                    createdAt = o.optString("createdAt", "Saved")
+            val rawJson = try {
+                runModel(primaryExtensionAiModel, PRIMARY_AI_TIMEOUT_MS)
+            } catch (e: TimeoutCancellationException) {
+                currentCoroutineContext().ensureActive()
+                runModel(fallbackExtensionAiModel, FALLBACK_AI_TIMEOUT_MS)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (isTransientAiFailure(e)) {
+                    currentCoroutineContext().ensureActive()
+                    runModel(fallbackExtensionAiModel, FALLBACK_AI_TIMEOUT_MS)
+                } else {
+                    throw e
+                }
+            }
+
+            val root = JSONObject(rawJson)
+            val arr = root.optJSONArray("extensions") ?: JSONArray()
+            val parsed = (0 until arr.length()).mapNotNull { idx ->
+                val obj = arr.optJSONObject(idx) ?: return@mapNotNull null
+                val rawId = obj.optString("id", "").replace(Regex("[^a-zA-Z0-9_.-]"), "")
+                val safeId = (if (rawId.startsWith("ext_")) rawId else "ext_ai_${UUID.randomUUID().toString().take(6)}")
+                    .take(64)
+                val name = obj.optString("name", "").trim()
+                if (name.isEmpty()) return@mapNotNull null
+                OnlineExtensionCatalogItem(
+                    id = safeId,
+                    name = name.take(110),
+                    author = obj.optString("author", "Velto Community").take(60),
+                    version = obj.optString("version", "1.0.0").take(24),
+                    description = obj.optString("description", "Browser enhancement module.").take(560),
+                    capabilitySummary = obj.optString("capabilitySummary", "Live page enhancement").take(180),
+                    category = obj.optString("category", "Browser Tools").take(50),
+                    rating = "4.8",
+                    downloadsLabel = "AI Pick",
+                    scriptKey = obj.optString("scriptKey", "velvet_polish").take(60),
+                    accentIndex = idx % 8,
+                    tags = cleanQuery.lowercase().split(Regex("\\s+")).filter { it.isNotBlank() }
                 )
             }
-        } catch (_: Exception) {
-            emptyList()
+            Result.success(parsed)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "AI extension suggestion failed", e)
+            Result.failure(e)
         }
     }
 
-    fun saveBookmarks(items: List<BookmarkItem>) {
-        val arr = JSONArray()
-        items.forEach { item ->
-            arr.put(JSONObject().apply {
-                put("id", item.id)
-                put("title", item.title)
-                put("url", item.url)
-                put("folder", item.folder)
-                put("createdAt", item.createdAt)
-            })
-        }
-        prefs.edit().putString("bookmarks_json", arr.toString()).apply()
-    }
+    // --- Firestore Seeding & Snapshot Listeners ---
 
-    fun loadHistory(): List<HistoryItem> {
-        val raw = prefs.getString("history_json", null) ?: return emptyList()
+    suspend fun ensureUserSeeded(): Result<Unit> {
         return try {
-            val arr = JSONArray(raw)
-            (0 until arr.length()).map { idx ->
-                val o = arr.getJSONObject(idx)
-                HistoryItem(
-                    id = o.getString("id"),
-                    title = o.getString("title"),
-                    url = o.getString("url"),
-                    timeLabel = o.getString("timeLabel"),
-                    group = HistoryGroup.entries.firstOrNull {
-                        it.name == o.optString("group", HistoryGroup.TODAY.name)
-                    } ?: HistoryGroup.TODAY
+            val profileSnap = userDocRef.get().await()
+            if (!profileSnap.exists()) {
+                val initialProfile = mapOf(
+                    "userId" to userId,
+                    "displayName" to userDisplayName.take(120),
+                    "email" to userEmail.take(180),
+                    "darkMode" to false,
+                    "showBookmarksBar" to true,
+                    "zoomPercent" to 100,
+                    "bottomAddressBar" to false,
+                    "desktopSite" to false,
+                    "adBlockerEnabled" to true,
+                    "trackerShieldEnabled" to true,
+                    "httpsOnlyEnabled" to true,
+                    "searchEngine" to SearchEngine.GOOGLE.name,
+                    "wallpaperIndex" to 0,
+                    "themeStyle" to ThemeStyle.VELTO_OCEAN.name,
+                    "fontStyle" to FontStyle.INTER_MODERN.name,
+                    "cornerStyle" to UiCornerStyle.ROUNDED.name,
+                    "totalTrackersBlocked" to 0,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
                 )
+                userDocRef.set(initialProfile).await()
             }
-        } catch (_: Exception) {
-            emptyList()
+
+            val speedSnap = speedDialCol.limit(1).get().await()
+            if (speedSnap.isEmpty) {
+                val batch = firestore.batch()
+                defaultSpeedDial().forEach { item ->
+                    val ref = speedDialCol.document(item.id)
+                    batch.set(
+                        ref,
+                        mapOf(
+                            "title" to item.title,
+                            "url" to item.url,
+                            "badge" to item.badge,
+                            "colorIndex" to item.colorIndex,
+                            "sortOrder" to item.sortOrder,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+                batch.commit().await()
+            }
+
+            val extSnap = extensionsCol.limit(1).get().await()
+            if (extSnap.isEmpty) {
+                val batch = firestore.batch()
+                defaultBuiltInExtensions().forEach { ext ->
+                    val ref = extensionsCol.document(ext.id)
+                    batch.set(
+                        ref,
+                        mapOf(
+                            "name" to ext.name,
+                            "version" to ext.version,
+                            "description" to ext.description,
+                            "capabilitySummary" to ext.capabilitySummary,
+                            "category" to ext.category,
+                            "accentIndex" to ext.accentIndex,
+                            "enabled" to ext.isEnabled,
+                            "builtIn" to ext.isBuiltIn,
+                            "scriptKey" to ext.scriptKey,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+                batch.commit().await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, "users/$userId")
+            Result.failure(e)
         }
     }
 
-    fun saveHistory(items: List<HistoryItem>) {
-        val arr = JSONArray()
-        items.forEach { item ->
-            arr.put(JSONObject().apply {
-                put("id", item.id)
-                put("title", item.title)
-                put("url", item.url)
-                put("timeLabel", item.timeLabel)
-                put("group", item.group.name)
-            })
+    fun observeProfile(): Flow<UserProfileState> =
+        userDocRef.snapshots()
+            .map { snapshot ->
+                val dto = snapshot.toObject(
+                    FirestoreUserProfile::class.java,
+                    ServerTimestampBehavior.ESTIMATE
+                )
+                if (dto == null) {
+                    UserProfileState()
+                } else {
+                    UserProfileState(
+                        settings = BrowserSettings(
+                            isDarkMode = dto.darkMode,
+                            showBookmarksBar = dto.showBookmarksBar,
+                            zoomPercent = dto.zoomPercent.coerceIn(75, 150),
+                            isBottomAddressBar = dto.bottomAddressBar,
+                            isDesktopSite = dto.desktopSite,
+                            adBlockerEnabled = dto.adBlockerEnabled,
+                            trackerShieldEnabled = dto.trackerShieldEnabled,
+                            httpsOnlyEnabled = dto.httpsOnlyEnabled,
+                            searchEngine = SearchEngine.entries.firstOrNull { it.name == dto.searchEngine }
+                                ?: SearchEngine.GOOGLE,
+                            wallpaperIndex = dto.wallpaperIndex.coerceIn(0, 2),
+                            themeStyle = ThemeStyle.entries.firstOrNull { it.name == dto.themeStyle }
+                                ?: ThemeStyle.VELTO_OCEAN,
+                            fontStyle = FontStyle.entries.firstOrNull { it.name == dto.fontStyle }
+                                ?: FontStyle.INTER_MODERN,
+                            cornerStyle = UiCornerStyle.entries.firstOrNull { it.name == dto.cornerStyle }
+                                ?: UiCornerStyle.ROUNDED
+                        ),
+                        totalTrackersBlocked = dto.totalTrackersBlocked.coerceAtLeast(0)
+                    )
+                }
+            }
+            .catch { error ->
+                if (error is CancellationException) throw error
+                if (error is Exception) handleFirestoreError(error, OperationType.GET, "users/$userId")
+            }
+
+    fun observeSpeedDial(): Flow<List<SpeedDialItem>> =
+        speedDialCol.orderBy("sortOrder", Query.Direction.ASCENDING)
+            .snapshots()
+            .map { snapshot ->
+                snapshot.documents.mapNotNull { doc ->
+                    val dto = doc.toObject(
+                        FirestoreSpeedDial::class.java,
+                        ServerTimestampBehavior.ESTIMATE
+                    ) ?: return@mapNotNull null
+                    SpeedDialItem(
+                        id = dto.id,
+                        title = dto.title,
+                        url = dto.url,
+                        badge = dto.badge,
+                        colorIndex = dto.colorIndex,
+                        sortOrder = dto.sortOrder
+                    )
+                }
+            }
+            .catch { error ->
+                if (error is CancellationException) throw error
+                if (error is Exception) handleFirestoreError(error, OperationType.LIST, "users/$userId/speedDial")
+            }
+
+    fun observeBookmarks(): Flow<List<BookmarkItem>> =
+        bookmarksCol.orderBy("createdAt", Query.Direction.DESCENDING)
+            .snapshots()
+            .map { snapshot ->
+                snapshot.documents.mapNotNull { doc ->
+                    val dto = doc.toObject(
+                        FirestoreBookmark::class.java,
+                        ServerTimestampBehavior.ESTIMATE
+                    ) ?: return@mapNotNull null
+                    BookmarkItem(
+                        id = dto.id,
+                        title = dto.title,
+                        url = dto.url,
+                        folder = dto.folder,
+                        createdAt = dto.createdAtLabel
+                    )
+                }
+            }
+            .catch { error ->
+                if (error is CancellationException) throw error
+                if (error is Exception) handleFirestoreError(error, OperationType.LIST, "users/$userId/bookmarks")
+            }
+
+    fun observeHistory(): Flow<List<HistoryItem>> =
+        historyCol.orderBy("createdAt", Query.Direction.DESCENDING)
+            .limit(100)
+            .snapshots()
+            .map { snapshot ->
+                snapshot.documents.mapNotNull { doc ->
+                    val dto = doc.toObject(
+                        FirestoreHistory::class.java,
+                        ServerTimestampBehavior.ESTIMATE
+                    ) ?: return@mapNotNull null
+                    HistoryItem(
+                        id = dto.id,
+                        title = dto.title,
+                        url = dto.url,
+                        timeLabel = dto.timeLabel,
+                        group = HistoryGroup.entries.firstOrNull { it.name == dto.groupName }
+                            ?: HistoryGroup.TODAY
+                    )
+                }
+            }
+            .catch { error ->
+                if (error is CancellationException) throw error
+                if (error is Exception) handleFirestoreError(error, OperationType.LIST, "users/$userId/history")
+            }
+
+    fun observeExtensions(): Flow<List<ExtensionItem>> =
+        extensionsCol.orderBy("createdAt", Query.Direction.ASCENDING)
+            .snapshots()
+            .map { snapshot ->
+                snapshot.documents.mapNotNull { doc ->
+                    val dto = doc.toObject(
+                        FirestoreExtension::class.java,
+                        ServerTimestampBehavior.ESTIMATE
+                    ) ?: return@mapNotNull null
+                    ExtensionItem(
+                        id = dto.id,
+                        name = dto.name,
+                        version = dto.version,
+                        description = dto.description,
+                        capabilitySummary = dto.capabilitySummary,
+                        category = dto.category,
+                        isEnabled = dto.enabled,
+                        accentIndex = dto.accentIndex,
+                        isBuiltIn = dto.builtIn,
+                        scriptKey = dto.scriptKey
+                    )
+                }
+            }
+            .catch { error ->
+                if (error is CancellationException) throw error
+                if (error is Exception) handleFirestoreError(error, OperationType.LIST, "users/$userId/extensions")
+            }
+
+    // --- Mutations ---
+
+    suspend fun saveSettings(settings: BrowserSettings): Result<Unit> {
+        return try {
+            val existing = userDocRef.get().await()
+            if (!existing.exists()) {
+                ensureUserSeeded()
+            }
+            userDocRef.update(
+                mapOf(
+                    "darkMode" to settings.isDarkMode,
+                    "showBookmarksBar" to settings.showBookmarksBar,
+                    "zoomPercent" to settings.zoomPercent.coerceIn(75, 150),
+                    "bottomAddressBar" to settings.isBottomAddressBar,
+                    "desktopSite" to settings.isDesktopSite,
+                    "adBlockerEnabled" to settings.adBlockerEnabled,
+                    "trackerShieldEnabled" to settings.trackerShieldEnabled,
+                    "httpsOnlyEnabled" to settings.httpsOnlyEnabled,
+                    "searchEngine" to settings.searchEngine.name,
+                    "wallpaperIndex" to settings.wallpaperIndex,
+                    "themeStyle" to settings.themeStyle.name,
+                    "fontStyle" to settings.fontStyle.name,
+                    "cornerStyle" to settings.cornerStyle.name,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "users/$userId")
+            Result.failure(e)
         }
-        prefs.edit().putString("history_json", arr.toString()).apply()
     }
+
+    suspend fun incrementTrackersBlocked(): Result<Unit> {
+        return try {
+            userDocRef.update(
+                mapOf(
+                    "totalTrackersBlocked" to FieldValue.increment(1L),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "users/$userId")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun addSpeedDial(item: SpeedDialItem): Result<Unit> {
+        val path = "users/$userId/speedDial/${item.id}"
+        return try {
+            speedDialCol.document(item.id).set(
+                mapOf(
+                    "title" to item.title.take(120),
+                    "url" to item.url.take(2048),
+                    "badge" to item.badge.take(6),
+                    "colorIndex" to item.colorIndex,
+                    "sortOrder" to item.sortOrder,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun removeSpeedDial(id: String): Result<Unit> {
+        val path = "users/$userId/speedDial/$id"
+        return try {
+            speedDialCol.document(id).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun addBookmark(item: BookmarkItem): Result<Unit> {
+        val path = "users/$userId/bookmarks/${item.id}"
+        return try {
+            bookmarksCol.document(item.id).set(
+                mapOf(
+                    "title" to item.title.take(240),
+                    "url" to item.url.take(2048),
+                    "folder" to item.folder.take(80),
+                    "createdAtLabel" to item.createdAt.take(64),
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteBookmark(id: String): Result<Unit> {
+        val path = "users/$userId/bookmarks/$id"
+        return try {
+            bookmarksCol.document(id).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun addHistory(item: HistoryItem): Result<Unit> {
+        val path = "users/$userId/history/${item.id}"
+        return try {
+            historyCol.document(item.id).set(
+                mapOf(
+                    "title" to item.title.take(240),
+                    "url" to item.url.take(2048),
+                    "timeLabel" to item.timeLabel.take(64),
+                    "groupName" to item.group.name,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteHistoryItem(id: String): Result<Unit> {
+        val path = "users/$userId/history/$id"
+        return try {
+            historyCol.document(id).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun clearAllHistory(): Result<Unit> {
+        return try {
+            val snap = historyCol.get().await()
+            if (!snap.isEmpty) {
+                val batch = firestore.batch()
+                snap.documents.forEach { batch.delete(it.reference) }
+                batch.commit().await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, "users/$userId/history")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun installExtension(item: OnlineExtensionCatalogItem): Result<Unit> {
+        val safeId = item.id.replace(Regex("[^a-zA-Z0-9_.-]"), "").take(100)
+        val path = "users/$userId/extensions/$safeId"
+        return try {
+            val docRef = extensionsCol.document(safeId)
+            val existing = docRef.get().await()
+            if (existing.exists()) {
+                docRef.update(
+                    mapOf(
+                        "enabled" to true,
+                        "version" to item.version.take(32),
+                        "description" to item.description.take(600),
+                        "capabilitySummary" to item.capabilitySummary.take(200),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                docRef.set(
+                    mapOf(
+                        "name" to item.name.take(120),
+                        "version" to item.version.take(32),
+                        "description" to item.description.take(600),
+                        "capabilitySummary" to item.capabilitySummary.take(200),
+                        "category" to item.category.take(64),
+                        "accentIndex" to item.accentIndex,
+                        "enabled" to true,
+                        "builtIn" to false,
+                        "scriptKey" to item.scriptKey.take(64),
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun setExtensionEnabled(id: String, enabled: Boolean): Result<Unit> {
+        val path = "users/$userId/extensions/$id"
+        return try {
+            extensionsCol.document(id).update(
+                mapOf(
+                    "enabled" to enabled,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun uninstallExtension(id: String): Result<Unit> {
+        val path = "users/$userId/extensions/$id"
+        return try {
+            extensionsCol.document(id).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    // --- Device-local DownloadManager history ---
 
     fun loadDownloads(): List<DownloadItem> {
         val raw = prefs.getString("downloads_json", null) ?: return emptyList()
@@ -224,71 +774,77 @@ class BrowserRepository(context: Context) {
         prefs.edit().putString("downloads_json", arr.toString()).apply()
     }
 
-    fun loadExtensions(settings: BrowserSettings): List<ExtensionItem> {
-        val darkReaderEnabled = prefs.getBoolean("ext_darkreader_enabled", false)
-        return listOf(
+    companion object {
+        fun defaultSpeedDial(): List<SpeedDialItem> = listOf(
+            SpeedDialItem("sd_google", "Google", "https://www.google.com", "G", 0, 0),
+            SpeedDialItem("sd_youtube", "YouTube", "https://m.youtube.com", "YT", 6, 1),
+            SpeedDialItem("sd_github", "GitHub", "https://github.com", "GH", 2, 2),
+            SpeedDialItem("sd_wiki", "Wikipedia", "https://www.wikipedia.org", "W", 1, 3),
+            SpeedDialItem("sd_reddit", "Reddit", "https://www.reddit.com", "R", 4, 4),
+            SpeedDialItem("sd_stackoverflow", "Stack Overflow", "https://stackoverflow.com", "SO", 7, 5)
+        )
+
+        fun defaultBuiltInExtensions(): List<ExtensionItem> = listOf(
             ExtensionItem(
                 id = "ext_adblock",
                 name = "Velto Ad & Tracker Blocker",
-                version = "2.1.0",
-                description = "Actively intercepts and blocks ad networks and cross-site tracker scripts inside the browser engine.",
+                version = "2.5.0",
+                description = "Actively intercepts and blocks ad networks, trackers, and YouTube ad endpoints inside the browser engine.",
                 capabilitySummary = "Active network request filtering",
                 category = "Privacy",
-                isEnabled = settings.adBlockerEnabled && settings.trackerShieldEnabled,
-                accentIndex = 3
+                isEnabled = true,
+                accentIndex = 3,
+                isBuiltIn = true,
+                scriptKey = "velto_adblock"
             ),
             ExtensionItem(
                 id = "ext_darkreader",
                 name = "Dark Reader",
-                version = "2.0.4",
+                version = "2.2.0",
                 description = "Applies an adaptive dark stylesheet directly to loaded webpages for comfortable night reading.",
                 capabilitySummary = "Live CSS page theme injection",
                 category = "Appearance",
-                isEnabled = darkReaderEnabled,
-                accentIndex = 2
+                isEnabled = false,
+                accentIndex = 2,
+                isBuiltIn = true,
+                scriptKey = "dark_reader"
             ),
             ExtensionItem(
                 id = "ext_ai_summarizer",
                 name = "Velto AI Page Summarizer",
-                version = "1.4.0",
+                version = "1.8.0",
                 description = "Uses Gemini via Firebase AI Logic to summarize the active webpage or answer questions about it.",
                 capabilitySummary = "Gemini streaming page analysis",
                 category = "AI Engine",
                 isEnabled = true,
-                accentIndex = 0
+                accentIndex = 0,
+                isBuiltIn = true,
+                scriptKey = "ai_summarizer"
             ),
             ExtensionItem(
                 id = "ext_desktop_view",
                 name = "Desktop View Enhancer",
-                version = "1.2.0",
+                version = "1.3.0",
                 description = "Switches WebView User-Agent and viewport scaling to full desktop layout on any site.",
                 capabilitySummary = "Desktop User-Agent & wide viewport",
                 category = "Layout",
-                isEnabled = settings.isDesktopSite,
-                accentIndex = 1
+                isEnabled = false,
+                accentIndex = 1,
+                isBuiltIn = true,
+                scriptKey = "desktop_view"
             ),
             ExtensionItem(
                 id = "ext_https_guard",
                 name = "HTTPS Upgrade Guard",
-                version = "1.3.0",
+                version = "1.4.0",
                 description = "Automatically upgrades insecure HTTP addresses to encrypted HTTPS connections before loading.",
                 capabilitySummary = "Automatic TLS URL enforcement",
                 category = "Security",
-                isEnabled = settings.httpsOnlyEnabled,
-                accentIndex = 4
+                isEnabled = true,
+                accentIndex = 4,
+                isBuiltIn = true,
+                scriptKey = "https_guard"
             )
         )
-    }
-
-    fun setDarkReaderEnabled(enabled: Boolean) {
-        prefs.edit().putBoolean("ext_darkreader_enabled", enabled).apply()
-    }
-
-    fun isDarkReaderEnabled(): Boolean = prefs.getBoolean("ext_darkreader_enabled", false)
-
-    fun loadTotalTrackersBlocked(): Int = prefs.getInt("total_trackers_blocked", 0)
-
-    fun saveTotalTrackersBlocked(count: Int) {
-        prefs.edit().putInt("total_trackers_blocked", count).apply()
     }
 }

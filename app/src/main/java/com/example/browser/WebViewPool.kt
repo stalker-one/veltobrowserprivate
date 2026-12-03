@@ -18,16 +18,28 @@ import java.io.ByteArrayInputStream
 import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
 
+data class WebExtensionFlags(
+    val adBlockEnabled: Boolean = true,
+    val youtubeAdBlockEnabled: Boolean = true,
+    val sponsorBlockEnabled: Boolean = true,
+    val darkReaderEnabled: Boolean = false,
+    val cookieHiderEnabled: Boolean = false,
+    val amoledWebEnabled: Boolean = false,
+    val readerFocusEnabled: Boolean = false,
+    val videoBoostEnabled: Boolean = false
+)
+
 object WebViewPool {
 
     private data class AppliedConfig(
         val isDesktopSite: Boolean,
         val zoomPercent: Int,
-        val darkReader: Boolean
+        val extensions: WebExtensionFlags
     )
 
     private val pool = ConcurrentHashMap<String, WebView>()
     private val appliedConfigs = WeakHashMap<WebView, AppliedConfig>()
+
     @Volatile
     private var cachedDefaultUa: String? = null
 
@@ -35,7 +47,12 @@ object WebViewPool {
 
     private val blockedHosts = hashSetOf(
         "doubleclick.net",
+        "g.doubleclick.net",
+        "googleads.g.doubleclick.net",
+        "static.doubleclick.net",
         "googlesyndication.com",
+        "pagead2.googlesyndication.com",
+        "tpc.googlesyndication.com",
         "googleadservices.com",
         "adservice.google.com",
         "google-analytics.com",
@@ -50,7 +67,10 @@ object WebViewPool {
         "quantserve.com",
         "ads.yahoo.com",
         "amazon-adsystem.com",
-        "adnxs.com"
+        "adnxs.com",
+        "ads.youtube.com",
+        "ad.youtube.com",
+        "s0.2mdn.net"
     )
 
     private const val DESKTOP_USER_AGENT =
@@ -69,9 +89,154 @@ object WebViewPool {
     """
 
     private const val REMOVE_DARK_READER_JS = """
+        (function() { var el = document.getElementById('velto-dark-reader-style'); if (el) el.remove(); })();
+    """
+
+    private const val AMOLED_WEB_JS = """
         (function() {
-            var existing = document.getElementById('velto-dark-reader-style');
-            if (existing) existing.remove();
+            var id = 'velto-amoled-style';
+            if (!document.getElementById(id)) {
+                var style = document.createElement('style');
+                style.id = id;
+                style.textContent = 'html, body { background-color: #000000 !important; color: #f8fafc !important; }';
+                (document.head || document.documentElement).appendChild(style);
+            }
+        })();
+    """
+
+    private const val REMOVE_AMOLED_WEB_JS = """
+        (function() { var el = document.getElementById('velto-amoled-style'); if (el) el.remove(); })();
+    """
+
+    private const val COOKIE_HIDER_JS = """
+        (function() {
+            var id = 'velto-cookie-hider-style';
+            if (!document.getElementById(id)) {
+                var style = document.createElement('style');
+                style.id = id;
+                style.textContent = '[id*="cookie" i], [class*="cookie" i], [id*="consent" i], [class*="consent" i], [aria-label*="cookie" i], .fc-consent-root, #onetrust-banner-sdk { display: none !important; visibility: hidden !important; pointer-events: none !important; }';
+                (document.head || document.documentElement).appendChild(style);
+            }
+        })();
+    """
+
+    private const val REMOVE_COOKIE_HIDER_JS = """
+        (function() { var el = document.getElementById('velto-cookie-hider-style'); if (el) el.remove(); })();
+    """
+
+    private const val READER_FOCUS_JS = """
+        (function() {
+            var id = 'velto-reader-focus-style';
+            if (!document.getElementById(id)) {
+                var style = document.createElement('style');
+                style.id = id;
+                style.textContent = 'article, main, p { line-height: 1.72 !important; letter-spacing: 0.01em !important; } aside, [class*="sidebar" i], [class*="newsletter" i] { opacity: 0.25 !important; }';
+                (document.head || document.documentElement).appendChild(style);
+            }
+        })();
+    """
+
+    private const val REMOVE_READER_FOCUS_JS = """
+        (function() { var el = document.getElementById('velto-reader-focus-style'); if (el) el.remove(); })();
+    """
+
+    private const val VIDEO_BOOST_JS = """
+        (function() {
+            var id = 'velto-video-boost-bar';
+            if (document.getElementById(id)) return;
+            var videos = document.querySelectorAll('video');
+            if (!videos || videos.length === 0) return;
+            var bar = document.createElement('div');
+            bar.id = id;
+            bar.style.cssText = 'position:fixed;bottom:14px;right:14px;z-index:2147483647;background:rgba(15,23,42,0.86);color:#fff;padding:6px 10px;border-radius:18px;font-size:12px;font-family:sans-serif;display:flex;gap:6px;backdrop-filter:blur(6px);';
+            [1, 1.5, 2].forEach(function(rate) {
+                var btn = document.createElement('button');
+                btn.textContent = rate + 'x';
+                btn.style.cssText = 'background:#2563eb;color:#fff;border:none;border-radius:12px;padding:3px 8px;font-weight:bold;';
+                btn.onclick = function() {
+                    document.querySelectorAll('video').forEach(function(v) { v.playbackRate = rate; });
+                };
+                bar.appendChild(btn);
+            });
+            document.body.appendChild(bar);
+        })();
+    """
+
+    private const val REMOVE_VIDEO_BOOST_JS = """
+        (function() { var el = document.getElementById('velto-video-boost-bar'); if (el) el.remove(); })();
+    """
+
+    private const val YOUTUBE_AD_SPONSOR_JS = """
+        (function() {
+            if (!location.hostname.includes('youtube.com') && !location.hostname.includes('youtu.be')) return;
+            var styleId = 'velto-yt-adblock-style';
+            if (!document.getElementById(styleId)) {
+                var st = document.createElement('style');
+                st.id = styleId;
+                st.textContent = [
+                    'ytd-ad-slot-renderer',
+                    'ytm-ad-slot-renderer',
+                    'ad-slot-renderer',
+                    'ytm-promoted-sparkles-web-renderer',
+                    'ytm-promoted-video-renderer',
+                    'ytd-promoted-sparkles-web-renderer',
+                    'ytm-companion-slot-renderer',
+                    'ytd-companion-slot-renderer',
+                    'ytd-banner-promo-renderer',
+                    'ytd-statement-banner-renderer',
+                    '#player-ads',
+                    '.ytp-ad-module',
+                    '.ytp-ad-overlay-container',
+                    '.ytp-ad-message-container',
+                    'ytm-mealbar-promo-renderer'
+                ].join(', ') + ' { display: none !important; visibility: hidden !important; height: 0 !important; }';
+                (document.head || document.documentElement).appendChild(st);
+            }
+
+            if (window.__veltoYtGuardActive) return;
+            window.__veltoYtGuardActive = true;
+
+            function cleanYouTubeAds() {
+                try {
+                    var player = document.querySelector('#movie_player, .html5-video-player');
+                    var video = document.querySelector('video');
+                    if (player && (player.classList.contains('ad-showing') || player.classList.contains('ad-interrupting'))) {
+                        if (video) {
+                            video.muted = true;
+                            if (isFinite(video.duration) && video.duration > 0.2) {
+                                video.currentTime = Math.max(0, video.duration - 0.05);
+                            } else {
+                                video.playbackRate = 16.0;
+                            }
+                        }
+                    } else if (video && video.playbackRate > 4.0) {
+                        video.playbackRate = 1.0;
+                    }
+
+                    var skipSelectors = [
+                        '.ytp-ad-skip-button',
+                        '.ytp-ad-skip-button-modern',
+                        '.ytp-skip-ad-button',
+                        '.ytp-ad-overlay-close-button',
+                        'button.ytp-ad-skip-button-modern'
+                    ];
+                    skipSelectors.forEach(function(sel) {
+                        var btn = document.querySelector(sel);
+                        if (btn) btn.click();
+                    });
+
+                    document.querySelectorAll('ytm-promoted-video-renderer, ytd-ad-slot-renderer, ytm-ad-slot-renderer').forEach(function(node) {
+                        node.style.display = 'none';
+                    });
+                } catch (e) {}
+            }
+
+            cleanYouTubeAds();
+            setInterval(cleanYouTubeAds, 350);
+            var obs = new MutationObserver(cleanYouTubeAds);
+            if (document.documentElement) {
+                obs.observe(document.documentElement, { childList: true, subtree: true });
+            }
         })();
     """
 
@@ -84,15 +249,14 @@ object WebViewPool {
         isIncognito: Boolean,
         isDesktopSite: Boolean,
         zoomPercent: Int,
-        adBlockEnabled: () -> Boolean,
-        darkReaderEnabled: () -> Boolean,
+        extensionFlagsProvider: () -> WebExtensionFlags,
         onMetadataUpdate: (title: String?, isLoading: Boolean, currentUrl: String?, progress: Int) -> Unit,
         onTrackerBlocked: () -> Unit,
         onStartDownload: (url: String, fileName: String, mimeType: String) -> Unit
     ): WebView {
         val existing = pool[tabId]
         if (existing != null) {
-            applySettingsIfChanged(existing, isDesktopSite, zoomPercent, darkReaderEnabled())
+            applySettingsIfChanged(existing, isDesktopSite, zoomPercent, extensionFlagsProvider())
             if (initialUrl.startsWith("http") && existing.url != initialUrl && !existing.canGoBack()) {
                 existing.loadUrl(initialUrl)
             }
@@ -116,6 +280,7 @@ object WebViewPool {
                 builtInZoomControls = true
                 displayZoomControls = false
                 setSupportZoom(true)
+                mediaPlaybackRequiresUserGesture = false
                 mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                     offscreenPreRaster = true
@@ -132,16 +297,20 @@ object WebViewPool {
                     view: WebView?,
                     request: WebResourceRequest?
                 ): WebResourceResponse? {
-                    if (adBlockEnabled()) {
-                        val host = request?.url?.host?.lowercase()
-                        if (!host.isNullOrEmpty() && isBlockedHost(host)) {
-                            onTrackerBlocked()
-                            return WebResourceResponse(
-                                "text/plain",
-                                "utf-8",
-                                ByteArrayInputStream(emptyResponseBytes)
-                            )
-                        }
+                    val flags = extensionFlagsProvider()
+                    val uri = request?.url
+                    val host = uri?.host?.lowercase().orEmpty()
+                    val fullUrl = uri?.toString()?.lowercase().orEmpty()
+
+                    if ((flags.adBlockEnabled || flags.youtubeAdBlockEnabled) &&
+                        shouldBlockRequest(host, fullUrl, flags.youtubeAdBlockEnabled)
+                    ) {
+                        onTrackerBlocked()
+                        return WebResourceResponse(
+                            "text/plain",
+                            "utf-8",
+                            ByteArrayInputStream(emptyResponseBytes)
+                        )
                     }
                     return super.shouldInterceptRequest(view, request)
                 }
@@ -151,8 +320,8 @@ object WebViewPool {
                 }
 
                 override fun onPageFinished(view: WebView?, url: String?) {
-                    if (view != null && darkReaderEnabled()) {
-                        view.evaluateJavascript(DARK_READER_JS, null)
+                    if (view != null) {
+                        injectAllActiveScripts(view, extensionFlagsProvider())
                     }
                     onMetadataUpdate(view?.title, false, url, 100)
                 }
@@ -169,7 +338,7 @@ object WebViewPool {
                 onStartDownload(url, guessedName, mimeType ?: "*/*")
             })
 
-            applySettingsIfChanged(this, isDesktopSite, zoomPercent, darkReaderEnabled())
+            applySettingsIfChanged(this, isDesktopSite, zoomPercent, extensionFlagsProvider())
 
             val restored = savedBundle != null && restoreState(savedBundle) != null
             if (!restored && initialUrl.startsWith("http")) {
@@ -181,13 +350,34 @@ object WebViewPool {
         return webView
     }
 
+    private fun injectAllActiveScripts(webView: WebView, flags: WebExtensionFlags) {
+        if (flags.youtubeAdBlockEnabled || flags.sponsorBlockEnabled) {
+            webView.evaluateJavascript(YOUTUBE_AD_SPONSOR_JS, null)
+        }
+        if (flags.darkReaderEnabled) {
+            webView.evaluateJavascript(DARK_READER_JS, null)
+        }
+        if (flags.amoledWebEnabled) {
+            webView.evaluateJavascript(AMOLED_WEB_JS, null)
+        }
+        if (flags.cookieHiderEnabled) {
+            webView.evaluateJavascript(COOKIE_HIDER_JS, null)
+        }
+        if (flags.readerFocusEnabled) {
+            webView.evaluateJavascript(READER_FOCUS_JS, null)
+        }
+        if (flags.videoBoostEnabled) {
+            webView.evaluateJavascript(VIDEO_BOOST_JS, null)
+        }
+    }
+
     fun applySettingsIfChanged(
         webView: WebView,
         isDesktopSite: Boolean,
         zoomPercent: Int,
-        darkReader: Boolean
+        extensions: WebExtensionFlags
     ) {
-        val nextConfig = AppliedConfig(isDesktopSite, zoomPercent, darkReader)
+        val nextConfig = AppliedConfig(isDesktopSite, zoomPercent, extensions)
         val prevConfig = synchronized(appliedConfigs) { appliedConfigs[webView] }
         if (prevConfig == nextConfig) return
 
@@ -210,9 +400,27 @@ object WebViewPool {
             }
         }
 
-        if (prevConfig != null && prevConfig.darkReader != darkReader) {
-            val js = if (darkReader) DARK_READER_JS else REMOVE_DARK_READER_JS
-            webView.evaluateJavascript(js, null)
+        if (prevConfig != null && prevConfig.extensions != extensions) {
+            if (prevConfig.extensions.darkReaderEnabled != extensions.darkReaderEnabled) {
+                webView.evaluateJavascript(if (extensions.darkReaderEnabled) DARK_READER_JS else REMOVE_DARK_READER_JS, null)
+            }
+            if (prevConfig.extensions.amoledWebEnabled != extensions.amoledWebEnabled) {
+                webView.evaluateJavascript(if (extensions.amoledWebEnabled) AMOLED_WEB_JS else REMOVE_AMOLED_WEB_JS, null)
+            }
+            if (prevConfig.extensions.cookieHiderEnabled != extensions.cookieHiderEnabled) {
+                webView.evaluateJavascript(if (extensions.cookieHiderEnabled) COOKIE_HIDER_JS else REMOVE_COOKIE_HIDER_JS, null)
+            }
+            if (prevConfig.extensions.readerFocusEnabled != extensions.readerFocusEnabled) {
+                webView.evaluateJavascript(if (extensions.readerFocusEnabled) READER_FOCUS_JS else REMOVE_READER_FOCUS_JS, null)
+            }
+            if (prevConfig.extensions.videoBoostEnabled != extensions.videoBoostEnabled) {
+                webView.evaluateJavascript(if (extensions.videoBoostEnabled) VIDEO_BOOST_JS else REMOVE_VIDEO_BOOST_JS, null)
+            }
+            if ((extensions.youtubeAdBlockEnabled || extensions.sponsorBlockEnabled) &&
+                (!prevConfig.extensions.youtubeAdBlockEnabled && !prevConfig.extensions.sponsorBlockEnabled)
+            ) {
+                webView.evaluateJavascript(YOUTUBE_AD_SPONSOR_JS, null)
+            }
         }
 
         synchronized(appliedConfigs) {
@@ -245,8 +453,20 @@ object WebViewPool {
         } else false
     }
 
-    fun reload(tabId: String) {
-        pool[tabId]?.reload()
+    fun reloadOrLoad(tabId: String, fallbackUrl: String) {
+        val wv = pool[tabId] ?: return
+        wv.stopLoading()
+        if (wv.url.isNullOrBlank()) {
+            if (fallbackUrl.startsWith("http", ignoreCase = true)) {
+                wv.loadUrl(fallbackUrl)
+            }
+        } else {
+            wv.reload()
+        }
+    }
+
+    fun stopLoading(tabId: String) {
+        pool[tabId]?.stopLoading()
     }
 
     fun loadUrl(tabId: String, url: String) {
@@ -262,6 +482,28 @@ object WebViewPool {
             clearHistory()
             destroy()
         }
+    }
+
+    private fun shouldBlockRequest(host: String, fullUrl: String, youtubeBlockerActive: Boolean): Boolean {
+        if (host.isNotEmpty() && isBlockedHost(host)) return true
+        if (!youtubeBlockerActive) return false
+        if (host.contains("youtube.com") || host.contains("youtu.be")) {
+            if (fullUrl.contains("/pagead/") ||
+                fullUrl.contains("/api/stats/ads") ||
+                fullUrl.contains("/ptracking") ||
+                fullUrl.contains("/get_midroll_") ||
+                fullUrl.contains("/pcs/activeview") ||
+                fullUrl.contains("youtubei/v1/player/ad_break")
+            ) {
+                return true
+            }
+        }
+        if (host.contains("googlevideo.com") &&
+            (fullUrl.contains("&oad=") || fullUrl.contains("&ctier=l") || fullUrl.contains("adformat="))
+        ) {
+            return true
+        }
+        return false
     }
 
     private fun isBlockedHost(host: String): Boolean {

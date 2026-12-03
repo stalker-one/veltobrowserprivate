@@ -9,6 +9,26 @@ val VeltoCyan = Color(0xFF06B6D4)
 val VeltoCyanBright = Color(0xFF22D3EE)
 val VeltoIndigo = Color(0xFF4F46E5)
 
+// Emerald Cyber Tokens
+val EmeraldPrimary = Color(0xFF059669)
+val EmeraldLight = Color(0xFF10B981)
+val TealSecondary = Color(0xFF14B8A6)
+
+// Amethyst Dusk Tokens
+val AmethystPrimary = Color(0xFF7C3AED)
+val AmethystLight = Color(0xFF8B5CF6)
+val IndigoSecondary = Color(0xFF6366F1)
+
+// Sunset Coral Tokens
+val CoralPrimary = Color(0xFFE11D48)
+val CoralLight = Color(0xFFF43F5E)
+val AmberSecondary = Color(0xFFF59E0B)
+
+// Nordic Slate Tokens
+val SlatePrimary = Color(0xFF334155)
+val SlateLight = Color(0xFF94A3B8)
+val SkySecondary = Color(0xFF0EA5E9)
+
 // Light Mode Surface Tokens
 val LightBackground = Color(0xFFF4F7FB)
 val LightSurface = Color(0xFFFFFFFF)
@@ -48,5 +68,5 @@ val TileColors = listOf(
     Color(0xFFF59E0B),
     Color(0xFFEC4899),
     Color(0xFFEF4444),
-    Color(0xFF0EA5E9),
+    Color(0xFF0EA5E9)
 )

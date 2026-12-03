@@ -1,0 +1,154 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile, theme/font preferences, and browser settings stored at /users/{userId}.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "email": { "type": "string" },
+        "darkMode": { "type": "boolean" },
+        "showBookmarksBar": { "type": "boolean" },
+        "zoomPercent": { "type": "integer" },
+        "bottomAddressBar": { "type": "boolean" },
+        "desktopSite": { "type": "boolean" },
+        "adBlockerEnabled": { "type": "boolean" },
+        "trackerShieldEnabled": { "type": "boolean" },
+        "httpsOnlyEnabled": { "type": "boolean" },
+        "searchEngine": { "type": "string" },
+        "wallpaperIndex": { "type": "integer" },
+        "themeStyle": { "type": "string" },
+        "fontStyle": { "type": "string" },
+        "cornerStyle": { "type": "string" },
+        "totalTrackersBlocked": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "email",
+        "darkMode",
+        "showBookmarksBar",
+        "zoomPercent",
+        "bottomAddressBar",
+        "desktopSite",
+        "adBlockerEnabled",
+        "trackerShieldEnabled",
+        "httpsOnlyEnabled",
+        "searchEngine",
+        "wallpaperIndex",
+        "themeStyle",
+        "fontStyle",
+        "cornerStyle",
+        "totalTrackersBlocked",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Bookmark": {
+      "title": "Bookmark",
+      "description": "Saved user bookmark document under /users/{userId}/bookmarks/{bookmarkId}.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "url": { "type": "string" },
+        "folder": { "type": "string" },
+        "createdAtLabel": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "url", "folder", "createdAtLabel", "createdAt", "updatedAt"]
+    },
+    "SpeedDial": {
+      "title": "SpeedDial",
+      "description": "Start Page speed dial shortcut under /users/{userId}/speedDial/{dialId}.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "url": { "type": "string" },
+        "badge": { "type": "string" },
+        "colorIndex": { "type": "integer" },
+        "sortOrder": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "url", "badge", "colorIndex", "sortOrder", "createdAt", "updatedAt"]
+    },
+    "HistoryEntry": {
+      "title": "HistoryEntry",
+      "description": "Visited webpage history record under /users/{userId}/history/{historyId}.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "url": { "type": "string" },
+        "timeLabel": { "type": "string" },
+        "groupName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "url", "timeLabel", "groupName", "createdAt", "updatedAt"]
+    },
+    "BrowserExtension": {
+      "title": "BrowserExtension",
+      "description": "Installed or active browser extension under /users/{userId}/extensions/{extensionId}.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "version": { "type": "string" },
+        "description": { "type": "string" },
+        "capabilitySummary": { "type": "string" },
+        "category": { "type": "string" },
+        "accentIndex": { "type": "integer" },
+        "enabled": { "type": "boolean" },
+        "builtIn": { "type": "boolean" },
+        "scriptKey": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "name",
+        "version",
+        "description",
+        "capabilitySummary",
+        "category",
+        "accentIndex",
+        "enabled",
+        "builtIn",
+        "scriptKey",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "structure": [
+      {
+        "path": "/users/{userId}",
+        "entity": "UserProfile",
+        "description": "Owner-only user profile, theme customization, and browser settings."
+      },
+      {
+        "path": "/users/{userId}/bookmarks/{bookmarkId}",
+        "entity": "Bookmark",
+        "description": "Owner-only synced browser bookmarks."
+      },
+      {
+        "path": "/users/{userId}/speedDial/{dialId}",
+        "entity": "SpeedDial",
+        "description": "Owner-only synced Start Page shortcuts."
+      },
+      {
+        "path": "/users/{userId}/history/{historyId}",
+        "entity": "HistoryEntry",
+        "description": "Owner-only synced browsing history."
+      },
+      {
+        "path": "/users/{userId}/extensions/{extensionId}",
+        "entity": "BrowserExtension",
+        "description": "Owner-only installed and active browser extensions."
+      }
+    ]
+  }
+}

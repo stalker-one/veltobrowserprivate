@@ -13,6 +13,7 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -25,8 +26,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.example.browser.WebExtensionFlags
 import com.example.browser.WebViewPool
-import com.example.ui.theme.VeltoBlue
 
 @Composable
 fun WebPageScreen(
@@ -37,16 +38,14 @@ fun WebPageScreen(
     zoomPercent: Int,
     savedBundle: Bundle?,
     progressProvider: () -> Int,
-    adBlockEnabled: Boolean,
-    darkReaderEnabled: Boolean,
+    extensionFlags: WebExtensionFlags,
     onSaveWebBundle: (Bundle) -> Unit,
     onMetadataUpdate: (title: String?, isLoading: Boolean, currentUrl: String?, progress: Int) -> Unit,
     onTrackerBlocked: () -> Unit,
     onStartDownload: (url: String, fileName: String, mimeType: String) -> Unit,
     onSummarizePage: () -> Unit
 ) {
-    val latestAdBlock by rememberUpdatedState(adBlockEnabled)
-    val latestDarkReader by rememberUpdatedState(darkReaderEnabled)
+    val latestFlags by rememberUpdatedState(extensionFlags)
     val latestMetadataCallback by rememberUpdatedState(onMetadataUpdate)
     val latestTrackerCallback by rememberUpdatedState(onTrackerBlocked)
     val latestDownloadCallback by rememberUpdatedState(onStartDownload)
@@ -75,8 +74,7 @@ fun WebPageScreen(
                             isIncognito = isIncognito,
                             isDesktopSite = isDesktopSite,
                             zoomPercent = zoomPercent,
-                            adBlockEnabled = { latestAdBlock },
-                            darkReaderEnabled = { latestDarkReader },
+                            extensionFlagsProvider = { latestFlags },
                             onMetadataUpdate = { title, loading, currentUrl, progress ->
                                 latestMetadataCallback(title, loading, currentUrl, progress)
                             },
@@ -97,7 +95,7 @@ fun WebPageScreen(
                             webView = webView,
                             isDesktopSite = isDesktopSite,
                             zoomPercent = zoomPercent,
-                            darkReader = latestDarkReader
+                            extensions = latestFlags
                         )
                     },
                     modifier = Modifier.fillMaxSize()
@@ -107,7 +105,7 @@ fun WebPageScreen(
 
         ExtendedFloatingActionButton(
             onClick = onSummarizePage,
-            containerColor = VeltoBlue,
+            containerColor = MaterialTheme.colorScheme.primary,
             contentColor = Color.White,
             icon = { Icon(Icons.Filled.AutoAwesome, contentDescription = "Velto AI Summarize") },
             text = { Text("AI Summarize") },
@@ -127,7 +125,7 @@ private fun WebLoadProgressBar(
     if (loadProgress in 1..99) {
         LinearProgressIndicator(
             progress = { loadProgress / 100f },
-            color = VeltoBlue,
+            color = MaterialTheme.colorScheme.primary,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(3.dp)

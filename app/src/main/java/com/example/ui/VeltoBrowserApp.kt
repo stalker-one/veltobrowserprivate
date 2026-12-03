@@ -1,5 +1,6 @@
 package com.example.ui
 
+import android.app.Application
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -13,18 +14,26 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.R
 import com.example.browser.BrowserEngineState
+import com.example.browser.WebExtensionFlags
 import com.example.browser.rememberBrowserEngineState
+import com.example.firebase.authStateFlow
 import com.example.model.PlatformMode
 import com.example.model.VeltoPage
 import com.example.ui.components.AddBookmarkDialog
@@ -35,6 +44,7 @@ import com.example.ui.components.QrScannerDialog
 import com.example.ui.components.VeltoAiSheet
 import com.example.ui.components.VeltoSidebarDrawerContent
 import com.example.ui.components.VeltoToastBanner
+import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.BookmarksScreen
 import com.example.ui.screens.DownloadsScreen
 import com.example.ui.screens.ExtensionsScreen
@@ -47,12 +57,54 @@ import com.example.ui.screens.WebPageScreen
 import com.example.ui.theme.VeltoBrowserTheme
 import com.example.viewmodel.BrowserUiState
 import com.example.viewmodel.BrowserViewModel
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.launch
 
 @Composable
-fun VeltoBrowserApp(
-    viewModel: BrowserViewModel = viewModel()
+fun VeltoBrowserApp() {
+    val authFlow = remember { Firebase.auth.authStateFlow() }
+    val currentUser by authFlow.collectAsStateWithLifecycle(initialValue = Firebase.auth.currentUser)
+
+    val user = currentUser
+    if (user == null) {
+        VeltoBrowserTheme(darkTheme = false) {
+            AuthScreen()
+        }
+        return
+    }
+
+    val context = LocalContext.current
+    val firestore = remember(context) {
+        FirebaseFirestore.getInstance(context.getString(R.string.firestore_database_id))
+    }
+
+    key(user.uid) {
+        val viewModel: BrowserViewModel = viewModel(
+            key = user.uid,
+            factory = viewModelFactory {
+                initializer {
+                    val app = this[APPLICATION_KEY] as Application
+                    BrowserViewModel(
+                        application = app,
+                        firestore = firestore,
+                        userId = user.uid,
+                        userDisplayName = user.displayName ?: "Velto User",
+                        userEmail = user.email ?: ""
+                    )
+                }
+            }
+        )
+        AuthenticatedVeltoBrowser(viewModel = viewModel)
+    }
+}
+
+@Composable
+private fun AuthenticatedVeltoBrowser(
+    viewModel: BrowserViewModel
 ) {
+    val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val engineState = rememberBrowserEngineState()
     var initializedLayout by rememberSaveable { mutableStateOf(false) }
@@ -89,6 +141,7 @@ fun VeltoBrowserApp(
             url = url,
             customTitle = title,
             httpsOnlyEnabled = uiState.settings.httpsOnlyEnabled,
+            stripTrackingParams = uiState.utmStripperEnabled,
             onRecordHistory = viewModel::recordHistory
         )
     }
@@ -97,7 +150,13 @@ fun VeltoBrowserApp(
             rawInput = rawInput,
             searchEngine = uiState.settings.searchEngine,
             httpsOnlyEnabled = uiState.settings.httpsOnlyEnabled,
+            stripTrackingParams = uiState.utmStripperEnabled,
             onRecordHistory = viewModel::recordHistory
+        )
+    }
+    val reloadActiveTab: () -> Unit = {
+        engineState.reloadCurrentTab(
+            onInternalPageRefresh = { page -> viewModel.refreshInternalPage(page) }
         )
     }
 
@@ -119,7 +178,10 @@ fun VeltoBrowserApp(
 
     VeltoBrowserTheme(
         darkTheme = uiState.settings.isDarkMode,
-        isIncognito = isIncognitoTheme
+        isIncognito = isIncognitoTheme,
+        themeStyle = uiState.settings.themeStyle,
+        fontStyle = uiState.settings.fontStyle,
+        cornerStyle = uiState.settings.cornerStyle
     ) {
         ModalNavigationDrawer(
             drawerState = drawerState,
@@ -172,7 +234,7 @@ fun VeltoBrowserApp(
                             onNavigateInput = navigateInput,
                             onBack = { engineState.goBack() },
                             onForward = { engineState.goForward() },
-                            onReload = engineState::reloadCurrentTab,
+                            onReload = reloadActiveTab,
                             onHome = { engineState.goHome(uiState.settings.httpsOnlyEnabled) },
                             onToggleBookmark = { viewModel.toggleBookmark(activeTab.title, activeTab.url) },
                             onToggleTheme = viewModel::toggleDarkMode,
@@ -186,11 +248,12 @@ fun VeltoBrowserApp(
                                 engineState = engineState,
                                 uiState = uiState,
                                 isDesktopMode = true,
-                                viewModel = viewModel
+                                viewModel = viewModel,
+                                onSignOut = { viewModel.signOut(context) }
                             )
                         }
                     }
-                    PlatformMode.ANDROID_APP, PlatformMode.ANDROID_FULLSCREEN -> {
+                    PlatformMode.ANDROID_FULLSCREEN -> {
                         AndroidBrowserShell(
                             activeTab = activeTab,
                             tabCount = engineState.tabs.size,
@@ -198,7 +261,6 @@ fun VeltoBrowserApp(
                             showSearchOverlay = engineState.showSearchOverlay,
                             showBottomMenuSheet = engineState.showBottomMenuSheet,
                             uiState = uiState,
-                            isFramed = engineState.platformMode == PlatformMode.ANDROID_APP,
                             canGoBack = canGoBack,
                             canGoForward = canGoForward,
                             onOpenSidebar = { scope.launch { drawerState.open() } },
@@ -207,7 +269,7 @@ fun VeltoBrowserApp(
                             onBack = { engineState.goBack() },
                             onForward = { engineState.goForward() },
                             onHome = { engineState.goHome(uiState.settings.httpsOnlyEnabled) },
-                            onReload = engineState::reloadCurrentTab,
+                            onReload = reloadActiveTab,
                             onToggleBookmark = { viewModel.toggleBookmark(activeTab.title, activeTab.url) },
                             onOpenSearchOverlay = engineState::setSearchOverlayVisible,
                             onOpenBottomMenu = engineState::setBottomMenuVisible,
@@ -224,13 +286,13 @@ fun VeltoBrowserApp(
                                 engineState = engineState,
                                 uiState = uiState,
                                 isDesktopMode = false,
-                                viewModel = viewModel
+                                viewModel = viewModel,
+                                onSignOut = { viewModel.signOut(context) }
                             )
                         }
                     }
                 }
 
-                // Toast Notification Banner
                 VeltoToastBanner(
                     message = uiState.toastMessage,
                     onDismiss = viewModel::dismissToast,
@@ -241,7 +303,6 @@ fun VeltoBrowserApp(
             }
         }
 
-        // Modals & AI Sheet
         if (engineState.showAddBookmarkDialog) {
             AddBookmarkDialog(
                 initialTitle = activeTab.title,
@@ -292,170 +353,197 @@ private fun VeltoPageViewport(
     engineState: BrowserEngineState,
     uiState: BrowserUiState,
     isDesktopMode: Boolean,
-    viewModel: BrowserViewModel
+    viewModel: BrowserViewModel,
+    onSignOut: () -> Unit
 ) {
     val activeTab = engineState.activeTab
     val httpsOnly = uiState.settings.httpsOnlyEnabled
+    val stripTracking = uiState.utmStripperEnabled
 
-    when (val page = engineState.currentPage) {
-        is VeltoPage.Start -> {
-            StartPageScreen(
-                uiState = uiState,
-                isDesktopMode = isDesktopMode,
-                onSearchSubmit = { input ->
-                    engineState.navigateToInput(
-                        rawInput = input,
-                        searchEngine = uiState.settings.searchEngine,
-                        httpsOnlyEnabled = httpsOnly,
-                        onRecordHistory = viewModel::recordHistory
-                    )
-                },
-                onOpenUrl = { url, title ->
-                    engineState.navigateToUrl(
-                        url = url,
-                        customTitle = title,
-                        httpsOnlyEnabled = httpsOnly,
-                        onRecordHistory = viewModel::recordHistory
-                    )
-                },
-                onAskVeltoAi = viewModel::askVeltoAi,
-                onCycleWallpaper = viewModel::cycleWallpaper,
-                onAddSpeedDial = viewModel::addSpeedDialShortcut,
-                onRemoveSpeedDial = viewModel::removeSpeedDialShortcut,
-                onShowToast = viewModel::showToast
-            )
-        }
-        is VeltoPage.Tabs -> {
-            TabSwitcherScreen(
-                tabs = engineState.tabs,
-                activeTabId = engineState.activeTabId,
-                onSelectTab = { tabId ->
-                    engineState.selectTab(tabId)
-                    if (engineState.tabs.firstOrNull { it.id == tabId }?.url == "velto://tabs") {
+    key(engineState.refreshNonce) {
+        when (val page = engineState.currentPage) {
+            is VeltoPage.Start -> {
+                StartPageScreen(
+                    uiState = uiState,
+                    isDesktopMode = isDesktopMode,
+                    onSearchSubmit = { input ->
+                        engineState.navigateToInput(
+                            rawInput = input,
+                            searchEngine = uiState.settings.searchEngine,
+                            httpsOnlyEnabled = httpsOnly,
+                            stripTrackingParams = stripTracking,
+                            onRecordHistory = viewModel::recordHistory
+                        )
+                    },
+                    onOpenUrl = { url, title ->
                         engineState.navigateToUrl(
-                            url = "velto://start",
-                            httpsOnlyEnabled = httpsOnly
+                            url = url,
+                            customTitle = title,
+                            httpsOnlyEnabled = httpsOnly,
+                            stripTrackingParams = stripTracking,
+                            onRecordHistory = viewModel::recordHistory
+                        )
+                    },
+                    onAskVeltoAi = viewModel::askVeltoAi,
+                    onCycleWallpaper = viewModel::cycleWallpaper,
+                    onAddSpeedDial = viewModel::addSpeedDialShortcut,
+                    onRemoveSpeedDial = viewModel::removeSpeedDialShortcut,
+                    onShowToast = viewModel::showToast
+                )
+            }
+            is VeltoPage.Tabs -> {
+                TabSwitcherScreen(
+                    tabs = engineState.tabs,
+                    activeTabId = engineState.activeTabId,
+                    onSelectTab = { tabId ->
+                        engineState.selectTab(tabId)
+                        if (engineState.tabs.firstOrNull { it.id == tabId }?.url == "velto://tabs") {
+                            engineState.navigateToUrl(
+                                url = "velto://start",
+                                httpsOnlyEnabled = httpsOnly
+                            )
+                        }
+                    },
+                    onCloseTab = engineState::closeTab,
+                    onNewStandardTab = { engineState.createNewTab(url = "velto://start", isIncognito = false) },
+                    onNewIncognitoTab = { engineState.createNewTab(url = "velto://incognito", isIncognito = true) }
+                )
+            }
+            is VeltoPage.Incognito -> {
+                IncognitoScreen(
+                    trackersBlocked = activeTab.trackersBlocked,
+                    onPrivateSearch = { input ->
+                        engineState.navigateToInput(
+                            rawInput = input,
+                            searchEngine = uiState.settings.searchEngine,
+                            httpsOnlyEnabled = httpsOnly,
+                            stripTrackingParams = stripTracking,
+                            onRecordHistory = viewModel::recordHistory
                         )
                     }
-                },
-                onCloseTab = engineState::closeTab,
-                onNewStandardTab = { engineState.createNewTab(url = "velto://start", isIncognito = false) },
-                onNewIncognitoTab = { engineState.createNewTab(url = "velto://incognito", isIncognito = true) }
-            )
-        }
-        is VeltoPage.Incognito -> {
-            IncognitoScreen(
-                trackersBlocked = activeTab.trackersBlocked,
-                onPrivateSearch = { input ->
-                    engineState.navigateToInput(
-                        rawInput = input,
-                        searchEngine = uiState.settings.searchEngine,
-                        httpsOnlyEnabled = httpsOnly,
-                        onRecordHistory = viewModel::recordHistory
+                )
+            }
+            is VeltoPage.Bookmarks -> {
+                BookmarksScreen(
+                    uiState = uiState,
+                    isDesktopMode = isDesktopMode,
+                    selectedFolder = engineState.selectedBookmarkFolder,
+                    isGridView = engineState.isBookmarkGridView,
+                    onSelectFolder = engineState::selectBookmarkFolder,
+                    onToggleGridView = engineState::toggleBookmarkGridView,
+                    onOpenAddDialog = { engineState.setAddBookmarkDialogVisible(true) },
+                    onOpenBookmark = { url, title ->
+                        engineState.navigateToUrl(
+                            url = url,
+                            customTitle = title,
+                            httpsOnlyEnabled = httpsOnly,
+                            stripTrackingParams = stripTracking,
+                            onRecordHistory = viewModel::recordHistory
+                        )
+                    },
+                    onDeleteBookmark = viewModel::deleteBookmark
+                )
+            }
+            is VeltoPage.History -> {
+                HistoryScreen(
+                    uiState = uiState,
+                    onOpenUrl = { url, title ->
+                        engineState.navigateToUrl(
+                            url = url,
+                            customTitle = title,
+                            httpsOnlyEnabled = httpsOnly,
+                            stripTrackingParams = stripTracking,
+                            onRecordHistory = viewModel::recordHistory
+                        )
+                    },
+                    onRemoveItem = viewModel::removeHistoryItem,
+                    onOpenClearDialog = { engineState.setClearHistoryDialogVisible(true) }
+                )
+            }
+            is VeltoPage.Downloads -> {
+                DownloadsScreen(
+                    uiState = uiState,
+                    selectedFilter = engineState.downloadFilter,
+                    onSelectFilter = engineState::updateDownloadFilter,
+                    onDeleteDownload = viewModel::deleteDownload,
+                    onOpenSystemDownloads = viewModel::openDeviceDownloadsToInstallApk
+                )
+            }
+            is VeltoPage.Extensions -> {
+                ExtensionsScreen(
+                    uiState = uiState,
+                    onToggleExtension = { extId ->
+                        viewModel.toggleExtensionEnabled(extId, activeTab.title, activeTab.url)
+                    },
+                    onInstallOnlineExtension = viewModel::installOnlineExtension,
+                    onUninstallExtension = viewModel::uninstallExtension,
+                    onSuggestOnlineExtensions = viewModel::suggestOnlineExtensionsWithAi,
+                    onLaunchAiSummarizer = { viewModel.summarizePage(activeTab.title, activeTab.url) }
+                )
+            }
+            is VeltoPage.Settings -> {
+                SettingsScreen(
+                    uiState = uiState,
+                    isDesktopMode = isDesktopMode,
+                    selectedSection = engineState.selectedSettingsSection,
+                    onSelectSection = engineState::selectSettingsSection,
+                    onToggleDarkMode = viewModel::toggleDarkMode,
+                    onSelectThemeStyle = viewModel::setThemeStyle,
+                    onSelectFontStyle = viewModel::setFontStyle,
+                    onSelectCornerStyle = viewModel::setCornerStyle,
+                    onToggleBookmarksBar = viewModel::toggleBookmarksBar,
+                    onAdjustZoom = viewModel::adjustZoom,
+                    onToggleBottomAddressBar = viewModel::toggleBottomAddressBar,
+                    onToggleAdBlocker = viewModel::toggleAdBlocker,
+                    onToggleTrackerShield = viewModel::toggleTrackerShield,
+                    onToggleHttpsOnly = viewModel::toggleHttpsOnly,
+                    onSelectSearchEngine = viewModel::setSearchEngine,
+                    onInspectLocalApk = viewModel::inspectLocalApk,
+                    onOpenDeviceDownloads = viewModel::openDeviceDownloadsToInstallApk,
+                    onSignOut = onSignOut
+                )
+            }
+            is VeltoPage.Web -> {
+                val savedBundle = remember(activeTab.id) { engineState.consumeWebBundle(activeTab.id) }
+                val extensionFlags = remember(uiState.settings, uiState.extensions) {
+                    WebExtensionFlags(
+                        adBlockEnabled = uiState.settings.adBlockerEnabled && uiState.settings.trackerShieldEnabled,
+                        youtubeAdBlockEnabled = uiState.youtubeAdBlockEnabled,
+                        sponsorBlockEnabled = uiState.sponsorBlockEnabled,
+                        darkReaderEnabled = uiState.darkReaderEnabled,
+                        cookieHiderEnabled = uiState.cookieHiderEnabled,
+                        amoledWebEnabled = uiState.amoledWebEnabled,
+                        readerFocusEnabled = uiState.readerFocusEnabled,
+                        videoBoostEnabled = uiState.videoBoostEnabled
                     )
                 }
-            )
-        }
-        is VeltoPage.Bookmarks -> {
-            BookmarksScreen(
-                uiState = uiState,
-                isDesktopMode = isDesktopMode,
-                selectedFolder = engineState.selectedBookmarkFolder,
-                isGridView = engineState.isBookmarkGridView,
-                onSelectFolder = engineState::selectBookmarkFolder,
-                onToggleGridView = engineState::toggleBookmarkGridView,
-                onOpenAddDialog = { engineState.setAddBookmarkDialogVisible(true) },
-                onOpenBookmark = { url, title ->
-                    engineState.navigateToUrl(
-                        url = url,
-                        customTitle = title,
-                        httpsOnlyEnabled = httpsOnly,
-                        onRecordHistory = viewModel::recordHistory
-                    )
-                },
-                onDeleteBookmark = viewModel::deleteBookmark
-            )
-        }
-        is VeltoPage.History -> {
-            HistoryScreen(
-                uiState = uiState,
-                onOpenUrl = { url, title ->
-                    engineState.navigateToUrl(
-                        url = url,
-                        customTitle = title,
-                        httpsOnlyEnabled = httpsOnly,
-                        onRecordHistory = viewModel::recordHistory
-                    )
-                },
-                onRemoveItem = viewModel::removeHistoryItem,
-                onOpenClearDialog = { engineState.setClearHistoryDialogVisible(true) }
-            )
-        }
-        is VeltoPage.Downloads -> {
-            DownloadsScreen(
-                uiState = uiState,
-                selectedFilter = engineState.downloadFilter,
-                onSelectFilter = engineState::updateDownloadFilter,
-                onDeleteDownload = viewModel::deleteDownload,
-                onOpenSystemDownloads = viewModel::openDeviceDownloadsToInstallApk
-            )
-        }
-        is VeltoPage.Extensions -> {
-            ExtensionsScreen(
-                uiState = uiState,
-                onToggleExtension = { extId ->
-                    viewModel.toggleExtensionEnabled(extId, activeTab.title, activeTab.url)
-                },
-                onLaunchAiSummarizer = { viewModel.summarizePage(activeTab.title, activeTab.url) }
-            )
-        }
-        is VeltoPage.Settings -> {
-            SettingsScreen(
-                uiState = uiState,
-                isDesktopMode = isDesktopMode,
-                selectedSection = engineState.selectedSettingsSection,
-                onSelectSection = engineState::selectSettingsSection,
-                onToggleDarkMode = viewModel::toggleDarkMode,
-                onToggleBookmarksBar = viewModel::toggleBookmarksBar,
-                onAdjustZoom = viewModel::adjustZoom,
-                onToggleBottomAddressBar = viewModel::toggleBottomAddressBar,
-                onToggleAdBlocker = viewModel::toggleAdBlocker,
-                onToggleTrackerShield = viewModel::toggleTrackerShield,
-                onToggleHttpsOnly = viewModel::toggleHttpsOnly,
-                onSelectSearchEngine = viewModel::setSearchEngine,
-                onInspectLocalApk = viewModel::inspectLocalApk,
-                onOpenDeviceDownloads = viewModel::openDeviceDownloadsToInstallApk
-            )
-        }
-        is VeltoPage.Web -> {
-            val savedBundle = remember(activeTab.id) { engineState.consumeWebBundle(activeTab.id) }
-            WebPageScreen(
-                tabId = activeTab.id,
-                url = page.webUrl,
-                isIncognito = activeTab.isIncognito,
-                isDesktopSite = uiState.settings.isDesktopSite || isDesktopMode,
-                zoomPercent = uiState.settings.zoomPercent,
-                savedBundle = savedBundle,
-                progressProvider = { engineState.progressForTab(activeTab.id) },
-                adBlockEnabled = uiState.settings.adBlockerEnabled && uiState.settings.trackerShieldEnabled,
-                darkReaderEnabled = uiState.darkReaderEnabled,
-                onSaveWebBundle = { bundle -> engineState.saveWebBundle(activeTab.id, bundle) },
-                onMetadataUpdate = { title, loading, currentUrl, progress ->
-                    engineState.updateActiveWebMetadata(
-                        tabId = activeTab.id,
-                        title = title,
-                        isLoading = loading,
-                        currentUrl = currentUrl,
-                        progress = progress
-                    )
-                },
-                onTrackerBlocked = {
-                    engineState.incrementTabTrackerBlocked(activeTab.id)
-                    viewModel.incrementTotalTrackersBlocked()
-                },
-                onStartDownload = viewModel::enqueueRealDownload,
-                onSummarizePage = { viewModel.summarizePage(activeTab.title, activeTab.url) }
-            )
+                WebPageScreen(
+                    tabId = activeTab.id,
+                    url = page.webUrl,
+                    isIncognito = activeTab.isIncognito,
+                    isDesktopSite = uiState.settings.isDesktopSite || isDesktopMode,
+                    zoomPercent = uiState.settings.zoomPercent,
+                    savedBundle = savedBundle,
+                    progressProvider = { engineState.progressForTab(activeTab.id) },
+                    extensionFlags = extensionFlags,
+                    onSaveWebBundle = { bundle -> engineState.saveWebBundle(activeTab.id, bundle) },
+                    onMetadataUpdate = { title, loading, currentUrl, progress ->
+                        engineState.updateActiveWebMetadata(
+                            tabId = activeTab.id,
+                            title = title,
+                            isLoading = loading,
+                            currentUrl = currentUrl,
+                            progress = progress
+                        )
+                    },
+                    onTrackerBlocked = {
+                        engineState.incrementTabTrackerBlocked(activeTab.id)
+                        viewModel.incrementTotalTrackersBlocked()
+                    },
+                    onStartDownload = viewModel::enqueueRealDownload,
+                    onSummarizePage = { viewModel.summarizePage(activeTab.title, activeTab.url) }
+                )
+            }
         }
     }
 }

@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -60,16 +62,24 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.SubcomposeAsyncImage
+import coil.request.ImageRequest
 import com.example.model.AiUiState
 import com.example.ui.theme.DangerRose
 import com.example.ui.theme.IncognitoAccent
@@ -78,13 +88,323 @@ import com.example.ui.theme.VeltoBlue
 import com.example.ui.theme.VeltoCyan
 
 @Composable
+fun SpeedDialBrandIcon(
+    url: String,
+    title: String,
+    badge: String,
+    accentColor: Color,
+    size: Dp = 44.dp
+) {
+    val host = remember(url) {
+        try {
+            Uri.parse(url).host?.lowercase()?.removePrefix("www.")?.removePrefix("m.").orEmpty()
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    when {
+        host == "google.com" || host.endsWith(".google.com") -> {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(size)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color.White)
+                    .border(1.dp, Color(0xFFE2E8F0), RoundedCornerShape(14.dp))
+            ) {
+                Canvas(modifier = Modifier.size(size * 0.56f)) {
+                    val stroke = this.size.minDimension * 0.22f
+                    val inset = stroke / 2f
+                    val arcSize = Size(this.size.width - stroke, this.size.height - stroke)
+                    drawArc(
+                        color = Color(0xFFEA4335),
+                        startAngle = 215f,
+                        sweepAngle = 105f,
+                        useCenter = false,
+                        topLeft = Offset(inset, inset),
+                        size = arcSize,
+                        style = Stroke(stroke, cap = StrokeCap.Butt)
+                    )
+                    drawArc(
+                        color = Color(0xFFFBBC05),
+                        startAngle = 145f,
+                        sweepAngle = 70f,
+                        useCenter = false,
+                        topLeft = Offset(inset, inset),
+                        size = arcSize,
+                        style = Stroke(stroke, cap = StrokeCap.Butt)
+                    )
+                    drawArc(
+                        color = Color(0xFF34A853),
+                        startAngle = 45f,
+                        sweepAngle = 100f,
+                        useCenter = false,
+                        topLeft = Offset(inset, inset),
+                        size = arcSize,
+                        style = Stroke(stroke, cap = StrokeCap.Butt)
+                    )
+                    drawArc(
+                        color = Color(0xFF4285F4),
+                        startAngle = -5f,
+                        sweepAngle = 55f,
+                        useCenter = false,
+                        topLeft = Offset(inset, inset),
+                        size = arcSize,
+                        style = Stroke(stroke, cap = StrokeCap.Butt)
+                    )
+                    drawLine(
+                        color = Color(0xFF4285F4),
+                        start = Offset(this.size.width * 0.52f, this.size.height * 0.5f),
+                        end = Offset(this.size.width - inset * 0.4f, this.size.height * 0.5f),
+                        strokeWidth = stroke,
+                        cap = StrokeCap.Butt
+                    )
+                }
+            }
+        }
+        host == "youtube.com" || host.endsWith(".youtube.com") || host == "youtu.be" -> {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(size)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color(0xFFFF0000))
+            ) {
+                Canvas(modifier = Modifier.size(size * 0.46f)) {
+                    val p = Path().apply {
+                        moveTo(this@Canvas.size.width * 0.24f, this@Canvas.size.height * 0.16f)
+                        lineTo(this@Canvas.size.width * 0.86f, this@Canvas.size.height * 0.5f)
+                        lineTo(this@Canvas.size.width * 0.24f, this@Canvas.size.height * 0.84f)
+                        close()
+                    }
+                    drawPath(p, color = Color.White)
+                }
+            }
+        }
+        host == "github.com" || host.endsWith(".github.com") -> {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(size)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color(0xFF161B22))
+            ) {
+                Canvas(modifier = Modifier.size(size * 0.62f)) {
+                    val cx = this.size.width / 2f
+                    val cy = this.size.height * 0.54f
+                    val r = this.size.minDimension * 0.36f
+                    drawCircle(color = Color.White, radius = r, center = Offset(cx, cy))
+                    val leftEar = Path().apply {
+                        moveTo(cx - r * 0.85f, cy - r * 0.35f)
+                        lineTo(cx - r * 0.72f, cy - r * 1.15f)
+                        lineTo(cx - r * 0.20f, cy - r * 0.82f)
+                        close()
+                    }
+                    val rightEar = Path().apply {
+                        moveTo(cx + r * 0.85f, cy - r * 0.35f)
+                        lineTo(cx + r * 0.72f, cy - r * 1.15f)
+                        lineTo(cx + r * 0.20f, cy - r * 0.82f)
+                        close()
+                    }
+                    drawPath(leftEar, color = Color.White)
+                    drawPath(rightEar, color = Color.White)
+                    drawOval(
+                        color = Color(0xFF161B22),
+                        topLeft = Offset(cx - r * 0.6f, cy - r * 0.25f),
+                        size = Size(r * 1.2f, r * 0.7f)
+                    )
+                    drawCircle(Color.White, radius = r * 0.14f, center = Offset(cx - r * 0.24f, cy + r * 0.08f))
+                    drawCircle(Color.White, radius = r * 0.14f, center = Offset(cx + r * 0.24f, cy + r * 0.08f))
+                }
+            }
+        }
+        host == "wikipedia.org" || host.endsWith(".wikipedia.org") -> {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(size)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color(0xFFF8FAFC))
+                    .border(1.dp, Color(0xFFCBD5E1), RoundedCornerShape(14.dp))
+            ) {
+                Text(
+                    text = "W",
+                    fontFamily = FontFamily.Serif,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 22.sp,
+                    color = Color(0xFF0F172A)
+                )
+            }
+        }
+        host == "reddit.com" || host.endsWith(".reddit.com") -> {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(size)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color(0xFFFF4500))
+            ) {
+                Canvas(modifier = Modifier.size(size * 0.6f)) {
+                    val cx = this.size.width / 2f
+                    val cy = this.size.height * 0.58f
+                    val rx = this.size.width * 0.42f
+                    val ry = this.size.height * 0.30f
+                    drawOval(
+                        color = Color.White,
+                        topLeft = Offset(cx - rx, cy - ry),
+                        size = Size(rx * 2, ry * 2)
+                    )
+                    drawCircle(Color(0xFFFF4500), radius = 3.dp.toPx(), center = Offset(cx - rx * 0.38f, cy - ry * 0.08f))
+                    drawCircle(Color(0xFFFF4500), radius = 3.dp.toPx(), center = Offset(cx + rx * 0.38f, cy - ry * 0.08f))
+                    drawLine(
+                        color = Color.White,
+                        start = Offset(cx, cy - ry),
+                        end = Offset(cx + rx * 0.4f, this.size.height * 0.14f),
+                        strokeWidth = 2.dp.toPx(),
+                        cap = StrokeCap.Round
+                    )
+                    drawCircle(Color.White, radius = 2.6.dp.toPx(), center = Offset(cx + rx * 0.48f, this.size.height * 0.14f))
+                }
+            }
+        }
+        host == "stackoverflow.com" || host.endsWith(".stackoverflow.com") -> {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(size)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color(0xFF2B2D30))
+            ) {
+                Canvas(modifier = Modifier.size(size * 0.56f)) {
+                    val stroke = 2.5.dp.toPx()
+                    val orange = Color(0xFFF48024)
+                    drawRect(
+                        color = Color(0xFFBCBBBB),
+                        topLeft = Offset(this.size.width * 0.15f, this.size.height * 0.62f),
+                        size = Size(this.size.width * 0.7f, this.size.height * 0.26f),
+                        style = Stroke(stroke)
+                    )
+                    drawLine(orange, Offset(this.size.width * 0.28f, this.size.height * 0.68f), Offset(this.size.width * 0.72f, this.size.height * 0.68f), stroke)
+                    drawLine(orange, Offset(this.size.width * 0.30f, this.size.height * 0.50f), Offset(this.size.width * 0.74f, this.size.height * 0.56f), stroke)
+                    drawLine(orange, Offset(this.size.width * 0.36f, this.size.height * 0.32f), Offset(this.size.width * 0.76f, this.size.height * 0.44f), stroke)
+                }
+            }
+        }
+        host == "x.com" || host == "twitter.com" -> {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(size)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color(0xFF090D16))
+            ) {
+                Text(
+                    text = "𝕏",
+                    fontSize = 21.sp,
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+        host == "instagram.com" || host.endsWith(".instagram.com") -> {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(size)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(
+                        Brush.linearGradient(
+                            listOf(Color(0xFFF58529), Color(0xFFDD2A7B), Color(0xFF8134AF))
+                        )
+                    )
+            ) {
+                Canvas(modifier = Modifier.size(size * 0.54f)) {
+                    drawRoundRect(
+                        color = Color.White,
+                        cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx()),
+                        style = Stroke(2.2.dp.toPx())
+                    )
+                    drawCircle(
+                        color = Color.White,
+                        radius = this.size.minDimension * 0.22f,
+                        style = Stroke(2.2.dp.toPx())
+                    )
+                    drawCircle(
+                        color = Color.White,
+                        radius = 1.8.dp.toPx(),
+                        center = Offset(this.size.width * 0.76f, this.size.height * 0.24f)
+                    )
+                }
+            }
+        }
+        host.isNotBlank() -> {
+            val context = LocalContext.current
+            val faviconUrl = "https://www.google.com/s2/favicons?domain=$host&sz=128"
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(size)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(accentColor.copy(alpha = 0.14f))
+                    .border(1.dp, accentColor.copy(alpha = 0.28f), RoundedCornerShape(14.dp))
+            ) {
+                SubcomposeAsyncImage(
+                    model = ImageRequest.Builder(context)
+                        .data(faviconUrl)
+                        .crossfade(true)
+                        .build(),
+                    contentDescription = "$title icon",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .size(size * 0.62f)
+                        .clip(RoundedCornerShape(8.dp)),
+                    loading = {
+                        Text(
+                            text = badge.ifBlank { title.take(2).uppercase() },
+                            style = MaterialTheme.typography.titleSmall,
+                            color = accentColor,
+                            fontWeight = FontWeight.Bold
+                        )
+                    },
+                    error = {
+                        Text(
+                            text = badge.ifBlank { title.take(2).uppercase() },
+                            style = MaterialTheme.typography.titleSmall,
+                            color = accentColor,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                )
+            }
+        }
+        else -> {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(size)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(accentColor.copy(alpha = 0.16f))
+            ) {
+                Text(
+                    text = badge.ifBlank { title.take(2).uppercase() },
+                    style = MaterialTheme.typography.titleSmall,
+                    color = accentColor,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+    }
+}
+
+@Composable
 fun VeltoCompassLogo(
     modifier: Modifier = Modifier,
     size: Dp = 28.dp,
     isIncognito: Boolean = false
 ) {
-    val startColor = if (isIncognito) IncognitoAccent else VeltoBlue
-    val endColor = if (isIncognito) Color(0xFF6366F1) else VeltoCyan
+    val startColor = if (isIncognito) IncognitoAccent else MaterialTheme.colorScheme.primary
+    val endColor = if (isIncognito) Color(0xFF6366F1) else MaterialTheme.colorScheme.secondary
 
     Canvas(modifier = modifier.size(size)) {
         val w = this.size.width
@@ -273,12 +593,12 @@ fun ClearBrowsingDataDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
-                    text = "Choose which local browsing records to remove from Velto-Browser:",
+                    text = "Choose which browsing records to remove from Velto-Browser:",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(Modifier.height(4.dp))
-                ClearCheckRow("Browsing History", clearHistory) { clearHistory = it }
+                ClearCheckRow("Browsing History (Synced)", clearHistory) { clearHistory = it }
                 ClearCheckRow("Cookies & Site Data", clearCookies) { clearCookies = it }
                 ClearCheckRow("Cached Images & Files", clearCache) { clearCache = it }
                 ClearCheckRow("Completed Download Records", clearDownloads) { clearDownloads = it }
@@ -329,7 +649,7 @@ fun QrScannerDialog(
     val quickCodes = listOf(
         "https://developer.android.com" to "Android Developers Portal",
         "https://github.com/trending" to "GitHub Trending Repositories",
-        "velto://extensions" to "Velto Extensions Store"
+        "velto://extensions" to "Velto Extensions Marketplace"
     )
 
     AlertDialog(
@@ -338,7 +658,7 @@ fun QrScannerDialog(
             Icon(
                 imageVector = Icons.Filled.QrCodeScanner,
                 contentDescription = "QR Scanner",
-                tint = VeltoBlue
+                tint = MaterialTheme.colorScheme.primary
             )
         },
         title = { Text("QR & Link Scanner") },
@@ -408,7 +728,11 @@ fun VeltoAiSheet(
                     modifier = Modifier
                         .size(38.dp)
                         .clip(CircleShape)
-                        .background(Brush.linearGradient(listOf(VeltoBlue, VeltoCyan)))
+                        .background(
+                            Brush.linearGradient(
+                                listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.secondary)
+                            )
+                        )
                 ) {
                     Icon(
                         imageVector = Icons.Filled.AutoAwesome,
@@ -448,7 +772,7 @@ fun VeltoAiSheet(
                     Text("Summarize Current Page", style = MaterialTheme.typography.labelMedium)
                 }
                 OutlinedButton(
-                    onClick = { onAskPrompt("Explain how Velto Shield stops tracker fingerprinting") },
+                    onClick = { onAskPrompt("Explain how Velto Shield stops YouTube ads and tracker fingerprinting") },
                     shape = RoundedCornerShape(20.dp)
                 ) {
                     Text("Privacy Check", style = MaterialTheme.typography.labelMedium)
@@ -555,7 +879,11 @@ fun VeltoAiSheet(
                     modifier = Modifier
                         .size(48.dp)
                         .clip(CircleShape)
-                        .background(Brush.linearGradient(listOf(VeltoBlue, VeltoCyan)))
+                        .background(
+                            Brush.linearGradient(
+                                listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.secondary)
+                            )
+                        )
                         .testTag("velto_ai_send_button")
                 ) {
                     Icon(

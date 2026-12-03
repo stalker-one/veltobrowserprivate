@@ -3,13 +3,48 @@ package com.example.model
 import androidx.compose.runtime.Immutable
 
 enum class PlatformMode(val label: String) {
-    DESKTOP_UI("Desktop UI"),
-    ANDROID_APP("Android App"),
-    ANDROID_FULLSCREEN("Android Fullscreen")
+    ANDROID_FULLSCREEN("Android Fullscreen"),
+    DESKTOP_UI("Desktop UI")
+}
+
+enum class ThemeStyle(
+    val label: String,
+    val tagline: String,
+    val primaryHex: Long,
+    val secondaryHex: Long
+) {
+    VELTO_OCEAN("Velto Ocean", "Electric Blue & Cyan", 0xFF2563EB, 0xFF06B6D4),
+    EMERALD_CYBER("Emerald Shield", "Matrix Green & Teal", 0xFF059669, 0xFF14B8A6),
+    AMETHYST_DUSK("Amethyst Dusk", "Violet & Indigo", 0xFF7C3AED, 0xFF6366F1),
+    SUNSET_CORAL("Crimson Sunset", "Coral Rose & Amber", 0xFFE11D48, 0xFFF59E0B),
+    MONO_SLATE("Nordic Slate", "Minimal Graphite & Sky", 0xFF334155, 0xFF0EA5E9)
+}
+
+enum class FontStyle(
+    val label: String,
+    val previewSample: String
+) {
+    INTER_MODERN("Inter Modern", "Clean & Crisp"),
+    PLUS_JAKARTA("Plus Jakarta", "Friendly Geometric"),
+    SPACE_GROTESK("Space Grotesk", "Futuristic Tech"),
+    OUTFIT_ROUNDED("Outfit", "Smooth Rounded"),
+    PLAYFAIR_EDITORIAL("Playfair", "Editorial Serif"),
+    JETBRAINS_TECH("JetBrains Mono", "Developer Mono")
+}
+
+enum class UiCornerStyle(
+    val label: String,
+    val cardCornerDp: Int,
+    val buttonCornerDp: Int,
+    val pillCornerDp: Int
+) {
+    ROUNDED("Modern Rounded", 18, 14, 24),
+    PILL("Soft Pill", 26, 22, 28),
+    SHARP("Crisp Sharp", 6, 6, 8)
 }
 
 sealed class VeltoPage(val url: String, val title: String) {
-    data object Start : VeltoPage("velto://start", "New Tab")
+    data object Start : VeltoPage("velto://start", "Start Page")
     data object Tabs : VeltoPage("velto://tabs", "Tabs")
     data object Incognito : VeltoPage("velto://incognito", "Private Incognito")
     data object Bookmarks : VeltoPage("velto://bookmarks", "Bookmarks")
@@ -55,7 +90,8 @@ data class SpeedDialItem(
     val title: String,
     val url: String,
     val badge: String,
-    val colorIndex: Int
+    val colorIndex: Int,
+    val sortOrder: Int = 0
 )
 
 @Immutable
@@ -118,15 +154,34 @@ data class ExtensionItem(
     val capabilitySummary: String,
     val category: String,
     val isEnabled: Boolean,
-    val accentIndex: Int
+    val accentIndex: Int,
+    val isBuiltIn: Boolean = true,
+    val scriptKey: String = id
+)
+
+@Immutable
+data class OnlineExtensionCatalogItem(
+    val id: String,
+    val name: String,
+    val author: String,
+    val version: String,
+    val description: String,
+    val capabilitySummary: String,
+    val category: String,
+    val rating: String,
+    val downloadsLabel: String,
+    val scriptKey: String,
+    val accentIndex: Int,
+    val tags: List<String> = emptyList()
 )
 
 enum class SettingsSection(val label: String) {
-    APPEARANCE("Appearance & Themes"),
+    APPEARANCE("Appearance, Themes & Fonts"),
     PRIVACY("Privacy & Velto Shield"),
     SEARCH("Search Engine"),
     DOWNLOADS("Downloads"),
-    UPDATES("App Updates & Local APK")
+    UPDATES("App Updates & Local APK"),
+    ACCOUNT("Google Account & Sync")
 }
 
 enum class SearchEngine(val label: String, val searchUrlTemplate: String) {
@@ -147,7 +202,10 @@ data class BrowserSettings(
     val trackerShieldEnabled: Boolean = true,
     val httpsOnlyEnabled: Boolean = true,
     val searchEngine: SearchEngine = SearchEngine.GOOGLE,
-    val wallpaperIndex: Int = 0
+    val wallpaperIndex: Int = 0,
+    val themeStyle: ThemeStyle = ThemeStyle.VELTO_OCEAN,
+    val fontStyle: FontStyle = FontStyle.INTER_MODERN,
+    val cornerStyle: UiCornerStyle = UiCornerStyle.ROUNDED
 )
 
 @Immutable

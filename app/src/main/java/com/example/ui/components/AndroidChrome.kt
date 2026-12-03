@@ -7,13 +7,11 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -22,11 +20,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -35,7 +30,6 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.BatteryFull
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DesktopWindows
@@ -53,7 +47,6 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.SwapVert
-import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.FindInPage
 import androidx.compose.material.icons.outlined.History
@@ -97,8 +90,6 @@ import com.example.model.BrowserTab
 import com.example.ui.theme.DangerRose
 import com.example.ui.theme.IncognitoAccent
 import com.example.ui.theme.ShieldEmerald
-import com.example.ui.theme.VeltoBlue
-import com.example.ui.theme.VeltoCyan
 import com.example.ui.theme.WarningAmber
 import com.example.viewmodel.BrowserUiState
 
@@ -110,7 +101,6 @@ fun AndroidBrowserShell(
     showSearchOverlay: Boolean,
     showBottomMenuSheet: Boolean,
     uiState: BrowserUiState,
-    isFramed: Boolean,
     canGoBack: Boolean,
     canGoForward: Boolean,
     onOpenSidebar: () -> Unit,
@@ -137,155 +127,113 @@ fun AndroidBrowserShell(
     val isBottomAddress = uiState.settings.isBottomAddressBar
     var autoStartVoice by rememberSaveable { mutableStateOf(false) }
 
-    val shellContent: @Composable () -> Unit = {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(MaterialTheme.colorScheme.background)
-        ) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                // Simulated Android Status Bar when in Framed Phone preview mode
-                if (isFramed) {
-                    SimulatedAndroidStatusBar(isIncognito = activeTab.isIncognito)
-                }
-
-                // Top Address Bar (when Bottom Address Bar toggle is OFF) or sleek Sidebar Header (when Bottom Address Bar is ON)
-                if (!isBottomAddress) {
-                    AndroidAddressBar(
-                        url = activeTab.url,
-                        isIncognito = activeTab.isIncognito,
-                        trackersBlocked = activeTab.trackersBlocked,
-                        isBookmarked = isBookmarked,
-                        applyStatusBarInsets = !isFramed,
-                        showSidebarButton = true,
-                        onOpenSidebar = onOpenSidebar,
-                        onTapOmnibox = {
-                            autoStartVoice = false
-                            onOpenSearchOverlay(true)
-                        },
-                        onTapVoiceSearch = {
-                            autoStartVoice = true
-                            onOpenSearchOverlay(true)
-                        },
-                        onToggleBookmark = onToggleBookmark,
-                        onReload = onReload
-                    )
-                } else {
-                    AndroidTopSidebarHeader(
-                        isIncognito = activeTab.isIncognito,
-                        trackersBlocked = activeTab.trackersBlocked,
-                        applyStatusBarInsets = !isFramed,
-                        onOpenSidebar = onOpenSidebar
-                    )
-                }
-
-                // Main Content Viewport
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                ) {
-                    content()
-                }
-
-                // Bottom Address Bar (when Bottom Address Bar toggle is ON)
-                if (isBottomAddress) {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
-                    AndroidAddressBar(
-                        url = activeTab.url,
-                        isIncognito = activeTab.isIncognito,
-                        trackersBlocked = activeTab.trackersBlocked,
-                        isBookmarked = isBookmarked,
-                        applyStatusBarInsets = false,
-                        showSidebarButton = false,
-                        onOpenSidebar = onOpenSidebar,
-                        onTapOmnibox = {
-                            autoStartVoice = false
-                            onOpenSearchOverlay(true)
-                        },
-                        onTapVoiceSearch = {
-                            autoStartVoice = true
-                            onOpenSearchOverlay(true)
-                        },
-                        onToggleBookmark = onToggleBookmark,
-                        onReload = onReload
-                    )
-                }
-
-                // Thumb-friendly Bottom Navigation Bar
-                AndroidBottomNavBar(
-                    canGoBack = canGoBack,
-                    canGoForward = canGoForward,
-                    tabCount = tabCount,
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            if (!isBottomAddress) {
+                AndroidAddressBar(
+                    url = activeTab.url,
                     isIncognito = activeTab.isIncognito,
-                    isTabsPage = activeTab.url == "velto://tabs",
-                    applyNavBarInsets = !isFramed,
-                    onBack = onBack,
-                    onForward = onForward,
-                    onHome = onHome,
-                    onOpenTabs = { onNavigateUrl("velto://tabs") },
-                    onOpenMenu = { onOpenBottomMenu(true) }
-                )
-            }
-
-            // Tap-to-Search Overlay
-            AnimatedVisibility(
-                visible = showSearchOverlay,
-                enter = fadeIn(),
-                exit = fadeOut()
-            ) {
-                TapToSearchOverlay(
-                    initialQuery = if (activeTab.url.startsWith("velto://")) "" else activeTab.url,
-                    uiState = uiState,
-                    autoStartVoice = autoStartVoice,
-                    onAutoStartConsumed = { autoStartVoice = false },
-                    onDismiss = {
+                    trackersBlocked = activeTab.trackersBlocked,
+                    isBookmarked = isBookmarked,
+                    applyStatusBarInsets = true,
+                    showSidebarButton = true,
+                    onOpenSidebar = onOpenSidebar,
+                    onTapOmnibox = {
                         autoStartVoice = false
-                        onOpenSearchOverlay(false)
+                        onOpenSearchOverlay(true)
                     },
-                    onSubmit = onNavigateInput,
-                    onAskAi = onAskVeltoAi,
-                    onShowToast = onShowToast,
-                    onOpenQrScanner = {
-                        autoStartVoice = false
-                        onOpenSearchOverlay(false)
-                        onOpenQrScanner()
-                    }
+                    onTapVoiceSearch = {
+                        autoStartVoice = true
+                        onOpenSearchOverlay(true)
+                    },
+                    onToggleBookmark = onToggleBookmark,
+                    onReload = onReload
+                )
+            } else {
+                AndroidTopSidebarHeader(
+                    isIncognito = activeTab.isIncognito,
+                    trackersBlocked = activeTab.trackersBlocked,
+                    onOpenSidebar = onOpenSidebar,
+                    onReload = onReload
                 )
             }
-        }
-    }
 
-    if (isFramed) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .padding(vertical = 8.dp, horizontal = 12.dp)
-        ) {
             Box(
                 modifier = Modifier
-                    .widthIn(max = 412.dp)
+                    .weight(1f)
                     .fillMaxWidth()
-                    .fillMaxHeight()
-                    .clip(RoundedCornerShape(34.dp))
-                    .border(
-                        width = 6.dp,
-                        color = Color(0xFF1E293B),
-                        shape = RoundedCornerShape(34.dp)
-                    )
-                    .background(MaterialTheme.colorScheme.background)
             ) {
-                shellContent()
+                content()
             }
+
+            if (isBottomAddress) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+                AndroidAddressBar(
+                    url = activeTab.url,
+                    isIncognito = activeTab.isIncognito,
+                    trackersBlocked = activeTab.trackersBlocked,
+                    isBookmarked = isBookmarked,
+                    applyStatusBarInsets = false,
+                    showSidebarButton = false,
+                    onOpenSidebar = onOpenSidebar,
+                    onTapOmnibox = {
+                        autoStartVoice = false
+                        onOpenSearchOverlay(true)
+                    },
+                    onTapVoiceSearch = {
+                        autoStartVoice = true
+                        onOpenSearchOverlay(true)
+                    },
+                    onToggleBookmark = onToggleBookmark,
+                    onReload = onReload
+                )
+            }
+
+            AndroidBottomNavBar(
+                canGoBack = canGoBack,
+                canGoForward = canGoForward,
+                tabCount = tabCount,
+                isIncognito = activeTab.isIncognito,
+                isStartPage = activeTab.url == "velto://start",
+                isTabsPage = activeTab.url == "velto://tabs",
+                onBack = onBack,
+                onForward = onForward,
+                onHome = onHome,
+                onOpenTabs = { onNavigateUrl("velto://tabs") },
+                onOpenMenu = { onOpenBottomMenu(true) }
+            )
         }
-    } else {
-        shellContent()
+
+        AnimatedVisibility(
+            visible = showSearchOverlay,
+            enter = fadeIn(),
+            exit = fadeOut()
+        ) {
+            TapToSearchOverlay(
+                initialQuery = if (activeTab.url.startsWith("velto://")) "" else activeTab.url,
+                uiState = uiState,
+                autoStartVoice = autoStartVoice,
+                onAutoStartConsumed = { autoStartVoice = false },
+                onDismiss = {
+                    autoStartVoice = false
+                    onOpenSearchOverlay(false)
+                },
+                onSubmit = onNavigateInput,
+                onAskAi = onAskVeltoAi,
+                onShowToast = onShowToast,
+                onOpenQrScanner = {
+                    autoStartVoice = false
+                    onOpenSearchOverlay(false)
+                    onOpenQrScanner()
+                }
+            )
+        }
     }
 
-    // Material You Bottom Sheet Menu
     if (showBottomMenuSheet) {
         AndroidBottomSheetMenu(
             uiState = uiState,
@@ -293,6 +241,10 @@ fun AndroidBrowserShell(
             onNewTab = { onNewTab(false) },
             onNewIncognito = { onNewTab(true) },
             onNavigateUrl = onNavigateUrl,
+            onReload = {
+                onOpenBottomMenu(false)
+                onReload()
+            },
             onToggleNightMode = onToggleNightMode,
             onToggleDesktopSite = onToggleDesktopSite,
             onToggleBottomAddressBar = onToggleBottomAddressBar,
@@ -319,51 +271,11 @@ fun AndroidBrowserShell(
 }
 
 @Composable
-private fun SimulatedAndroidStatusBar(isIncognito: Boolean) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(
-                if (isIncognito) MaterialTheme.colorScheme.surface
-                else MaterialTheme.colorScheme.surface
-            )
-            .padding(horizontal = 18.dp, vertical = 6.dp)
-    ) {
-        Text(
-            text = "10:42",
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.SemiBold
-        )
-        Box(
-            modifier = Modifier
-                .width(56.dp)
-                .height(10.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(Color(0xFF0F172A))
-        )
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
-        ) {
-            Text(
-                text = "5G",
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.Bold
-            )
-            Icon(Icons.Filled.Wifi, contentDescription = "Wi-Fi", modifier = Modifier.size(13.dp))
-            Icon(Icons.Filled.BatteryFull, contentDescription = "Battery", modifier = Modifier.size(14.dp))
-        }
-    }
-}
-
-@Composable
 private fun AndroidTopSidebarHeader(
     isIncognito: Boolean,
     trackersBlocked: Int,
-    applyStatusBarInsets: Boolean,
-    onOpenSidebar: () -> Unit
+    onOpenSidebar: () -> Unit,
+    onReload: () -> Unit
 ) {
     Surface(
         color = MaterialTheme.colorScheme.surface,
@@ -374,7 +286,7 @@ private fun AndroidTopSidebarHeader(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
-                .then(if (applyStatusBarInsets) Modifier.statusBarsPadding() else Modifier)
+                .statusBarsPadding()
                 .padding(horizontal = 8.dp, vertical = 4.dp)
         ) {
             IconButton(
@@ -418,7 +330,18 @@ private fun AndroidTopSidebarHeader(
                     fontWeight = FontWeight.Bold
                 )
             }
-            Spacer(Modifier.width(6.dp))
+            IconButton(
+                onClick = onReload,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("android_header_reload_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Refresh,
+                    contentDescription = "Reload page",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
     }
 }
@@ -469,12 +392,12 @@ private fun AndroidAddressBar(
                 modifier = Modifier
                     .weight(1f)
                     .height(44.dp)
-                    .clip(RoundedCornerShape(22.dp))
+                    .clip(MaterialTheme.shapes.extraLarge)
                     .background(MaterialTheme.colorScheme.surfaceVariant)
                     .border(
                         width = 1.dp,
                         color = MaterialTheme.colorScheme.outline,
-                        shape = RoundedCornerShape(22.dp)
+                        shape = MaterialTheme.shapes.extraLarge
                     )
                     .clickable { onTapOmnibox() }
                     .padding(start = 12.dp, end = 4.dp)
@@ -569,8 +492,8 @@ private fun AndroidBottomNavBar(
     canGoForward: Boolean,
     tabCount: Int,
     isIncognito: Boolean,
+    isStartPage: Boolean,
     isTabsPage: Boolean,
-    applyNavBarInsets: Boolean,
     onBack: () -> Unit,
     onForward: () -> Unit,
     onHome: () -> Unit,
@@ -589,7 +512,7 @@ private fun AndroidBottomNavBar(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
-                .then(if (applyNavBarInsets) Modifier.navigationBarsPadding() else Modifier)
+                .navigationBarsPadding()
                 .padding(vertical = 4.dp)
         ) {
             IconButton(
@@ -612,10 +535,13 @@ private fun AndroidBottomNavBar(
                 onClick = onHome,
                 modifier = Modifier.minimumInteractiveComponentSize().testTag("android_nav_home")
             ) {
-                Icon(Icons.Filled.Home, contentDescription = "Home")
+                Icon(
+                    Icons.Filled.Home,
+                    contentDescription = "Start Page",
+                    tint = if (isStartPage) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                )
             }
 
-            // Live Tab Switcher Counter Badge
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
@@ -733,7 +659,7 @@ private fun TapToSearchOverlay(
                     onValueChange = { query = it },
                     placeholder = { Text("Search ${uiState.settings.searchEngine.label} or enter URL...") },
                     singleLine = true,
-                    shape = RoundedCornerShape(26.dp),
+                    shape = MaterialTheme.shapes.extraLarge,
                     leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                     trailingIcon = {
                         Row {
@@ -779,9 +705,9 @@ private fun TapToSearchOverlay(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
+                        .clip(MaterialTheme.shapes.small)
                         .background(DangerRose.copy(alpha = 0.12f))
-                        .border(1.dp, DangerRose.copy(alpha = 0.4f), RoundedCornerShape(14.dp))
+                        .border(1.dp, DangerRose.copy(alpha = 0.4f), MaterialTheme.shapes.small)
                         .clickable { voiceController.stopVoiceSearch() }
                         .padding(horizontal = 14.dp, vertical = 10.dp)
                         .testTag("voice_listening_banner")
@@ -804,18 +730,24 @@ private fun TapToSearchOverlay(
 
             Spacer(Modifier.height(14.dp))
 
-            // Velto AI Direct Trigger Pill
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(MaterialTheme.shapes.medium)
                     .background(
                         Brush.linearGradient(
-                            listOf(VeltoBlue.copy(alpha = 0.14f), VeltoCyan.copy(alpha = 0.14f))
+                            listOf(
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                                MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f)
+                            )
                         )
                     )
-                    .border(1.dp, VeltoBlue.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
+                    .border(
+                        1.dp,
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
+                        MaterialTheme.shapes.medium
+                    )
                     .clickable {
                         voiceController.stopVoiceSearch()
                         onAskAi(query.ifBlank { "What can Velto-Browser do?" })
@@ -823,13 +755,13 @@ private fun TapToSearchOverlay(
                     .padding(14.dp)
                     .testTag("search_overlay_ask_ai")
             ) {
-                Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = VeltoBlue)
+                Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                 Spacer(Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = if (query.isBlank()) "Ask Velto AI Assistant" else "Ask Velto AI: \"$query\"",
                         style = MaterialTheme.typography.titleSmall,
-                        color = VeltoBlue
+                        color = MaterialTheme.colorScheme.primary
                     )
                     Text(
                         text = "Instant Gemini-powered answer without tracking",
@@ -867,11 +799,11 @@ private fun TapToSearchOverlay(
                         contentType = { "search_suggestion" }
                     ) { (title, url) ->
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
+                            shape = MaterialTheme.shapes.small,
                             color = MaterialTheme.colorScheme.surface,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(12.dp))
+                                .border(1.dp, MaterialTheme.colorScheme.outline, MaterialTheme.shapes.small)
                                 .clickable {
                                     voiceController.stopVoiceSearch()
                                     onSubmit(url)
@@ -902,6 +834,7 @@ private fun AndroidBottomSheetMenu(
     onNewTab: () -> Unit,
     onNewIncognito: () -> Unit,
     onNavigateUrl: (String) -> Unit,
+    onReload: () -> Unit,
     onToggleNightMode: () -> Unit,
     onToggleDesktopSite: () -> Unit,
     onToggleBottomAddressBar: () -> Unit,
@@ -922,7 +855,6 @@ private fun AndroidBottomSheetMenu(
                 .padding(horizontal = 18.dp)
                 .padding(bottom = 26.dp)
         ) {
-            // 4-Column Quick Actions Grid (2 rows x 4 columns)
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.fillMaxWidth()
@@ -949,7 +881,7 @@ private fun AndroidBottomSheetMenu(
                 MenuGridTile(Icons.Filled.Extension, "Extensions", Modifier.weight(1f)) {
                     onNavigateUrl("velto://extensions")
                 }
-                MenuGridTile(Icons.Filled.AutoAwesome, "Velto AI", Modifier.weight(1f), onSummarizeAi)
+                MenuGridTile(Icons.Filled.Refresh, "Refresh", Modifier.weight(1f), onReload)
                 MenuGridTile(Icons.Filled.Settings, "Settings", Modifier.weight(1f)) {
                     onNavigateUrl("velto://settings")
                 }
@@ -959,7 +891,6 @@ private fun AndroidBottomSheetMenu(
             HorizontalDivider(color = MaterialTheme.colorScheme.outline)
             Spacer(Modifier.height(10.dp))
 
-            // Toggle Rows: Night Mode, Desktop Site, Bottom Address Bar
             MenuToggleRow(
                 icon = Icons.Outlined.DarkMode,
                 label = "Night Mode",
@@ -986,7 +917,7 @@ private fun AndroidBottomSheetMenu(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
+                    shape = MaterialTheme.shapes.small,
                     color = MaterialTheme.colorScheme.surfaceVariant,
                     modifier = Modifier
                         .weight(1f)
@@ -1003,8 +934,34 @@ private fun AndroidBottomSheetMenu(
                     }
                 }
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
+                    shape = MaterialTheme.shapes.small,
                     color = MaterialTheme.colorScheme.primaryContainer,
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable { onSummarizeAi() }
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                        modifier = Modifier.padding(vertical = 12.dp)
+                    ) {
+                        Icon(
+                            Icons.Filled.AutoAwesome,
+                            null,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            "Velto AI",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    }
+                }
+                Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = MaterialTheme.colorScheme.surfaceVariant,
                     modifier = Modifier
                         .weight(1f)
                         .clickable { onShare() }
@@ -1014,18 +971,9 @@ private fun AndroidBottomSheetMenu(
                         horizontalArrangement = Arrangement.Center,
                         modifier = Modifier.padding(vertical = 12.dp)
                     ) {
-                        Icon(
-                            Icons.Filled.Share,
-                            null,
-                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.size(18.dp)
-                        )
+                        Icon(Icons.Filled.Share, null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text(
-                            "Share Page",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
-                        )
+                        Text("Share", style = MaterialTheme.typography.labelLarge)
                     }
                 }
             }
@@ -1041,10 +989,10 @@ private fun MenuGridTile(
     onClick: () -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
         modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
+            .clip(MaterialTheme.shapes.medium)
             .clickable { onClick() }
             .testTag("bottom_menu_${label.lowercase().replace(" ", "_")}")
     ) {
@@ -1081,7 +1029,7 @@ private fun MenuToggleRow(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(MaterialTheme.shapes.small)
             .clickable { onToggle() }
             .padding(horizontal = 6.dp, vertical = 6.dp)
     ) {

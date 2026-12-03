@@ -109,6 +109,9 @@ fun SettingsScreen(
     onOpenReleasePage: (String) -> Unit,
     onInspectLocalApk: (Uri) -> Unit,
     onOpenDeviceDownloads: () -> Unit,
+    onOpenAuth: () -> Unit,
+    onResendVerificationMail: () -> Unit,
+    onRefreshEmailVerification: () -> Unit,
     onSignOut: () -> Unit
 ) {
     val settings = uiState.settings
@@ -706,7 +709,7 @@ fun SettingsScreen(
             if (showAll || selectedSection == SettingsSection.ACCOUNT) {
                 item(key = "settings_account") {
                     SettingsGroupCard(
-                        title = "Google Account & Firebase Sync",
+                        title = "Google & Email Account Sync",
                         modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth()
                     ) {
                         Row(
@@ -730,7 +733,7 @@ fun SettingsScreen(
                             Spacer(Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = uiState.userDisplayName.ifBlank { "Signed In" },
+                                    text = if (uiState.isSignedIn) uiState.userDisplayName.ifBlank { "Signed In" } else "Local Device Mode",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -742,34 +745,85 @@ fun SettingsScreen(
                                     )
                                 }
                             }
+                            val statusColor = if (uiState.isSignedIn) ShieldEmerald else WarningAmber
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(12.dp))
-                                    .background(ShieldEmerald.copy(alpha = 0.14f))
+                                    .background(statusColor.copy(alpha = 0.14f))
                                     .padding(horizontal = 8.dp, vertical = 4.dp)
                             ) {
-                                Icon(Icons.Filled.CloudDone, null, tint = ShieldEmerald, modifier = Modifier.size(14.dp))
+                                Icon(Icons.Filled.CloudDone, null, tint = statusColor, modifier = Modifier.size(14.dp))
                                 Spacer(Modifier.width(4.dp))
                                 Text(
-                                    text = if (uiState.isCloudSynced) "Synced" else "Connecting",
+                                    text = when {
+                                        !uiState.isSignedIn -> "Local"
+                                        uiState.isCloudSynced -> "Synced"
+                                        else -> "Connecting"
+                                    },
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = ShieldEmerald,
+                                    color = statusColor,
                                     fontWeight = FontWeight.Bold
                                 )
                             }
                         }
 
-                        Spacer(Modifier.height(14.dp))
-                        OutlinedButton(
-                            onClick = onSignOut,
-                            shape = MaterialTheme.shapes.small,
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = DangerRose),
-                            modifier = Modifier.testTag("settings_signout_button")
-                        ) {
-                            Icon(Icons.AutoMirrored.Filled.Logout, null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("Sign Out")
+                        if (!uiState.isSignedIn) {
+                            Spacer(Modifier.height(14.dp))
+                            Button(
+                                onClick = onOpenAuth,
+                                shape = MaterialTheme.shapes.small,
+                                modifier = Modifier.testTag("settings_signin_button")
+                            ) {
+                                Icon(Icons.Filled.AccountCircle, null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Sign In with Google or Email")
+                            }
+                        } else {
+                            if (!uiState.isEmailVerified && uiState.userEmail.contains("@")) {
+                                Spacer(Modifier.height(12.dp))
+                                Surface(
+                                    shape = MaterialTheme.shapes.small,
+                                    color = WarningAmber.copy(alpha = 0.12f),
+                                    border = androidx.compose.foundation.BorderStroke(1.dp, WarningAmber.copy(alpha = 0.4f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(modifier = Modifier.padding(12.dp)) {
+                                        Text(
+                                            text = "Email verification pending — open the link sent to ${uiState.userEmail}.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = WarningAmber
+                                        )
+                                        Spacer(Modifier.height(8.dp))
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            OutlinedButton(
+                                                onClick = onResendVerificationMail,
+                                                shape = MaterialTheme.shapes.small
+                                            ) {
+                                                Text("Resend Mail")
+                                            }
+                                            Button(
+                                                onClick = onRefreshEmailVerification,
+                                                shape = MaterialTheme.shapes.small
+                                            ) {
+                                                Text("Refresh Status")
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Spacer(Modifier.height(14.dp))
+                            OutlinedButton(
+                                onClick = onSignOut,
+                                shape = MaterialTheme.shapes.small,
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = DangerRose),
+                                modifier = Modifier.testTag("settings_signout_button")
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.Logout, null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Sign Out")
+                            }
                         }
                     }
                 }

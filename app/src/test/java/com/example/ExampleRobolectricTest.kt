@@ -9,6 +9,8 @@ import com.example.browser.LocalApkUpdater
 import com.example.data.BrowserRepository
 import com.example.data.OnlineExtensionCatalog
 import com.example.model.PlatformMode
+import com.example.model.VeltoPage
+import com.example.vpn.VpnManager
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -112,5 +114,16 @@ class ExampleRobolectricTest {
         currentVersionCode = 99
       )
     )
+  }
+
+  @Test
+  fun `vpn country list and internal routes resolve properly`() {
+    assertTrue(VpnManager.availableCountries.size >= 10)
+    assertEquals(VeltoPage.Vpn, VeltoPage.fromUrl("velto://vpn"))
+    assertEquals(VeltoPage.Auth, VeltoPage.fromUrl("velto://auth"))
+
+    val japan = VpnManager.availableCountries.first { it.code == "JP" }
+    VpnManager.selectCountry(japan)
+    assertEquals("JP", VpnManager.state.value.selectedCountry.code)
   }
 }

@@ -12,6 +12,9 @@ import androidx.lifecycle.viewModelScope
 import com.example.browser.LocalApkUpdater
 import com.example.data.BrowserRepository
 import com.example.data.OnlineExtensionCatalog
+import com.example.firebase.AuthResult
+import com.example.firebase.reloadSignedInUser
+import com.example.firebase.resendEmailVerification
 import com.example.firebase.signOutGoogle
 import com.example.model.AiUiState
 import com.example.model.AppUpdateState
@@ -53,6 +56,8 @@ data class BrowserUiState(
     val userId: String = "",
     val userDisplayName: String = "",
     val userEmail: String = "",
+    val isSignedIn: Boolean = false,
+    val isEmailVerified: Boolean = false,
     val isCloudSynced: Boolean = false,
     val settings: BrowserSettings = BrowserSettings(),
     val speedDial: List<SpeedDialItem> = emptyList(),
@@ -117,7 +122,9 @@ class BrowserViewModel(
     firestore: FirebaseFirestore?,
     private val userId: String,
     private val userDisplayName: String,
-    private val userEmail: String
+    private val userEmail: String,
+    private val isSignedIn: Boolean = firestore != null,
+    initialEmailVerified: Boolean = false
 ) : AndroidViewModel(application) {
 
     private val repository = BrowserRepository(
@@ -139,6 +146,8 @@ class BrowserViewModel(
             userId = userId,
             userDisplayName = userDisplayName.ifBlank { "Velto User" },
             userEmail = userEmail,
+            isSignedIn = isSignedIn,
+            isEmailVerified = initialEmailVerified,
             speedDial = BrowserRepository.defaultSpeedDial(),
             extensions = BrowserRepository.defaultBuiltInExtensions(),
             downloads = repository.loadDownloads()
@@ -681,9 +690,31 @@ class BrowserViewModel(
         updateSettings { it.copy(wallpaperIndex = (it.wallpaperIndex + 1) % 3) }
     }
 
+    fun resendVerificationMail(context: Context) {
+        viewModelScope.launch {
+            when (val res = resendEmailVerification(context)) {
+                is AuthResult.MailSent -> showToast(res.message)
+                is AuthResult.Error -> showToast(res.message)
+                else -> Unit
+            }
+        }
+    }
+
+    fun refreshEmailVerification(context: Context) {
+        viewModelScope.launch {
+            val verified = reloadSignedInUser(context)
+            _uiState.update { it.copy(isEmailVerified = verified) }
+            showToast(
+                if (verified) "Email verified! Cloud sync is active."
+                else "Not verified yet. Open the link in your inbox, then tap Refresh."
+            )
+        }
+    }
+
     fun signOut(context: Context) {
         viewModelScope.launch {
             signOutGoogle(context)
+            showToast("Signed out. Switched to local mode.")
         }
     }
 

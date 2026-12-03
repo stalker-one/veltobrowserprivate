@@ -47,6 +47,7 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.SwapVert
+import androidx.compose.material.icons.filled.VpnLock
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.FindInPage
 import androidx.compose.material.icons.outlined.History
@@ -890,7 +891,9 @@ private fun AndroidBottomSheetMenu(
                 MenuGridTile(Icons.Filled.Extension, "Extensions", Modifier.weight(1f)) {
                     onNavigateUrl("velto://extensions")
                 }
-                MenuGridTile(Icons.Filled.Refresh, "Refresh", Modifier.weight(1f), onReload)
+                MenuGridTile(Icons.Filled.VpnLock, "Velto VPN", Modifier.weight(1f)) {
+                    onNavigateUrl("velto://vpn")
+                }
                 MenuGridTile(Icons.Filled.Settings, "Settings", Modifier.weight(1f)) {
                     onNavigateUrl("velto://settings")
                 }

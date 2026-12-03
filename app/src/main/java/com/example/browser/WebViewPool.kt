@@ -43,7 +43,21 @@ object WebViewPool {
     @Volatile
     private var cachedDefaultUa: String? = null
 
+    @Volatile
+    private var warmedUp = false
+
     private val emptyResponseBytes = ByteArray(0)
+
+    fun warmUp(context: Context) {
+        if (warmedUp) return
+        warmedUp = true
+        runCatching {
+            val appContext = context.applicationContext
+            if (cachedDefaultUa == null) {
+                cachedDefaultUa = WebSettings.getDefaultUserAgent(appContext)
+            }
+        }
+    }
 
     private val blockedHosts = hashSetOf(
         "doubleclick.net",
@@ -232,10 +246,20 @@ object WebViewPool {
             }
 
             cleanYouTubeAds();
-            setInterval(cleanYouTubeAds, 350);
-            var obs = new MutationObserver(cleanYouTubeAds);
-            if (document.documentElement) {
-                obs.observe(document.documentElement, { childList: true, subtree: true });
+            var rafPending = false;
+            function scheduleClean() {
+                if (rafPending) return;
+                rafPending = true;
+                requestAnimationFrame(function() {
+                    rafPending = false;
+                    cleanYouTubeAds();
+                });
+            }
+            setInterval(cleanYouTubeAds, 700);
+            var obs = new MutationObserver(scheduleClean);
+            var target = document.querySelector('#movie_player') || document.body || document.documentElement;
+            if (target) {
+                obs.observe(target, { childList: true, subtree: true });
             }
         })();
     """
@@ -266,6 +290,7 @@ object WebViewPool {
         val appContext = context.applicationContext
         val webView = WebView(appContext).apply {
             setLayerType(View.LAYER_TYPE_HARDWARE, null)
+            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
             isVerticalScrollBarEnabled = true
             isHorizontalScrollBarEnabled = false
 
@@ -282,8 +307,13 @@ object WebViewPool {
                 setSupportZoom(true)
                 mediaPlaybackRequiresUserGesture = false
                 mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                @Suppress("DEPRECATION")
+                setRenderPriority(WebSettings.RenderPriority.HIGH)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                     offscreenPreRaster = true
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    safeBrowsingEnabled = true
                 }
             }
 

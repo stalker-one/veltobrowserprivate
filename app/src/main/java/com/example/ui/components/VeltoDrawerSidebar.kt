@@ -32,9 +32,13 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.Tab
+import androidx.compose.material.icons.filled.VpnLock
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.model.VpnConnectionStatus
+import com.example.vpn.VpnManager
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -84,13 +88,18 @@ fun VeltoSidebarDrawerContent(
     onToggleDarkMode: () -> Unit,
     onToggleBottomAddressBar: () -> Unit
 ) {
+    val vpnState by VpnManager.state.collectAsStateWithLifecycle()
     val bookmarkCount = uiState.bookmarks.size
     val activeDownloadCount = uiState.activeDownloadCount
     val enabledExtensionCount = uiState.enabledExtensionCount
-    val pages by remember(tabCount, bookmarkCount, activeDownloadCount, enabledExtensionCount) {
+    val vpnBadge = if (vpnState.status == VpnConnectionStatus.CONNECTED) {
+        "ON · ${vpnState.selectedCountry.code}"
+    } else null
+    val pages by remember(tabCount, bookmarkCount, activeDownloadCount, enabledExtensionCount, vpnBadge) {
         derivedStateOf {
             listOf(
                 DrawerPageEntry("Start Page", "velto://start", Icons.Filled.Home),
+                DrawerPageEntry("Velto VPN & IP", "velto://vpn", Icons.Filled.VpnLock, vpnBadge),
                 DrawerPageEntry("Tabs Switcher", "velto://tabs", Icons.Filled.Tab, "$tabCount"),
                 DrawerPageEntry("Incognito Mode", "velto://incognito", Icons.Outlined.VisibilityOff),
                 DrawerPageEntry("Bookmarks", "velto://bookmarks", Icons.Filled.Bookmark, "$bookmarkCount"),
@@ -183,7 +192,7 @@ fun VeltoSidebarDrawerContent(
                         .fillMaxWidth()
                         .clickable {
                             onCloseDrawer()
-                            onNavigatePage("velto://settings")
+                            onNavigatePage(if (uiState.isSignedIn) "velto://settings" else "velto://auth")
                         }
                 ) {
                     Row(

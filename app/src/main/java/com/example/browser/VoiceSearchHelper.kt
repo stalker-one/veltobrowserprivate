@@ -37,17 +37,7 @@ fun rememberVoiceSearchController(
     var isListening by remember { mutableStateOf(false) }
     var statusText by remember { mutableStateOf<String?>(null) }
 
-    val speechRecognizer = remember(context) {
-        try {
-            if (SpeechRecognizer.isRecognitionAvailable(context)) {
-                SpeechRecognizer.createSpeechRecognizer(context)
-            } else {
-                null
-            }
-        } catch (_: Exception) {
-            null
-        }
-    }
+    var speechRecognizer by remember { mutableStateOf<SpeechRecognizer?>(null) }
 
     val intentFallbackLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
@@ -63,8 +53,8 @@ fun rememberVoiceSearchController(
         }
     }
 
-    DisposableEffect(speechRecognizer) {
-        speechRecognizer?.setRecognitionListener(object : RecognitionListener {
+    val listener = remember {
+        object : RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) {
                 isListening = true
                 statusText = "Listening..."
@@ -116,10 +106,30 @@ fun rememberVoiceSearchController(
             }
 
             override fun onEvent(eventType: Int, params: Bundle?) = Unit
-        })
+        }
+    }
 
+    DisposableEffect(Unit) {
         onDispose {
             runCatching { speechRecognizer?.destroy() }
+        }
+    }
+
+    val ensureSpeechRecognizer: () -> SpeechRecognizer? = {
+        speechRecognizer ?: run {
+            val created = try {
+                if (SpeechRecognizer.isRecognitionAvailable(context)) {
+                    SpeechRecognizer.createSpeechRecognizer(context)?.apply {
+                        setRecognitionListener(listener)
+                    }
+                } else {
+                    null
+                }
+            } catch (_: Exception) {
+                null
+            }
+            speechRecognizer = created
+            created
         }
     }
 
@@ -134,11 +144,12 @@ fun rememberVoiceSearchController(
             putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to search Velto-Browser")
         }
 
-        if (speechRecognizer != null) {
+        val recognizer = ensureSpeechRecognizer()
+        if (recognizer != null) {
             isListening = true
             statusText = "Listening..."
             runCatching {
-                speechRecognizer.startListening(intent)
+                recognizer.startListening(intent)
             }.onFailure {
                 isListening = false
                 statusText = null

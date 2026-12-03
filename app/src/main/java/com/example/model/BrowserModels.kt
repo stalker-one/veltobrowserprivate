@@ -51,7 +51,9 @@ sealed class VeltoPage(val url: String, val title: String) {
     data object History : VeltoPage("velto://history", "History")
     data object Downloads : VeltoPage("velto://downloads", "Downloads")
     data object Extensions : VeltoPage("velto://extensions", "Extensions")
+    data object Vpn : VeltoPage("velto://vpn", "Velto VPN & IP")
     data object Settings : VeltoPage("velto://settings", "Settings")
+    data object Auth : VeltoPage("velto://auth", "Account Sign In")
     data class Web(val webUrl: String, val pageTitle: String = webUrl) : VeltoPage(webUrl, pageTitle)
 
     companion object {
@@ -64,7 +66,9 @@ sealed class VeltoPage(val url: String, val title: String) {
                 "velto://history" -> History
                 "velto://downloads" -> Downloads
                 "velto://extensions" -> Extensions
+                "velto://vpn" -> Vpn
                 "velto://settings" -> Settings
+                "velto://auth" -> Auth
                 else -> Web(url, fallbackTitle)
             }
         }
@@ -246,3 +250,45 @@ sealed interface AiUiState {
     data class Success(val text: String) : AiUiState
     data class Error(val message: String) : AiUiState
 }
+
+enum class VpnConnectionStatus(val label: String) {
+    DISCONNECTED("Disconnected"),
+    CONNECTING("Connecting..."),
+    CONNECTED("Connected")
+}
+
+@Immutable
+data class VpnCountryServer(
+    val code: String,
+    val countryName: String,
+    val city: String,
+    val flagEmoji: String,
+    val dnsPrimary: String,
+    val dnsSecondary: String,
+    val virtualIpLabel: String,
+    val latencyMs: Int,
+    val proxyHost: String = "",
+    val proxyPort: Int = 0
+)
+
+@Immutable
+data class LiveIpInfo(
+    val ipAddress: String,
+    val country: String,
+    val city: String,
+    val isp: String,
+    val isLoading: Boolean = false,
+    val errorMessage: String? = null
+)
+
+@Immutable
+data class VpnState(
+    val status: VpnConnectionStatus = VpnConnectionStatus.DISCONNECTED,
+    val selectedCountry: VpnCountryServer,
+    val connectedSinceMs: Long = 0L,
+    val customProxyHost: String = "",
+    val customProxyPort: String = "",
+    val isFetchingRelay: Boolean = false,
+    val statusNote: String = "Select any country to route DNS & IP via Velto VPN",
+    val liveIpInfo: LiveIpInfo? = null
+)

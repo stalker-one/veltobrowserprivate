@@ -33,7 +33,9 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.R
 import com.example.browser.BrowserEngineState
 import com.example.browser.WebExtensionFlags
+import com.example.browser.WebViewPool
 import com.example.browser.rememberBrowserEngineState
+import com.example.firebase.attemptAutoSignIn
 import com.example.firebase.authStateFlow
 import com.example.model.PlatformMode
 import com.example.model.VeltoPage
@@ -44,6 +46,7 @@ import com.example.ui.components.DesktopBrowserShell
 import com.example.ui.components.QrScannerDialog
 import com.example.ui.components.VeltoAiSheet
 import com.example.ui.components.VeltoSidebarDrawerContent
+import com.example.ui.components.VeltoStartupSplashOverlay
 import com.example.ui.components.VeltoToastBanner
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.BookmarksScreen
@@ -54,19 +57,26 @@ import com.example.ui.screens.IncognitoScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.StartPageScreen
 import com.example.ui.screens.TabSwitcherScreen
+import com.example.ui.screens.VpnScreen
 import com.example.ui.screens.WebPageScreen
 import com.example.ui.theme.VeltoBrowserTheme
 import com.example.viewmodel.BrowserUiState
 import com.example.viewmodel.BrowserViewModel
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
+import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 @Composable
 fun VeltoBrowserApp() {
     val context = LocalContext.current
+    var showSplash by rememberSaveable { mutableStateOf(true) }
+
     val isFirebaseReady = remember(context) {
         runCatching {
             if (FirebaseApp.getApps(context).isEmpty()) {
@@ -76,73 +86,65 @@ fun VeltoBrowserApp() {
         }.getOrDefault(false)
     }
 
-    if (!isFirebaseReady) {
-        key("local_device_fallback") {
+    val authInstance = remember(context, isFirebaseReady) {
+        if (isFirebaseReady) runCatching { Firebase.auth }.getOrNull() else null
+    }
+    val authFlow = remember(authInstance) {
+        authInstance?.authStateFlow() ?: emptyFlow<FirebaseUser?>()
+    }
+    val currentUser by authFlow.collectAsStateWithLifecycle(initialValue = authInstance?.currentUser)
+
+    // Non-blocking silent background auto-sign-in and WebView warmup so browser content shows immediately
+    LaunchedEffect(authInstance) {
+        delay(180L)
+        WebViewPool.warmUp(context)
+        if (authInstance != null && authInstance.currentUser == null) {
+            withTimeoutOrNull(4_000L) {
+                attemptAutoSignIn(context)
+            }
+        }
+    }
+
+    val firestore = remember(context, isFirebaseReady, currentUser?.uid) {
+        if (isFirebaseReady && currentUser != null) {
+            runCatching {
+                val dbId = context.getString(R.string.firestore_database_id)
+                if (dbId.isNotBlank()) FirebaseFirestore.getInstance(dbId) else FirebaseFirestore.getInstance()
+            }.getOrNull()
+        } else {
+            null
+        }
+    }
+
+    val sessionKey = currentUser?.uid ?: "local_guest_session"
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        key(sessionKey) {
             val viewModel: BrowserViewModel = viewModel(
-                key = "local_device_fallback",
+                key = sessionKey,
                 factory = viewModelFactory {
                     initializer {
                         val app = this[APPLICATION_KEY] as Application
+                        val user = currentUser
                         BrowserViewModel(
                             application = app,
-                            firestore = null,
-                            userId = "local_device",
-                            userDisplayName = "Velto User",
-                            userEmail = "Local Device Mode"
+                            firestore = firestore,
+                            userId = user?.uid ?: "local_device",
+                            userDisplayName = user?.displayName ?: user?.email?.substringBefore("@") ?: "Velto User",
+                            userEmail = user?.email ?: "Local Mode (Sign in to sync)",
+                            isSignedIn = user != null,
+                            initialEmailVerified = user?.isEmailVerified == true
                         )
                     }
                 }
             )
             AuthenticatedVeltoBrowser(viewModel = viewModel)
         }
-        return
-    }
 
-    val authInstance = remember(context) {
-        runCatching { Firebase.auth }.getOrNull()
-    }
-    if (authInstance == null) {
-        VeltoBrowserTheme(darkTheme = false) {
-            AuthScreen()
-        }
-        return
-    }
-
-    val authFlow = remember(authInstance) { authInstance.authStateFlow() }
-    val currentUser by authFlow.collectAsStateWithLifecycle(initialValue = authInstance.currentUser)
-
-    val user = currentUser
-    if (user == null) {
-        VeltoBrowserTheme(darkTheme = false) {
-            AuthScreen()
-        }
-        return
-    }
-
-    val firestore = remember(context) {
-        runCatching {
-            val dbId = context.getString(R.string.firestore_database_id)
-            if (dbId.isNotBlank()) FirebaseFirestore.getInstance(dbId) else FirebaseFirestore.getInstance()
-        }.getOrNull()
-    }
-
-    key(user.uid) {
-        val viewModel: BrowserViewModel = viewModel(
-            key = user.uid,
-            factory = viewModelFactory {
-                initializer {
-                    val app = this[APPLICATION_KEY] as Application
-                    BrowserViewModel(
-                        application = app,
-                        firestore = firestore,
-                        userId = user.uid,
-                        userDisplayName = user.displayName ?: "Velto User",
-                        userEmail = user.email ?: ""
-                    )
-                }
-            }
+        VeltoStartupSplashOverlay(
+            visible = showSplash,
+            onFinished = { showSplash = false }
         )
-        AuthenticatedVeltoBrowser(viewModel = viewModel)
     }
 }
 
@@ -595,7 +597,13 @@ private fun VeltoPageViewport(
                     onLaunchAiSummarizer = { viewModel.summarizePage(activeTab.title, activeTab.url) }
                 )
             }
+            is VeltoPage.Vpn -> {
+                VpnScreen(
+                    onShowToast = viewModel::showToast
+                )
+            }
             is VeltoPage.Settings -> {
+                val ctx = LocalContext.current
                 SettingsScreen(
                     uiState = uiState,
                     isDesktopMode = isDesktopMode,
@@ -617,7 +625,21 @@ private fun VeltoPageViewport(
                     onOpenReleasePage = { url -> navigateUrl(url, "GitHub Releases") },
                     onInspectLocalApk = viewModel::inspectLocalApk,
                     onOpenDeviceDownloads = viewModel::openDeviceDownloadsToInstallApk,
+                    onOpenAuth = { navigateUrl("velto://auth", "Account Sign In") },
+                    onResendVerificationMail = { viewModel.resendVerificationMail(ctx) },
+                    onRefreshEmailVerification = { viewModel.refreshEmailVerification(ctx) },
                     onSignOut = onSignOut
+                )
+            }
+            is VeltoPage.Auth -> {
+                AuthScreen(
+                    onSignedIn = { msg ->
+                        navigateUrl("velto://start", "Start Page")
+                        msg?.let(viewModel::showToast)
+                    },
+                    onContinueWithoutAccount = {
+                        navigateUrl("velto://start", "Start Page")
+                    }
                 )
             }
             is VeltoPage.Web -> Unit

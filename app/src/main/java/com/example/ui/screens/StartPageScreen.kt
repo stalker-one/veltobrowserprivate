@@ -23,13 +23,18 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.VpnLock
 import androidx.compose.material.icons.filled.Wallpaper
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.model.VpnConnectionStatus
+import com.example.vpn.VpnManager
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -91,6 +96,7 @@ fun StartPageScreen(
     val wallpaperIndex = uiState.settings.wallpaperIndex
     val primaryColor = MaterialTheme.colorScheme.primary
     val secondaryColor = MaterialTheme.colorScheme.secondary
+    val vpnState by VpnManager.state.collectAsStateWithLifecycle()
 
     val voiceController = rememberVoiceSearchController(
         onPartialResult = { partial -> searchQuery = partial },
@@ -152,63 +158,140 @@ fun StartPageScreen(
                         .widthIn(max = 820.dp)
                         .fillMaxWidth()
                 ) {
-                    if (uiState.totalTrackersBlocked > 0) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val isVpnOn = vpnState.status == VpnConnectionStatus.CONNECTED
+                        val vpnTint = if (isVpnOn) ShieldEmerald else MaterialTheme.colorScheme.primary
                         Surface(
                             shape = RoundedCornerShape(20.dp),
-                            color = ShieldEmerald.copy(alpha = 0.14f),
-                            border = androidx.compose.foundation.BorderStroke(
-                                1.dp,
-                                ShieldEmerald.copy(alpha = 0.35f)
-                            )
+                            color = vpnTint.copy(alpha = 0.14f),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, vpnTint.copy(alpha = 0.35f)),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(20.dp))
+                                .clickable { onOpenUrl("velto://vpn", "Velto VPN & IP") }
+                                .testTag("start_vpn_chip")
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                             ) {
                                 Icon(
-                                    Icons.Filled.Shield,
-                                    contentDescription = "Velto Shield",
-                                    tint = ShieldEmerald,
+                                    Icons.Filled.VpnLock,
+                                    contentDescription = "Velto VPN",
+                                    tint = vpnTint,
                                     modifier = Modifier.size(15.dp)
                                 )
-                                Spacer(Modifier.width(6.dp))
+                                Spacer(Modifier.width(5.dp))
                                 Text(
-                                    text = "${uiState.totalTrackersBlocked} trackers blocked",
+                                    text = if (isVpnOn) {
+                                        "${vpnState.selectedCountry.flagEmoji} VPN ON"
+                                    } else {
+                                        "VPN Off"
+                                    },
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = ShieldEmerald,
+                                    color = vpnTint,
                                     fontWeight = FontWeight.Bold
                                 )
                             }
                         }
-                    } else {
-                        Spacer(Modifier.width(1.dp))
+
+                        if (uiState.totalTrackersBlocked > 0) {
+                            Surface(
+                                shape = RoundedCornerShape(20.dp),
+                                color = ShieldEmerald.copy(alpha = 0.14f),
+                                border = androidx.compose.foundation.BorderStroke(
+                                    1.dp,
+                                    ShieldEmerald.copy(alpha = 0.35f)
+                                )
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Filled.Shield,
+                                        contentDescription = "Velto Shield",
+                                        tint = ShieldEmerald,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(
+                                        text = "${uiState.totalTrackersBlocked} blocked",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = ShieldEmerald,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
                     }
 
-                    Surface(
-                        shape = RoundedCornerShape(20.dp),
-                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-                        border = androidx.compose.foundation.BorderStroke(
-                            1.dp,
-                            MaterialTheme.colorScheme.outline
-                        ),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(20.dp))
-                            .clickable { onCycleWallpaper() }
-                            .testTag("start_wallpaper_switcher")
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        if (!uiState.isSignedIn) {
+                            Surface(
+                                shape = RoundedCornerShape(20.dp),
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                                border = androidx.compose.foundation.BorderStroke(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                                ),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(20.dp))
+                                    .clickable { onOpenUrl("velto://auth", "Account Sign In") }
+                                    .testTag("start_signin_chip")
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Filled.AccountCircle,
+                                        contentDescription = "Sign In",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(
+                                        text = "Sign In",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                            border = androidx.compose.foundation.BorderStroke(
+                                1.dp,
+                                MaterialTheme.colorScheme.outline
+                            ),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(20.dp))
+                                .clickable { onCycleWallpaper() }
+                                .testTag("start_wallpaper_switcher")
                         ) {
-                            Icon(
-                                Icons.Filled.Wallpaper,
-                                contentDescription = "Switch wallpaper",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(15.dp)
-                            )
-                            if (isDesktopMode) {
-                                Spacer(Modifier.width(6.dp))
-                                Text("Wallpaper", style = MaterialTheme.typography.labelMedium)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            ) {
+                                Icon(
+                                    Icons.Filled.Wallpaper,
+                                    contentDescription = "Switch wallpaper",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                if (isDesktopMode) {
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Wallpaper", style = MaterialTheme.typography.labelMedium)
+                                }
                             }
                         }
                     }

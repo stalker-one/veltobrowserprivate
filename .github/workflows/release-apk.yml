@@ -78,7 +78,7 @@ jobs:
       - name: Build Velto-Browser APK
         run: |
           chmod +x gradlew
-          ./gradlew :app:assembleDebug -PversionCode=${{ github.run_number }} --no-daemon --stacktrace
+          ./gradlew :app:assembleDebug -PversionCode=${{ github.run_number }} -PversionName=1.1.${{ github.run_number }} --no-daemon --stacktrace
 
       - name: Prepare APK artifact
         run: |

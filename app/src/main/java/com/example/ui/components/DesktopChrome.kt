@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -59,8 +60,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -113,6 +116,20 @@ fun DesktopBrowserShell(
     content: @Composable () -> Unit
 ) {
     var omniboxText by rememberSaveable(activeTab.id, activeTab.url) { mutableStateOf(activeTab.url) }
+
+    val avatarInitials by remember(uiState.userDisplayName) {
+        derivedStateOf {
+            uiState.userDisplayName
+                .split(" ")
+                .filter { it.isNotBlank() }
+                .take(2)
+                .joinToString("") { it.first().uppercase() }
+                .ifBlank { "VB" }
+        }
+    }
+    val pinnedBookmarks by remember(uiState.bookmarks) {
+        derivedStateOf { uiState.bookmarks.take(7) }
+    }
 
     LaunchedEffect(activeTab.url) {
         omniboxText = activeTab.url
@@ -321,12 +338,6 @@ fun DesktopBrowserShell(
                 }
 
                 // Profile avatar
-                val avatarInitials = uiState.userDisplayName
-                    .split(" ")
-                    .filter { it.isNotBlank() }
-                    .take(2)
-                    .joinToString("") { it.first().uppercase() }
-                    .ifBlank { "VB" }
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
@@ -438,9 +449,9 @@ fun DesktopBrowserShell(
         }
 
         // 3. Optional Bookmarks Bar (hidden when empty)
-        if (uiState.settings.showBookmarksBar && uiState.bookmarks.isNotEmpty()) {
+        if (uiState.settings.showBookmarksBar && pinnedBookmarks.isNotEmpty()) {
             DesktopBookmarksBar(
-                bookmarks = uiState.bookmarks.take(7),
+                bookmarks = pinnedBookmarks,
                 onOpenBookmark = onNavigateUrl
             )
         }
@@ -462,6 +473,17 @@ private fun DesktopTabStrip(
     onCloseTab: (String) -> Unit,
     onNewTab: () -> Unit
 ) {
+    val listState = rememberLazyListState()
+    val activeIndex by remember(tabs, activeTabId) {
+        derivedStateOf { tabs.indexOfFirst { it.id == activeTabId } }
+    }
+
+    LaunchedEffect(activeIndex) {
+        if (activeIndex >= 0) {
+            listState.animateScrollToItem(activeIndex)
+        }
+    }
+
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
@@ -480,6 +502,7 @@ private fun DesktopTabStrip(
 
         // Open Tabs Row
         LazyRow(
+            state = listState,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.weight(1f)
@@ -489,7 +512,11 @@ private fun DesktopTabStrip(
                 key = { it.id },
                 contentType = { "desktop_tab" }
             ) { tab ->
-                val isSelected = tab.id == activeTabId
+                val isSelected by remember(activeTabId, tab.id) {
+                    derivedStateOf { tab.id == activeTabId }
+                }
+                val selectAction = remember(tab.id, onSelectTab) { { onSelectTab(tab.id) } }
+                val closeAction = remember(tab.id, onCloseTab) { { onCloseTab(tab.id) } }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
@@ -504,7 +531,7 @@ private fun DesktopTabStrip(
                             color = if (isSelected) MaterialTheme.colorScheme.outline else Color.Transparent,
                             shape = RoundedCornerShape(10.dp)
                         )
-                        .clickable { onSelectTab(tab.id) }
+                        .clickable(onClick = selectAction)
                         .padding(horizontal = 10.dp, vertical = 6.dp)
                         .testTag("desktop_tab_${tab.id}")
                 ) {
@@ -533,7 +560,7 @@ private fun DesktopTabStrip(
                         modifier = Modifier
                             .size(14.dp)
                             .clip(CircleShape)
-                            .clickable { onCloseTab(tab.id) }
+                            .clickable(onClick = closeAction)
                     )
                 }
             }

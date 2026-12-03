@@ -32,9 +32,12 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shield
@@ -42,6 +45,7 @@ import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -53,6 +57,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -62,6 +72,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
+import com.example.model.AppUpdateState
 import com.example.model.FontStyle
 import com.example.model.SearchEngine
 import com.example.model.SettingsSection
@@ -73,6 +84,7 @@ import com.example.ui.theme.ShieldEmerald
 import com.example.ui.theme.WarningAmber
 import com.example.ui.theme.fontFamilyFor
 import com.example.viewmodel.BrowserUiState
+import java.util.Locale
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -92,11 +104,17 @@ fun SettingsScreen(
     onToggleTrackerShield: () -> Unit,
     onToggleHttpsOnly: () -> Unit,
     onSelectSearchEngine: (SearchEngine) -> Unit,
+    onCheckForUpdates: () -> Unit,
+    onDownloadUpdateApk: (url: String, fileName: String) -> Unit,
+    onOpenReleasePage: (String) -> Unit,
     onInspectLocalApk: (Uri) -> Unit,
     onOpenDeviceDownloads: () -> Unit,
     onSignOut: () -> Unit
 ) {
     val settings = uiState.settings
+    val isCheckingUpdates by remember(uiState.appUpdateState) {
+        derivedStateOf { uiState.appUpdateState is AppUpdateState.Checking }
+    }
     val apkPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -426,16 +444,16 @@ fun SettingsScreen(
             if (showAll || selectedSection == SettingsSection.UPDATES) {
                 item(key = "settings_updates") {
                     SettingsGroupCard(
-                        title = "App Updates & Local APK",
+                        title = "App Updates & GitHub Releases",
                         modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth()
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(vertical = 4.dp)
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
                         ) {
                             VeltoCompassLogo(size = 38.dp)
                             Spacer(Modifier.width(12.dp))
-                            Column {
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = "Velto-Browser v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
                                     style = MaterialTheme.typography.titleSmall,
@@ -447,15 +465,152 @@ fun SettingsScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
+                            Button(
+                                onClick = onCheckForUpdates,
+                                enabled = !isCheckingUpdates,
+                                shape = MaterialTheme.shapes.small,
+                                modifier = Modifier.testTag("settings_check_updates_button")
+                            ) {
+                                if (isCheckingUpdates) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.onPrimary
+                                    )
+                                } else {
+                                    Icon(Icons.Filled.Refresh, null, modifier = Modifier.size(17.dp))
+                                }
+                                Spacer(Modifier.width(6.dp))
+                                Text(if (isCheckingUpdates) "Checking..." else "Check Updates")
+                            }
                         }
 
-                        Spacer(Modifier.height(10.dp))
+                        when (val updateState = uiState.appUpdateState) {
+                            is AppUpdateState.Idle -> Unit
+                            is AppUpdateState.Checking -> {
+                                Spacer(Modifier.height(10.dp))
+                                Text(
+                                    text = "Checking latest Velto-Browser APK release on GitHub...",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            is AppUpdateState.Ready -> {
+                                Spacer(Modifier.height(12.dp))
+                                val info = updateState.info
+                                val statusColor = if (info.isUpdateAvailable) MaterialTheme.colorScheme.primary else ShieldEmerald
+                                Surface(
+                                    shape = MaterialTheme.shapes.small,
+                                    color = statusColor.copy(alpha = 0.10f),
+                                    border = androidx.compose.foundation.BorderStroke(1.dp, statusColor.copy(alpha = 0.4f)),
+                                    modifier = Modifier.fillMaxWidth().testTag("settings_update_ready_card")
+                                ) {
+                                    Column(modifier = Modifier.padding(12.dp)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(
+                                                imageVector = if (info.isUpdateAvailable) Icons.Filled.SystemUpdate else Icons.Filled.CheckCircle,
+                                                contentDescription = null,
+                                                tint = statusColor,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                            Spacer(Modifier.width(8.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = if (info.isUpdateAvailable) {
+                                                        "Update Available: ${info.releaseTitle}"
+                                                    } else {
+                                                        "Up to Date (${info.tagName})"
+                                                    },
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = statusColor
+                                                )
+                                                val sizeLabel = info.apkSizeMb?.let {
+                                                    String.format(Locale.US, " · %.1f MB", it)
+                                                }.orEmpty()
+                                                Text(
+                                                    text = "${info.apkFileName}$sizeLabel${if (info.publishedDate.isNotBlank()) " · ${info.publishedDate}" else ""}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+
+                                        if (info.releaseNotes.isNotBlank()) {
+                                            Spacer(Modifier.height(6.dp))
+                                            Text(
+                                                text = info.releaseNotes,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 4
+                                            )
+                                        }
+
+                                        Spacer(Modifier.height(10.dp))
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            if (info.apkDownloadUrl != null) {
+                                                Button(
+                                                    onClick = { onDownloadUpdateApk(info.apkDownloadUrl, info.apkFileName) },
+                                                    shape = MaterialTheme.shapes.small,
+                                                    modifier = Modifier.weight(1f).testTag("settings_download_update_button")
+                                                ) {
+                                                    Icon(Icons.Filled.CloudDownload, null, modifier = Modifier.size(17.dp))
+                                                    Spacer(Modifier.width(6.dp))
+                                                    Text(if (info.isUpdateAvailable) "Download Update" else "Re-download APK")
+                                                }
+                                            }
+                                            OutlinedButton(
+                                                onClick = { onOpenReleasePage(info.releaseHtmlUrl) },
+                                                shape = MaterialTheme.shapes.small,
+                                                modifier = Modifier.weight(1f).testTag("settings_open_release_button")
+                                            ) {
+                                                Icon(Icons.Filled.OpenInBrowser, null, modifier = Modifier.size(17.dp))
+                                                Spacer(Modifier.width(6.dp))
+                                                Text("Open Release")
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            is AppUpdateState.Error -> {
+                                Spacer(Modifier.height(12.dp))
+                                Surface(
+                                    shape = MaterialTheme.shapes.small,
+                                    color = WarningAmber.copy(alpha = 0.12f),
+                                    border = androidx.compose.foundation.BorderStroke(1.dp, WarningAmber.copy(alpha = 0.45f)),
+                                    modifier = Modifier.fillMaxWidth().testTag("settings_update_error_card")
+                                ) {
+                                    Column(modifier = Modifier.padding(12.dp)) {
+                                        Row(verticalAlignment = Alignment.Top) {
+                                            Icon(Icons.Filled.Warning, null, tint = WarningAmber, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(8.dp))
+                                            Text(
+                                                text = updateState.message,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Spacer(Modifier.height(8.dp))
+                                        OutlinedButton(
+                                            onClick = { onOpenReleasePage(updateState.fallbackReleasesUrl) },
+                                            shape = MaterialTheme.shapes.small
+                                        ) {
+                                            Icon(Icons.Filled.OpenInBrowser, null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("Open GitHub Releases in Browser")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Spacer(Modifier.height(12.dp))
                         Text(
-                            text = "Verify and install local APK updates directly from device storage or Downloads without redirecting to GitHub.",
+                            text = "Or verify and install an already-downloaded APK directly from device storage or Downloads:",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Spacer(Modifier.height(12.dp))
+                        Spacer(Modifier.height(10.dp))
 
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),

@@ -5,6 +5,7 @@ import android.os.Bundle
 import androidx.compose.runtime.saveable.SaverScope
 import androidx.test.core.app.ApplicationProvider
 import com.example.browser.BrowserEngineState
+import com.example.browser.LocalApkUpdater
 import com.example.data.BrowserRepository
 import com.example.data.OnlineExtensionCatalog
 import com.example.model.PlatformMode
@@ -39,7 +40,9 @@ class ExampleRobolectricTest {
     )
 
     val engineState = BrowserEngineState()
-    assertEquals(1, engineState.tabs.size)
+    assertEquals(1, engineState.tabCount)
+    assertTrue(engineState.isStartPage)
+    assertFalse(engineState.isTabsPage)
     assertEquals("velto://start", engineState.activeTab.url)
   }
 
@@ -48,9 +51,11 @@ class ExampleRobolectricTest {
     val engineState = BrowserEngineState()
     engineState.createNewTab(url = "velto://incognito", isIncognito = true)
     assertEquals("velto://incognito", engineState.activeTab.url)
+    assertTrue(engineState.isCurrentTabIncognito)
 
     engineState.goHome(httpsOnlyEnabled = true)
     assertEquals("velto://start", engineState.activeTab.url)
+    assertTrue(engineState.isStartPage)
 
     var internalRefreshed = false
     engineState.reloadCurrentTab { internalRefreshed = true }
@@ -72,14 +77,40 @@ class ExampleRobolectricTest {
     assertNotNull(restored)
     restored!!
     assertEquals(PlatformMode.DESKTOP_UI, restored.platformMode)
-    assertEquals(2, restored.tabs.size)
+    assertEquals(2, restored.tabCount)
     assertTrue(restored.activeTab.isIncognito)
     assertEquals("velto://incognito", restored.activeTab.url)
 
     restored.selectTab(restored.tabs.first().id)
     assertFalse(restored.activeTab.isIncognito)
     assertEquals("https://kotlinlang.org", restored.activeTab.url)
-    assertTrue(restored.canCurrentTabGoBack())
+    assertTrue(restored.canGoBack)
+    assertFalse(restored.canGoForward)
     assertEquals(listOf("velto://start"), restored.activeTab.backStack)
+  }
+
+  @Test
+  fun `github release version comparison detects newer build and semver tags`() {
+    assertTrue(
+      LocalApkUpdater.isRemoteVersionNewer(
+        remoteTag = "v1.1.14",
+        currentVersionName = "1.1.0",
+        currentVersionCode = 2
+      )
+    )
+    assertFalse(
+      LocalApkUpdater.isRemoteVersionNewer(
+        remoteTag = "v1.1.2",
+        currentVersionName = "1.1.2",
+        currentVersionCode = 2
+      )
+    )
+    assertTrue(
+      LocalApkUpdater.isRemoteVersionNewer(
+        remoteTag = "v1.2.0",
+        currentVersionName = "1.1.99",
+        currentVersionCode = 99
+      )
+    )
   }
 }

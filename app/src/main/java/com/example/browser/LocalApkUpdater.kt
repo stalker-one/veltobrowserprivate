@@ -8,12 +8,140 @@ import android.net.Uri
 import android.os.Build
 import android.provider.OpenableColumns
 import com.example.BuildConfig
+import com.example.model.AppUpdateInfo
+import com.example.model.AppUpdateState
 import com.example.model.LocalApkInspection
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 
 object LocalApkUpdater {
+
+    const val DEFAULT_GITHUB_OWNER = "stalker-one"
+    const val DEFAULT_GITHUB_REPO = "veltobrowserprivate"
+    const val RELEASES_PAGE_URL =
+        "https://github.com/$DEFAULT_GITHUB_OWNER/$DEFAULT_GITHUB_REPO/releases/latest"
+
+    suspend fun checkGitHubReleaseUpdate(
+        owner: String = DEFAULT_GITHUB_OWNER,
+        repo: String = DEFAULT_GITHUB_REPO
+    ): AppUpdateState = withContext(Dispatchers.IO) {
+        val cleanOwner = owner.trim().ifBlank { DEFAULT_GITHUB_OWNER }
+        val cleanRepo = repo.trim().ifBlank { DEFAULT_GITHUB_REPO }
+        val releasesFallbackUrl = "https://github.com/$cleanOwner/$cleanRepo/releases/latest"
+        val apiUrl = "https://api.github.com/repos/$cleanOwner/$cleanRepo/releases/latest"
+        var connection: HttpURLConnection? = null
+        try {
+            connection = (URL(apiUrl).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 10_000
+                readTimeout = 12_000
+                setRequestProperty("Accept", "application/vnd.github+json")
+                setRequestProperty("User-Agent", "Velto-Browser/${BuildConfig.VERSION_NAME}")
+            }
+
+            val code = connection.responseCode
+            if (code == HttpURLConnection.HTTP_NOT_FOUND || code == HttpURLConnection.HTTP_UNAUTHORIZED || code == HttpURLConnection.HTTP_FORBIDDEN) {
+                return@withContext AppUpdateState.Error(
+                    message = "Repository releases require GitHub sign-in or no public release is published yet. Open the release page inside Velto-Browser to download your APK.",
+                    fallbackReleasesUrl = releasesFallbackUrl
+                )
+            }
+            if (code !in 200..299) {
+                return@withContext AppUpdateState.Error(
+                    message = "GitHub release check returned HTTP $code.",
+                    fallbackReleasesUrl = releasesFallbackUrl
+                )
+            }
+
+            val rawJson = connection.inputStream.bufferedReader().use { it.readText() }
+            val json = JSONObject(rawJson)
+            val tagName = json.optString("tag_name", "").ifBlank { "v${BuildConfig.VERSION_NAME}" }
+            val releaseTitle = json.optString("name", "").ifBlank { "Velto-Browser $tagName" }
+            val releaseNotes = json.optString("body", "")
+                .ifBlank { "Latest automated Android APK build for Velto-Browser." }
+                .trim()
+            val publishedAt = json.optString("published_at", "").take(10)
+            val htmlUrl = json.optString("html_url", releasesFallbackUrl)
+
+            val assets = json.optJSONArray("assets") ?: JSONArray()
+            var apkUrl: String? = null
+            var apkName = "Velto-Browser-$tagName.apk"
+            var apkSizeMb: Float? = null
+
+            for (i in 0 until assets.length()) {
+                val asset = assets.optJSONObject(i) ?: continue
+                val assetName = asset.optString("name", "")
+                if (assetName.endsWith(".apk", ignoreCase = true)) {
+                    apkUrl = asset.optString("browser_download_url", "").takeIf { it.isNotBlank() }
+                    apkName = assetName
+                    val bytes = asset.optLong("size", 0L)
+                    if (bytes > 0L) {
+                        apkSizeMb = bytes / (1024f * 1024f)
+                    }
+                    break
+                }
+            }
+
+            val isNewer = isRemoteVersionNewer(
+                remoteTag = tagName,
+                currentVersionName = BuildConfig.VERSION_NAME,
+                currentVersionCode = BuildConfig.VERSION_CODE
+            )
+
+            AppUpdateState.Ready(
+                AppUpdateInfo(
+                    tagName = tagName,
+                    releaseTitle = releaseTitle,
+                    releaseNotes = releaseNotes,
+                    publishedDate = publishedAt,
+                    releaseHtmlUrl = htmlUrl,
+                    apkDownloadUrl = apkUrl,
+                    apkFileName = apkName,
+                    apkSizeMb = apkSizeMb,
+                    isUpdateAvailable = isNewer
+                )
+            )
+        } catch (e: Exception) {
+            AppUpdateState.Error(
+                message = e.localizedMessage ?: "Unable to connect to GitHub Releases.",
+                fallbackReleasesUrl = releasesFallbackUrl
+            )
+        } finally {
+            connection?.disconnect()
+        }
+    }
+
+    internal fun isRemoteVersionNewer(
+        remoteTag: String,
+        currentVersionName: String,
+        currentVersionCode: Int
+    ): Boolean {
+        val remoteNums = remoteTag.removePrefix("v").removePrefix("V")
+            .split(Regex("[^0-9]+"))
+            .mapNotNull { it.toIntOrNull() }
+        val localNums = currentVersionName.removePrefix("v").removePrefix("V")
+            .split(Regex("[^0-9]+"))
+            .mapNotNull { it.toIntOrNull() }
+
+        if (remoteNums.size >= 3 && remoteNums[0] == 1 && remoteNums[1] == 1) {
+            val remoteBuild = remoteNums[2]
+            if (remoteBuild > currentVersionCode) return true
+        }
+
+        val maxLen = maxOf(remoteNums.size, localNums.size)
+        for (i in 0 until maxLen) {
+            val r = remoteNums.getOrElse(i) { 0 }
+            val l = localNums.getOrElse(i) { 0 }
+            if (r > l) return true
+            if (r < l) return false
+        }
+        return false
+    }
 
     suspend fun inspectLocalApk(context: Context, uri: Uri): LocalApkInspection =
         withContext(Dispatchers.IO) {

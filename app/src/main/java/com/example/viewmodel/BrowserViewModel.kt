@@ -14,6 +14,7 @@ import com.example.data.BrowserRepository
 import com.example.data.OnlineExtensionCatalog
 import com.example.firebase.signOutGoogle
 import com.example.model.AiUiState
+import com.example.model.AppUpdateState
 import com.example.model.BookmarkItem
 import com.example.model.BrowserSettings
 import com.example.model.DownloadItem
@@ -65,6 +66,7 @@ data class BrowserUiState(
     val onlineExtensionError: String? = null,
     val totalTrackersBlocked: Int = 0,
     val localApkInspection: LocalApkInspection? = null,
+    val appUpdateState: AppUpdateState = AppUpdateState.Idle,
     val showAiSheet: Boolean = false,
     val aiPromptLabel: String = "",
     val aiUiState: AiUiState = AiUiState.Idle,
@@ -130,6 +132,7 @@ class BrowserViewModel(
     private var toastJob: Job? = null
     private var aiJob: Job? = null
     private var onlineSearchJob: Job? = null
+    private var updateCheckJob: Job? = null
 
     private val _uiState = MutableStateFlow(
         BrowserUiState(
@@ -566,7 +569,28 @@ class BrowserViewModel(
         }
     }
 
-    // --- Local APK Updater ---
+    // --- In-App GitHub Release Update Checker & Local APK Updater ---
+
+    fun checkForAppUpdates(
+        owner: String = LocalApkUpdater.DEFAULT_GITHUB_OWNER,
+        repo: String = LocalApkUpdater.DEFAULT_GITHUB_REPO
+    ) {
+        updateCheckJob?.cancel()
+        _uiState.update { it.copy(appUpdateState = AppUpdateState.Checking) }
+        updateCheckJob = viewModelScope.launch {
+            val result = LocalApkUpdater.checkGitHubReleaseUpdate(owner = owner, repo = repo)
+            _uiState.update { it.copy(appUpdateState = result) }
+        }
+    }
+
+    fun downloadUpdateApk(apkUrl: String, fileName: String) {
+        enqueueRealDownload(
+            url = apkUrl,
+            fileName = fileName.ifBlank { "Velto-Browser-Update.apk" },
+            mimeType = "application/vnd.android.package-archive"
+        )
+        showToast("Downloading $fileName to Downloads. Tap notification or Install from Downloads once complete.")
+    }
 
     fun inspectLocalApk(uri: Uri) {
         viewModelScope.launch {

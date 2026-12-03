@@ -42,8 +42,14 @@ fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
     awaitClose { removeAuthStateListener(listener) }
 }
 
+private fun resolveWebClientId(context: Context): String? {
+    val resId = context.resources.getIdentifier("default_web_client_id", "string", context.packageName)
+    if (resId == 0) return null
+    return context.getString(resId).takeIf { it.isNotBlank() }
+}
+
 suspend fun attemptAutoSignIn(context: Context): AuthResult {
-    val webClientId = context.getString(R.string.default_web_client_id)
+    val webClientId = resolveWebClientId(context) ?: return AuthResult.Cancelled
     val googleIdOption = GetGoogleIdOption.Builder()
         .setFilterByAuthorizedAccounts(true)
         .setServerClientId(webClientId)
@@ -58,7 +64,8 @@ suspend fun attemptAutoSignIn(context: Context): AuthResult {
 }
 
 suspend fun onGoogleSignInClicked(context: Context): AuthResult {
-    val webClientId = context.getString(R.string.default_web_client_id)
+    val webClientId = resolveWebClientId(context)
+        ?: return AuthResult.Error("Google Sign-In is not configured for this build (missing google-services.json).")
     val signInOption = GetSignInWithGoogleOption.Builder(webClientId)
         .build()
 

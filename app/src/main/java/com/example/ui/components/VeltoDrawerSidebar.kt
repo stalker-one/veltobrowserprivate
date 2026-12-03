@@ -46,6 +46,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -82,22 +84,30 @@ fun VeltoSidebarDrawerContent(
     onToggleDarkMode: () -> Unit,
     onToggleBottomAddressBar: () -> Unit
 ) {
-    val pages = remember(tabCount, uiState.bookmarks.size, uiState.activeDownloadCount, uiState.enabledExtensionCount) {
-        listOf(
-            DrawerPageEntry("Start Page", "velto://start", Icons.Filled.Home),
-            DrawerPageEntry("Tabs Switcher", "velto://tabs", Icons.Filled.Tab, "$tabCount"),
-            DrawerPageEntry("Incognito Mode", "velto://incognito", Icons.Outlined.VisibilityOff),
-            DrawerPageEntry("Bookmarks", "velto://bookmarks", Icons.Filled.Bookmark, "${uiState.bookmarks.size}"),
-            DrawerPageEntry("History", "velto://history", Icons.Outlined.History),
-            DrawerPageEntry(
-                "Downloads",
-                "velto://downloads",
-                Icons.Filled.Download,
-                if (uiState.activeDownloadCount > 0) "${uiState.activeDownloadCount} active" else null
-            ),
-            DrawerPageEntry("Extensions", "velto://extensions", Icons.Filled.Extension, "${uiState.enabledExtensionCount}"),
-            DrawerPageEntry("Settings & Themes", "velto://settings", Icons.Filled.Settings)
-        )
+    val bookmarkCount = uiState.bookmarks.size
+    val activeDownloadCount = uiState.activeDownloadCount
+    val enabledExtensionCount = uiState.enabledExtensionCount
+    val pages by remember(tabCount, bookmarkCount, activeDownloadCount, enabledExtensionCount) {
+        derivedStateOf {
+            listOf(
+                DrawerPageEntry("Start Page", "velto://start", Icons.Filled.Home),
+                DrawerPageEntry("Tabs Switcher", "velto://tabs", Icons.Filled.Tab, "$tabCount"),
+                DrawerPageEntry("Incognito Mode", "velto://incognito", Icons.Outlined.VisibilityOff),
+                DrawerPageEntry("Bookmarks", "velto://bookmarks", Icons.Filled.Bookmark, "$bookmarkCount"),
+                DrawerPageEntry("History", "velto://history", Icons.Outlined.History),
+                DrawerPageEntry(
+                    "Downloads",
+                    "velto://downloads",
+                    Icons.Filled.Download,
+                    if (activeDownloadCount > 0) "$activeDownloadCount active" else null
+                ),
+                DrawerPageEntry("Extensions", "velto://extensions", Icons.Filled.Extension, "$enabledExtensionCount"),
+                DrawerPageEntry("Settings & Themes", "velto://settings", Icons.Filled.Settings)
+            )
+        }
+    }
+    val userInitials by remember(uiState.userDisplayName) {
+        derivedStateOf { uiState.userDisplayName.take(2).uppercase().ifBlank { "VB" } }
     }
 
     ModalDrawerSheet(
@@ -188,7 +198,7 @@ fun VeltoSidebarDrawerContent(
                                 .background(MaterialTheme.colorScheme.primary)
                         ) {
                             Text(
-                                text = uiState.userDisplayName.take(2).uppercase(),
+                                text = userInitials,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = Color.White,
                                 fontWeight = FontWeight.Bold

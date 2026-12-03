@@ -82,6 +82,9 @@ class BrowserEngineState(
     var refreshNonce by mutableIntStateOf(0)
         private set
 
+    var webNavigationRevision by mutableIntStateOf(0)
+        private set
+
     private val _tabLoadProgress = mutableStateMapOf<String, Int>()
     private val _savedWebBundles = mutableMapOf<String, Bundle>().apply {
         putAll(initialWebBundles)
@@ -93,6 +96,32 @@ class BrowserEngineState(
 
     val currentPage: VeltoPage by derivedStateOf {
         VeltoPage.fromUrl(activeTab.url, activeTab.title)
+    }
+
+    val tabCount: Int by derivedStateOf { tabs.size }
+
+    val isCurrentTabIncognito: Boolean by derivedStateOf {
+        activeTab.isIncognito || currentPage is VeltoPage.Incognito
+    }
+
+    val isStartPage: Boolean by derivedStateOf { currentPage is VeltoPage.Start }
+
+    val isTabsPage: Boolean by derivedStateOf { currentPage is VeltoPage.Tabs }
+
+    val canGoBack: Boolean by derivedStateOf {
+        @Suppress("UNUSED_EXPRESSION")
+        webNavigationRevision
+        val current = activeTab
+        current.backStack.isNotEmpty() ||
+            (current.url.startsWith("http") && WebViewPool.canGoBack(current.id))
+    }
+
+    val canGoForward: Boolean by derivedStateOf {
+        @Suppress("UNUSED_EXPRESSION")
+        webNavigationRevision
+        val current = activeTab
+        current.forwardStack.isNotEmpty() ||
+            (current.url.startsWith("http") && WebViewPool.canGoForward(current.id))
     }
 
     fun progressForTab(tabId: String): Int = _tabLoadProgress[tabId] ?: 100
@@ -223,6 +252,7 @@ class BrowserEngineState(
         if (!current.isIncognito && page is VeltoPage.Web) {
             onRecordHistory(page.title, page.url)
         }
+        webNavigationRevision++
     }
 
     fun updateActiveWebMetadata(
@@ -241,6 +271,7 @@ class BrowserEngineState(
         val nextTitle = title?.takeIf { it.isNotBlank() } ?: target.title
         val nextUrl = currentUrl?.takeIf { it.startsWith("http") } ?: target.url
         if (target.title == nextTitle && target.isLoading == isLoading && target.url == nextUrl) {
+            if (!isLoading) webNavigationRevision++
             return
         }
 
@@ -253,6 +284,7 @@ class BrowserEngineState(
                 )
             } else tab
         }
+        webNavigationRevision++
     }
 
     fun incrementTabTrackerBlocked(tabId: String) {
@@ -265,6 +297,7 @@ class BrowserEngineState(
     fun goBack(): Boolean {
         val current = activeTab
         if (current.url.startsWith("http") && WebViewPool.goBack(current.id)) {
+            webNavigationRevision++
             return true
         }
         if (current.backStack.isEmpty()) return false
@@ -285,12 +318,14 @@ class BrowserEngineState(
                 )
             } else tab
         }
+        webNavigationRevision++
         return true
     }
 
     fun goForward(): Boolean {
         val current = activeTab
         if (current.url.startsWith("http") && WebViewPool.goForward(current.id)) {
+            webNavigationRevision++
             return true
         }
         if (current.forwardStack.isEmpty()) return false
@@ -311,20 +346,13 @@ class BrowserEngineState(
                 )
             } else tab
         }
+        webNavigationRevision++
         return true
     }
 
-    fun canCurrentTabGoBack(): Boolean {
-        val current = activeTab
-        return current.backStack.isNotEmpty() ||
-            (current.url.startsWith("http") && WebViewPool.canGoBack(current.id))
-    }
+    fun canCurrentTabGoBack(): Boolean = canGoBack
 
-    fun canCurrentTabGoForward(): Boolean {
-        val current = activeTab
-        return current.forwardStack.isNotEmpty() ||
-            (current.url.startsWith("http") && WebViewPool.canGoForward(current.id))
-    }
+    fun canCurrentTabGoForward(): Boolean = canGoForward
 
     fun reloadCurrentTab(onInternalPageRefresh: (VeltoPage) -> Unit = {}) {
         val current = activeTab

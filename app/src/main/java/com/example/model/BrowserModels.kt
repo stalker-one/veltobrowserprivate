@@ -219,6 +219,26 @@ data class LocalApkInspection(
     val statusMessage: String
 )
 
+@Immutable
+data class AppUpdateInfo(
+    val tagName: String,
+    val releaseTitle: String,
+    val releaseNotes: String,
+    val publishedDate: String,
+    val releaseHtmlUrl: String,
+    val apkDownloadUrl: String?,
+    val apkFileName: String,
+    val apkSizeMb: Float?,
+    val isUpdateAvailable: Boolean
+)
+
+sealed interface AppUpdateState {
+    data object Idle : AppUpdateState
+    data object Checking : AppUpdateState
+    data class Ready(val info: AppUpdateInfo) : AppUpdateState
+    data class Error(val message: String, val fallbackReleasesUrl: String) : AppUpdateState
+}
+
 sealed interface AiUiState {
     data object Idle : AiUiState
     data object Loading : AiUiState

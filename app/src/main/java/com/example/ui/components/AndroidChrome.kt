@@ -66,6 +66,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -126,6 +127,12 @@ fun AndroidBrowserShell(
     val context = LocalContext.current
     val isBottomAddress = uiState.settings.isBottomAddressBar
     var autoStartVoice by rememberSaveable { mutableStateOf(false) }
+    val isStartPage by remember(activeTab.url) {
+        derivedStateOf { activeTab.url.equals("velto://start", ignoreCase = true) }
+    }
+    val isTabsPage by remember(activeTab.url) {
+        derivedStateOf { activeTab.url.equals("velto://tabs", ignoreCase = true) }
+    }
 
     Box(
         modifier = Modifier
@@ -198,13 +205,13 @@ fun AndroidBrowserShell(
                 canGoForward = canGoForward,
                 tabCount = tabCount,
                 isIncognito = activeTab.isIncognito,
-                isStartPage = activeTab.url == "velto://start",
-                isTabsPage = activeTab.url == "velto://tabs",
+                isStartPage = isStartPage,
+                isTabsPage = isTabsPage,
                 onBack = onBack,
                 onForward = onForward,
                 onHome = onHome,
-                onOpenTabs = { onNavigateUrl("velto://tabs") },
-                onOpenMenu = { onOpenBottomMenu(true) }
+                onOpenTabs = remember(onNavigateUrl) { { onNavigateUrl("velto://tabs") } },
+                onOpenMenu = remember(onOpenBottomMenu) { { onOpenBottomMenu(true) } }
             )
         }
 
@@ -624,17 +631,19 @@ private fun TapToSearchOverlay(
         }
     }
 
-    val matchingItems = remember(query, uiState.bookmarks, uiState.history) {
-        if (query.isBlank()) {
-            uiState.bookmarks.take(4).map { it.title to it.url }
-        } else {
-            (uiState.bookmarks.map { it.title to it.url } + uiState.history.map { it.title to it.url })
-                .distinctBy { it.second }
-                .filter {
-                    it.first.contains(query, ignoreCase = true) ||
-                        it.second.contains(query, ignoreCase = true)
-                }
-                .take(8)
+    val matchingItems by remember(uiState.bookmarks, uiState.history) {
+        derivedStateOf {
+            if (query.isBlank()) {
+                uiState.bookmarks.take(4).map { it.title to it.url }
+            } else {
+                (uiState.bookmarks.map { it.title to it.url } + uiState.history.map { it.title to it.url })
+                    .distinctBy { it.second }
+                    .filter {
+                        it.first.contains(query, ignoreCase = true) ||
+                            it.second.contains(query, ignoreCase = true)
+                    }
+                    .take(8)
+            }
         }
     }
 

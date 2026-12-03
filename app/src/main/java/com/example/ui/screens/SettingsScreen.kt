@@ -110,8 +110,6 @@ fun SettingsScreen(
     onInspectLocalApk: (Uri) -> Unit,
     onOpenDeviceDownloads: () -> Unit,
     onOpenAuth: () -> Unit,
-    onResendVerificationMail: () -> Unit,
-    onRefreshEmailVerification: () -> Unit,
     onSignOut: () -> Unit
 ) {
     val settings = uiState.settings
@@ -777,42 +775,9 @@ fun SettingsScreen(
                             ) {
                                 Icon(Icons.Filled.AccountCircle, null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(8.dp))
-                                Text("Sign In with Google or Email")
+                                Text("Sign In with Google")
                             }
                         } else {
-                            if (!uiState.isEmailVerified && uiState.userEmail.contains("@")) {
-                                Spacer(Modifier.height(12.dp))
-                                Surface(
-                                    shape = MaterialTheme.shapes.small,
-                                    color = WarningAmber.copy(alpha = 0.12f),
-                                    border = androidx.compose.foundation.BorderStroke(1.dp, WarningAmber.copy(alpha = 0.4f)),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Column(modifier = Modifier.padding(12.dp)) {
-                                        Text(
-                                            text = "Email verification pending — open the link sent to ${uiState.userEmail}.",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = WarningAmber
-                                        )
-                                        Spacer(Modifier.height(8.dp))
-                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            OutlinedButton(
-                                                onClick = onResendVerificationMail,
-                                                shape = MaterialTheme.shapes.small
-                                            ) {
-                                                Text("Resend Mail")
-                                            }
-                                            Button(
-                                                onClick = onRefreshEmailVerification,
-                                                shape = MaterialTheme.shapes.small
-                                            ) {
-                                                Text("Refresh Status")
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
                             Spacer(Modifier.height(14.dp))
                             OutlinedButton(
                                 onClick = onSignOut,

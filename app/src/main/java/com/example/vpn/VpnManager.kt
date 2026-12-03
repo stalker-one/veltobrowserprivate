@@ -159,55 +159,71 @@ object VpnManager {
             proxyHost.isNotBlank() && proxyPort in 1..65535
 
         val info = withContext(Dispatchers.IO) {
-            try {
-                val url = URL("https://ipwho.is/")
-                val conn = if (useProxy) {
-                    val proxy = Proxy(Proxy.Type.HTTP, InetSocketAddress(proxyHost, proxyPort))
-                    url.openConnection(proxy) as HttpURLConnection
-                } else {
-                    url.openConnection() as HttpURLConnection
-                }
-                conn.connectTimeout = 6_000
-                conn.readTimeout = 6_000
-                conn.setRequestProperty("Accept", "application/json")
-                conn.setRequestProperty("User-Agent", "VeltoBrowser/1.1")
-                val body = conn.inputStream.bufferedReader().use { it.readText() }
-                val json = JSONObject(body)
-                if (json.optBoolean("success", true)) {
-                    LiveIpInfo(
-                        ipAddress = json.optString("ip", "Unknown"),
-                        country = json.optString("country", "Unknown"),
-                        city = json.optString("city", ""),
-                        isp = json.optJSONObject("connection")?.optString("isp", "").orEmpty(),
-                        isLoading = false
-                    )
-                } else {
-                    LiveIpInfo(
-                        ipAddress = "Unavailable",
-                        country = "",
-                        city = "",
-                        isp = "",
-                        isLoading = false,
-                        errorMessage = json.optString("message", "Could not look up public IP.")
-                    )
-                }
-            } catch (e: Exception) {
-                LiveIpInfo(
+            val proxy = if (useProxy) {
+                Proxy(Proxy.Type.HTTP, InetSocketAddress(proxyHost, proxyPort))
+            } else null
+
+            fetchIpFromEndpoint("https://ipwho.is/", proxy)
+                ?: fetchIpFromEndpoint("https://ipapi.co/json/", proxy)
+                ?: fetchIpFromIpify(proxy)
+                ?: LiveIpInfo(
                     ipAddress = snapshot.liveIpInfo?.ipAddress ?: "Offline",
                     country = snapshot.liveIpInfo?.country ?: "",
                     city = snapshot.liveIpInfo?.city ?: "",
                     isp = snapshot.liveIpInfo?.isp ?: "",
                     isLoading = false,
                     errorMessage = if (useProxy) {
-                        "Gateway $proxyHost:$proxyPort did not respond. Try another relay or clear gateway."
+                        "Gateway $proxyHost:$proxyPort did not respond. Tap Clear or find another relay."
                     } else {
-                        e.localizedMessage ?: "Unable to fetch live IP right now."
+                        "Unable to reach IP lookup service. Check your internet connection."
                     }
                 )
-            }
         }
 
         _state.update { it.copy(liveIpInfo = info) }
+    }
+
+    private fun fetchIpFromEndpoint(endpoint: String, proxy: Proxy?): LiveIpInfo? {
+        return try {
+            val url = URL(endpoint)
+            val conn = (if (proxy != null) url.openConnection(proxy) else url.openConnection()) as HttpURLConnection
+            conn.connectTimeout = 5_000
+            conn.readTimeout = 5_000
+            conn.setRequestProperty("Accept", "application/json")
+            conn.setRequestProperty("User-Agent", "VeltoBrowser/1.1")
+            if (conn.responseCode !in 200..299) return null
+            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            val json = JSONObject(body)
+            if (json.has("success") && !json.optBoolean("success", true)) return null
+            val ip = json.optString("ip", "").trim()
+            if (ip.isBlank()) return null
+            LiveIpInfo(
+                ipAddress = ip,
+                country = json.optString("country_name", json.optString("country", "")),
+                city = json.optString("city", ""),
+                isp = json.optJSONObject("connection")?.optString("isp", "")
+                    ?: json.optString("org", ""),
+                isLoading = false
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun fetchIpFromIpify(proxy: Proxy?): LiveIpInfo? {
+        return try {
+            val url = URL("https://api.ipify.org?format=json")
+            val conn = (if (proxy != null) url.openConnection(proxy) else url.openConnection()) as HttpURLConnection
+            conn.connectTimeout = 5_000
+            conn.readTimeout = 5_000
+            conn.setRequestProperty("User-Agent", "VeltoBrowser/1.1")
+            if (conn.responseCode !in 200..299) return null
+            val ip = JSONObject(conn.inputStream.bufferedReader().use { it.readText() }).optString("ip", "").trim()
+            if (ip.isBlank()) return null
+            LiveIpInfo(ipAddress = ip, country = "Public IP", city = "", isp = "", isLoading = false)
+        } catch (_: Exception) {
+            null
+        }
     }
 
     suspend fun findLiveCountryRelay(country: VpnCountryServer): String {
@@ -220,38 +236,40 @@ object VpnManager {
         }
 
         val found: Pair<String, Int>? = withContext(Dispatchers.IO) {
+            val candidates = mutableListOf<Pair<String, Int>>()
             try {
                 val apiUrl =
                     "https://api.proxyscrape.com/v2/?request=displayproxies&protocol=http&timeout=3000&country=${country.code}&ssl=yes&anonymity=elite"
                 val conn = (URL(apiUrl).openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 6_000
-                    readTimeout = 6_000
+                    connectTimeout = 5_000
+                    readTimeout = 5_000
                     setRequestProperty("User-Agent", "VeltoBrowser/1.1")
                 }
-                val lines = conn.inputStream.bufferedReader().use { it.readLines() }
+                conn.inputStream.bufferedReader().use { it.readLines() }
                     .map { it.trim() }
                     .filter { it.contains(":") }
                     .take(12)
-
-                var reachable: Pair<String, Int>? = null
-                for (line in lines) {
-                    val parts = line.split(":")
-                    val host = parts.getOrNull(0)?.trim().orEmpty()
-                    val port = parts.getOrNull(1)?.trim()?.toIntOrNull() ?: continue
-                    if (host.isNotBlank() && port in 1..65535 && isTcpReachable(host, port)) {
-                        reachable = host to port
-                        break
+                    .forEach { line ->
+                        val parts = line.split(":")
+                        val host = parts.getOrNull(0)?.trim().orEmpty()
+                        val port = parts.getOrNull(1)?.trim()?.toIntOrNull()
+                        if (host.isNotBlank() && port != null && port in 1..65535) {
+                            candidates.add(host to port)
+                        }
                     }
-                }
-                reachable
             } catch (_: Exception) {
-                null
+            }
+
+            candidates.firstOrNull { (host, port) ->
+                isTcpReachable(host, port) && fetchIpFromIpify(
+                    Proxy(Proxy.Type.HTTP, InetSocketAddress(host, port))
+                ) != null
             }
         }
 
         return if (found != null) {
             val (host, port) = found
-            val message = "Found reachable ${country.countryName} gateway: $host:$port"
+            val message = "Verified ${country.countryName} gateway: $host:$port"
             _state.update {
                 it.copy(
                     isFetchingRelay = false,
@@ -262,7 +280,7 @@ object VpnManager {
             }
             message
         } else {
-            val message = "No public ${country.countryName} proxy relay responded. You can still connect using Velto Shield DNS or enter a custom gateway."
+            val message = "No public ${country.countryName} relay responded right now. Connected tunnel uses fast Country DNS, or enter a custom proxy gateway."
             _state.update {
                 it.copy(
                     isFetchingRelay = false,
@@ -276,7 +294,7 @@ object VpnManager {
     private fun isTcpReachable(host: String, port: Int): Boolean {
         return try {
             Socket().use { socket ->
-                socket.connect(InetSocketAddress(host, port), 1_600)
+                socket.connect(InetSocketAddress(host, port), 1_400)
             }
             true
         } catch (_: Exception) {

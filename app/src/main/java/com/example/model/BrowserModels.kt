@@ -143,7 +143,9 @@ data class DownloadItem(
     val totalMb: Float,
     val downloadedMb: Float,
     val status: DownloadStatus,
-    val fileType: String
+    val fileType: String,
+    val speedLabel: String = "",
+    val localFilePath: String? = null
 ) {
     val progress: Float
         get() = if (totalMb <= 0f) 0f else (downloadedMb / totalMb).coerceIn(0f, 1f)

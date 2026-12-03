@@ -46,7 +46,6 @@ import com.example.ui.components.DesktopBrowserShell
 import com.example.ui.components.QrScannerDialog
 import com.example.ui.components.VeltoAiSheet
 import com.example.ui.components.VeltoSidebarDrawerContent
-import com.example.ui.components.VeltoStartupSplashOverlay
 import com.example.ui.components.VeltoToastBanner
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.BookmarksScreen
@@ -67,7 +66,6 @@ import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -75,7 +73,6 @@ import kotlinx.coroutines.withTimeoutOrNull
 @Composable
 fun VeltoBrowserApp() {
     val context = LocalContext.current
-    var showSplash by rememberSaveable { mutableStateOf(true) }
 
     val isFirebaseReady = remember(context) {
         runCatching {
@@ -94,9 +91,8 @@ fun VeltoBrowserApp() {
     }
     val currentUser by authFlow.collectAsStateWithLifecycle(initialValue = authInstance?.currentUser)
 
-    // Non-blocking silent background auto-sign-in and WebView warmup so browser content shows immediately
+    // Instant non-blocking WebView warmup & silent background Google sign-in check
     LaunchedEffect(authInstance) {
-        delay(180L)
         WebViewPool.warmUp(context)
         if (authInstance != null && authInstance.currentUser == null) {
             withTimeoutOrNull(4_000L) {
@@ -132,19 +128,13 @@ fun VeltoBrowserApp() {
                             userId = user?.uid ?: "local_device",
                             userDisplayName = user?.displayName ?: user?.email?.substringBefore("@") ?: "Velto User",
                             userEmail = user?.email ?: "Local Mode (Sign in to sync)",
-                            isSignedIn = user != null,
-                            initialEmailVerified = user?.isEmailVerified == true
+                            isSignedIn = user != null
                         )
                     }
                 }
             )
             AuthenticatedVeltoBrowser(viewModel = viewModel)
         }
-
-        VeltoStartupSplashOverlay(
-            visible = showSplash,
-            onFinished = { showSplash = false }
-        )
     }
 }
 
@@ -265,7 +255,7 @@ private fun AuthenticatedVeltoBrowser(
     ) {
         ModalNavigationDrawer(
             drawerState = drawerState,
-            gesturesEnabled = !engineState.showSearchOverlay,
+            gesturesEnabled = false,
             drawerContent = {
                 VeltoSidebarDrawerContent(
                     activeUrl = activeTab.url,
@@ -581,7 +571,10 @@ private fun VeltoPageViewport(
                     uiState = uiState,
                     selectedFilter = engineState.downloadFilter,
                     onSelectFilter = engineState::updateDownloadFilter,
+                    onTogglePauseResume = viewModel::togglePauseResumeDownload,
+                    onOpenDownload = viewModel::openDownloadedFile,
                     onDeleteDownload = viewModel::deleteDownload,
+                    onStartUrlDownload = viewModel::startDirectUrlDownload,
                     onOpenSystemDownloads = viewModel::openDeviceDownloadsToInstallApk
                 )
             }
@@ -603,7 +596,6 @@ private fun VeltoPageViewport(
                 )
             }
             is VeltoPage.Settings -> {
-                val ctx = LocalContext.current
                 SettingsScreen(
                     uiState = uiState,
                     isDesktopMode = isDesktopMode,
@@ -626,8 +618,6 @@ private fun VeltoPageViewport(
                     onInspectLocalApk = viewModel::inspectLocalApk,
                     onOpenDeviceDownloads = viewModel::openDeviceDownloadsToInstallApk,
                     onOpenAuth = { navigateUrl("velto://auth", "Account Sign In") },
-                    onResendVerificationMail = { viewModel.resendVerificationMail(ctx) },
-                    onRefreshEmailVerification = { viewModel.refreshEmailVerification(ctx) },
                     onSignOut = onSignOut
                 )
             }

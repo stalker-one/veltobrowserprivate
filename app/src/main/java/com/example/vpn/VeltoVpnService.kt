@@ -71,11 +71,10 @@ class VeltoVpnService : VpnService() {
                 .setSession("Velto VPN · $countryName")
                 .setMtu(1500)
                 .addAddress("10.8.0.2", 32)
+                .addRoute("10.8.0.0", 24)
                 .addDnsServer(dnsPrimary)
                 .addDnsServer(dnsSecondary)
-                // Route country DNS lookups through the VPN tunnel without blackholing general TCP traffic
-                .addRoute(dnsPrimary, 32)
-                .addRoute(dnsSecondary, 32)
+                .allowBypass()
 
             var hasValidProxy = false
             if (proxyHost.isNotBlank() && proxyPort in 1..65535 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -89,6 +88,9 @@ class VeltoVpnService : VpnService() {
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 builder.setMetered(false)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1) {
+                builder.setUnderlyingNetworks(null)
             }
 
             val descriptor = builder.establish()

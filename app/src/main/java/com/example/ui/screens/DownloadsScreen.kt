@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -17,29 +18,45 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -58,9 +75,15 @@ fun DownloadsScreen(
     uiState: BrowserUiState,
     selectedFilter: DownloadFilter,
     onSelectFilter: (DownloadFilter) -> Unit,
+    onTogglePauseResume: (String) -> Unit,
+    onOpenDownload: (String) -> Unit,
     onDeleteDownload: (String) -> Unit,
+    onStartUrlDownload: (String) -> Unit,
     onOpenSystemDownloads: () -> Unit
 ) {
+    var showUrlDialog by rememberSaveable { mutableStateOf(false) }
+    var directUrl by rememberSaveable { mutableStateOf("") }
+
     val filtered = remember(uiState.downloads, selectedFilter) {
         when (selectedFilter) {
             DownloadFilter.ALL -> uiState.downloads
@@ -95,26 +118,51 @@ fun DownloadsScreen(
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Bold
                     )
-                    Text(
-                        text = if (uiState.activeDownloadCount > 0) {
-                            "${uiState.activeDownloadCount} active via Android DownloadManager"
-                        } else {
-                            "Managed by Android system DownloadManager"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            Icons.Filled.Speed,
+                            contentDescription = null,
+                            tint = VeltoBlue,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = if (uiState.activeDownloadCount > 0) {
+                                "${uiState.activeDownloadCount} active · 4-stream turbo · Tap to pause"
+                            } else {
+                                "4-stream turbo downloader · Tap card to pause/resume"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
 
-                Button(
-                    onClick = onOpenSystemDownloads,
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = VeltoBlue),
-                    modifier = Modifier.testTag("downloads_open_system_button")
-                ) {
-                    Icon(Icons.Filled.FolderOpen, null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("System Downloads")
+                Spacer(Modifier.width(8.dp))
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = { showUrlDialog = true },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.testTag("downloads_add_url_button")
+                    ) {
+                        Icon(Icons.Filled.Add, null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("URL")
+                    }
+
+                    Button(
+                        onClick = onOpenSystemDownloads,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = VeltoBlue),
+                        modifier = Modifier.testTag("downloads_open_system_button")
+                    ) {
+                        Icon(Icons.Filled.FolderOpen, null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Files")
+                    }
                 }
             }
 
@@ -160,7 +208,7 @@ fun DownloadsScreen(
                         )
                         Spacer(Modifier.height(10.dp))
                         Text(
-                            text = "No downloads yet. Files downloaded from websites appear here.",
+                            text = "No downloads yet. Downloads use 4 parallel streams and support tap-to-pause and tap-to-resume.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center
@@ -176,7 +224,14 @@ fun DownloadsScreen(
                     items(filtered, key = { it.id }, contentType = { "download_card" }) { item ->
                         DownloadCard(
                             item = item,
-                            onOpenSystemDownloads = onOpenSystemDownloads,
+                            onCardClick = {
+                                if (item.status == DownloadStatus.COMPLETED) {
+                                    onOpenDownload(item.id)
+                                } else {
+                                    onTogglePauseResume(item.id)
+                                }
+                            },
+                            onTogglePauseResume = { onTogglePauseResume(item.id) },
                             onDelete = { onDeleteDownload(item.id) }
                         )
                     }
@@ -184,12 +239,68 @@ fun DownloadsScreen(
             }
         }
     }
+
+    if (showUrlDialog) {
+        AlertDialog(
+            onDismissRequest = { showUrlDialog = false },
+            title = { Text("Turbo File Download") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Paste a direct download link to start a multi-stream pausable download.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = directUrl,
+                        onValueChange = { directUrl = it },
+                        label = { Text("https://...") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Uri,
+                            imeAction = ImeAction.Done
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onDone = {
+                                if (directUrl.isNotBlank()) {
+                                    onStartUrlDownload(directUrl)
+                                    directUrl = ""
+                                    showUrlDialog = false
+                                }
+                            }
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("downloads_direct_url_input")
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onStartUrlDownload(directUrl)
+                        directUrl = ""
+                        showUrlDialog = false
+                    },
+                    enabled = directUrl.isNotBlank()
+                ) {
+                    Text("Start")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showUrlDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
 }
 
 @Composable
 private fun DownloadCard(
     item: DownloadItem,
-    onOpenSystemDownloads: () -> Unit,
+    onCardClick: () -> Unit,
+    onTogglePauseResume: () -> Unit,
     onDelete: () -> Unit
 ) {
     val badgeColor = when (item.status) {
@@ -202,10 +313,11 @@ private fun DownloadCard(
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.surface,
-        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         modifier = Modifier
             .fillMaxWidth()
-            .clickable { onOpenSystemDownloads() }
+            .clip(RoundedCornerShape(18.dp))
+            .clickable { onCardClick() }
             .testTag("download_card_${item.id}")
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
@@ -233,52 +345,100 @@ private fun DownloadCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    val statusDetail = item.speedLabel.ifBlank { item.status.label }
                     val sizeSummary = if (item.totalMb > 0f) {
                         String.format(
                             Locale.US,
                             "%.1f MB / %.1f MB · %s",
                             item.downloadedMb,
                             item.totalMb,
-                            item.status.label
+                            statusDetail
                         )
                     } else {
                         String.format(
                             Locale.US,
                             "%.1f MB · %s",
                             item.downloadedMb,
-                            item.status.label
+                            statusDetail
                         )
                     }
                     Text(
                         text = sizeSummary,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = if (item.status == DownloadStatus.DOWNLOADING) {
+                            VeltoBlue
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
                 when (item.status) {
+                    DownloadStatus.DOWNLOADING -> {
+                        IconButton(
+                            onClick = onTogglePauseResume,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("toggle_download_${item.id}")
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(VeltoBlue.copy(alpha = 0.14f))
+                            ) {
+                                Icon(
+                                    Icons.Filled.Pause,
+                                    contentDescription = "Pause download",
+                                    tint = VeltoBlue,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                    DownloadStatus.PAUSED, DownloadStatus.FAILED -> {
+                        IconButton(
+                            onClick = onTogglePauseResume,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("toggle_download_${item.id}")
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(ShieldEmerald.copy(alpha = 0.16f))
+                            ) {
+                                Icon(
+                                    Icons.Filled.PlayArrow,
+                                    contentDescription = "Resume download",
+                                    tint = ShieldEmerald,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    }
                     DownloadStatus.COMPLETED -> {
                         Icon(
                             Icons.Filled.CheckCircle,
                             contentDescription = "Completed",
                             tint = ShieldEmerald,
-                            modifier = Modifier.padding(horizontal = 8.dp).size(20.dp)
+                            modifier = Modifier
+                                .padding(horizontal = 8.dp)
+                                .size(22.dp)
                         )
                     }
-                    DownloadStatus.FAILED -> {
-                        Icon(
-                            Icons.Filled.ErrorOutline,
-                            contentDescription = "Failed",
-                            tint = DangerRose,
-                            modifier = Modifier.padding(horizontal = 8.dp).size(20.dp)
-                        )
-                    }
-                    else -> Unit
                 }
 
                 IconButton(
                     onClick = onDelete,
-                    modifier = Modifier.testTag("delete_download_${item.id}")
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("delete_download_${item.id}")
                 ) {
                     Icon(
                         Icons.Filled.DeleteOutline,

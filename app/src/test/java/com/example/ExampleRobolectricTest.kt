@@ -126,4 +126,11 @@ class ExampleRobolectricTest {
     VpnManager.selectCountry(japan)
     assertEquals("JP", VpnManager.state.value.selectedCountry.code)
   }
+
+  @Test
+  fun `fast download engine formats speeds cleanly`() {
+    assertEquals("", com.example.browser.FastDownloadEngine.formatSpeed(0L))
+    assertEquals("512 KB/s", com.example.browser.FastDownloadEngine.formatSpeed(512L * 1024L))
+    assertEquals("4.5 MB/s", com.example.browser.FastDownloadEngine.formatSpeed((4.5 * 1024 * 1024).toLong()))
+  }
 }

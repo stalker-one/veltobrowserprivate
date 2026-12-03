@@ -4,17 +4,17 @@ import android.app.Application
 import android.app.DownloadManager
 import android.content.Context
 import android.net.Uri
-import android.os.Environment
 import android.util.Log
+import android.webkit.MimeTypeMap
+import android.webkit.URLUtil
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.browser.DownloadProgressSnapshot
+import com.example.browser.FastDownloadEngine
 import com.example.browser.LocalApkUpdater
 import com.example.data.BrowserRepository
 import com.example.data.OnlineExtensionCatalog
-import com.example.firebase.AuthResult
-import com.example.firebase.reloadSignedInUser
-import com.example.firebase.resendEmailVerification
 import com.example.firebase.signOutGoogle
 import com.example.model.AiUiState
 import com.example.model.AppUpdateState
@@ -57,7 +57,6 @@ data class BrowserUiState(
     val userDisplayName: String = "",
     val userEmail: String = "",
     val isSignedIn: Boolean = false,
-    val isEmailVerified: Boolean = false,
     val isCloudSynced: Boolean = false,
     val settings: BrowserSettings = BrowserSettings(),
     val speedDial: List<SpeedDialItem> = emptyList(),
@@ -123,8 +122,7 @@ class BrowserViewModel(
     private val userId: String,
     private val userDisplayName: String,
     private val userEmail: String,
-    private val isSignedIn: Boolean = firestore != null,
-    initialEmailVerified: Boolean = false
+    private val isSignedIn: Boolean = firestore != null
 ) : AndroidViewModel(application) {
 
     private val repository = BrowserRepository(
@@ -134,6 +132,10 @@ class BrowserViewModel(
         userDisplayName = userDisplayName,
         userEmail = userEmail
     )
+
+    private val fastDownloader = FastDownloadEngine(application) { snapshot ->
+        onFastDownloadProgress(snapshot)
+    }
 
     private var downloadPollJob: Job? = null
     private var toastJob: Job? = null
@@ -147,7 +149,6 @@ class BrowserViewModel(
             userDisplayName = userDisplayName.ifBlank { "Velto User" },
             userEmail = userEmail,
             isSignedIn = isSignedIn,
-            isEmailVerified = initialEmailVerified,
             speedDial = BrowserRepository.defaultSpeedDial(),
             extensions = BrowserRepository.defaultBuiltInExtensions(),
             downloads = repository.loadDownloads()
@@ -357,6 +358,9 @@ class BrowserViewModel(
         _uiState.update { state ->
             val updatedHistory = if (clearHistory) emptyList() else state.history
             val updatedDownloads = if (clearDownloads) {
+                state.downloads
+                    .filter { it.status != DownloadStatus.DOWNLOADING }
+                    .forEach { fastDownloader.deleteFiles(it.id, it.fileName, it.localFilePath) }
                 val filtered = state.downloads.filter { it.status == DownloadStatus.DOWNLOADING }
                 repository.saveDownloads(filtered)
                 filtered
@@ -371,57 +375,163 @@ class BrowserViewModel(
         showToast("Selected browsing data cleared")
     }
 
-    // --- Downloads ---
+    // --- High-Speed Pausable / Resumable Downloads ---
+
+    fun startDirectUrlDownload(rawUrl: String) {
+        val cleanUrl = rawUrl.trim()
+        if (!cleanUrl.startsWith("http://", ignoreCase = true) &&
+            !cleanUrl.startsWith("https://", ignoreCase = true)
+        ) {
+            showToast("Enter a valid http:// or https:// download URL")
+            return
+        }
+        val guessedName = URLUtil.guessFileName(cleanUrl, null, null)
+            .ifBlank { "velto_download.bin" }
+        val ext = guessedName.substringAfterLast('.', "")
+        val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext.lowercase())
+            ?: "application/octet-stream"
+        enqueueRealDownload(cleanUrl, guessedName, mime)
+    }
 
     fun enqueueRealDownload(url: String, fileName: String, mimeType: String) {
-        try {
-            val dm = getApplication<Application>().getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-            val request = DownloadManager.Request(Uri.parse(url)).apply {
-                setTitle(fileName)
-                setDescription("Downloading via Velto-Browser")
-                setMimeType(mimeType)
-                setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
+        if (!url.startsWith("http://", ignoreCase = true) &&
+            !url.startsWith("https://", ignoreCase = true)
+        ) {
+            showToast("Only http/https downloads are supported")
+            return
+        }
+        val safeName = fileName.ifBlank { "velto_download.bin" }
+        val ext = safeName.substringAfterLast('.', "FILE").uppercase().take(4)
+        val id = "dl_${UUID.randomUUID().toString().take(8)}"
+        val newItem = DownloadItem(
+            id = id,
+            systemDownloadId = -1L,
+            fileName = safeName,
+            url = url,
+            totalMb = 0f,
+            downloadedMb = 0f,
+            status = DownloadStatus.DOWNLOADING,
+            fileType = ext,
+            speedLabel = "Connecting..."
+        )
+        _uiState.update { state ->
+            val updated = listOf(newItem) + state.downloads
+            repository.saveDownloads(updated)
+            state.copy(downloads = updated)
+        }
+        fastDownloader.startOrResume(
+            id = id,
+            url = url,
+            fileName = safeName,
+            mimeType = mimeType.ifBlank { mimeTypeForFileName(safeName) }
+        )
+        showToast("Downloading $safeName (Tap card anytime to pause)")
+    }
+
+    fun togglePauseResumeDownload(id: String) {
+        val target = _uiState.value.downloads.firstOrNull { it.id == id } ?: return
+        when (target.status) {
+            DownloadStatus.DOWNLOADING -> {
+                fastDownloader.pause(id)
+                _uiState.update { state ->
+                    val updated = state.downloads.map { item ->
+                        if (item.id == id) {
+                            item.copy(status = DownloadStatus.PAUSED, speedLabel = "Paused")
+                        } else item
+                    }
+                    repository.saveDownloads(updated)
+                    state.copy(downloads = updated)
+                }
+                showToast("Paused ${target.fileName}")
             }
-            val downloadId = dm.enqueue(request)
-            val ext = fileName.substringAfterLast('.', "FILE").uppercase().take(4)
-            val newItem = DownloadItem(
-                id = "dl_${UUID.randomUUID().toString().take(8)}",
-                systemDownloadId = downloadId,
-                fileName = fileName,
-                url = url,
-                totalMb = 0f,
-                downloadedMb = 0f,
-                status = DownloadStatus.DOWNLOADING,
-                fileType = ext
-            )
-            _uiState.update { state ->
-                val updated = listOf(newItem) + state.downloads
-                repository.saveDownloads(updated)
-                state.copy(downloads = updated)
+            DownloadStatus.PAUSED, DownloadStatus.FAILED -> {
+                _uiState.update { state ->
+                    val updated = state.downloads.map { item ->
+                        if (item.id == id) {
+                            item.copy(status = DownloadStatus.DOWNLOADING, speedLabel = "Resuming...")
+                        } else item
+                    }
+                    repository.saveDownloads(updated)
+                    state.copy(downloads = updated)
+                }
+                fastDownloader.startOrResume(
+                    id = target.id,
+                    url = target.url,
+                    fileName = target.fileName,
+                    mimeType = mimeTypeForFileName(target.fileName)
+                )
+                showToast("Resuming ${target.fileName}")
             }
-            startDownloadProgressPolling()
-            showToast("Downloading $fileName")
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to enqueue download", e)
-            showToast("Download failed: ${e.localizedMessage ?: "Unsupported URL"}")
+            DownloadStatus.COMPLETED -> openDownloadedFile(id)
+        }
+    }
+
+    fun openDownloadedFile(id: String) {
+        val target = _uiState.value.downloads.firstOrNull { it.id == id } ?: return
+        val opened = fastDownloader.openFile(
+            localFilePath = target.localFilePath,
+            mimeType = mimeTypeForFileName(target.fileName)
+        )
+        if (!opened) {
+            openDeviceDownloadsToInstallApk()
         }
     }
 
     fun deleteDownload(id: String) {
         _uiState.update { state ->
             val target = state.downloads.firstOrNull { it.id == id }
-            if (target != null && target.systemDownloadId > 0L) {
-                try {
-                    val dm = getApplication<Application>().getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-                    dm.remove(target.systemDownloadId)
-                } catch (_: Exception) {
+            if (target != null) {
+                fastDownloader.deleteFiles(target.id, target.fileName, target.localFilePath)
+                if (target.systemDownloadId > 0L) {
+                    try {
+                        val dm = getApplication<Application>().getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+                        dm.remove(target.systemDownloadId)
+                    } catch (_: Exception) {
+                    }
                 }
             }
             val updated = state.downloads.filterNot { it.id == id }
             repository.saveDownloads(updated)
             state.copy(downloads = updated)
         }
+    }
+
+    private fun onFastDownloadProgress(snapshot: DownloadProgressSnapshot) {
+        _uiState.update { state ->
+            var changed = false
+            val updated = state.downloads.map { item ->
+                if (item.id == snapshot.id) {
+                    changed = true
+                    val speedText = when (snapshot.status) {
+                        DownloadStatus.DOWNLOADING ->
+                            FastDownloadEngine.formatSpeed(snapshot.speedBytesPerSec)
+                                .ifBlank { "Downloading..." }
+                        DownloadStatus.PAUSED -> "Paused"
+                        DownloadStatus.COMPLETED -> "Completed"
+                        DownloadStatus.FAILED -> "Failed · Tap to retry"
+                    }
+                    item.copy(
+                        downloadedMb = snapshot.downloadedBytes / (1024f * 1024f),
+                        totalMb = if (snapshot.totalBytes > 0L) {
+                            snapshot.totalBytes / (1024f * 1024f)
+                        } else item.totalMb,
+                        status = snapshot.status,
+                        speedLabel = speedText,
+                        localFilePath = snapshot.localFilePath ?: item.localFilePath
+                    )
+                } else item
+            }
+            if (changed && snapshot.status != DownloadStatus.DOWNLOADING) {
+                repository.saveDownloads(updated)
+            }
+            state.copy(downloads = updated)
+        }
+    }
+
+    private fun mimeTypeForFileName(fileName: String): String {
+        val ext = fileName.substringAfterLast('.', "").lowercase()
+        if (ext == "apk") return "application/vnd.android.package-archive"
+        return MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "*/*"
     }
 
     private fun startDownloadProgressPolling() {
@@ -688,27 +798,6 @@ class BrowserViewModel(
 
     fun cycleWallpaper() {
         updateSettings { it.copy(wallpaperIndex = (it.wallpaperIndex + 1) % 3) }
-    }
-
-    fun resendVerificationMail(context: Context) {
-        viewModelScope.launch {
-            when (val res = resendEmailVerification(context)) {
-                is AuthResult.MailSent -> showToast(res.message)
-                is AuthResult.Error -> showToast(res.message)
-                else -> Unit
-            }
-        }
-    }
-
-    fun refreshEmailVerification(context: Context) {
-        viewModelScope.launch {
-            val verified = reloadSignedInUser(context)
-            _uiState.update { it.copy(isEmailVerified = verified) }
-            showToast(
-                if (verified) "Email verified! Cloud sync is active."
-                else "Not verified yet. Open the link in your inbox, then tap Refresh."
-            )
-        }
     }
 
     fun signOut(context: Context) {

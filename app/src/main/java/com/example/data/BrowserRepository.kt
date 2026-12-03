@@ -768,17 +768,27 @@ class BrowserRepository(
             val arr = JSONArray(raw)
             (0 until arr.length()).map { idx ->
                 val o = arr.getJSONObject(idx)
+                val sysId = o.optLong("systemDownloadId", -1L)
+                val savedStatus = DownloadStatus.entries.firstOrNull {
+                    it.name == o.optString("status", DownloadStatus.COMPLETED.name)
+                } ?: DownloadStatus.COMPLETED
+                val restoredStatus = if (savedStatus == DownloadStatus.DOWNLOADING && sysId <= 0L) {
+                    DownloadStatus.PAUSED
+                } else {
+                    savedStatus
+                }
+                val savedPath = o.optString("localFilePath", "").takeIf { it.isNotBlank() }
                 DownloadItem(
                     id = o.getString("id"),
-                    systemDownloadId = o.optLong("systemDownloadId", -1L),
+                    systemDownloadId = sysId,
                     fileName = o.getString("fileName"),
                     url = o.getString("url"),
                     totalMb = o.optDouble("totalMb", 0.0).toFloat(),
                     downloadedMb = o.optDouble("downloadedMb", 0.0).toFloat(),
-                    status = DownloadStatus.entries.firstOrNull {
-                        it.name == o.optString("status", DownloadStatus.COMPLETED.name)
-                    } ?: DownloadStatus.COMPLETED,
-                    fileType = o.optString("fileType", "FILE")
+                    status = restoredStatus,
+                    fileType = o.optString("fileType", "FILE"),
+                    speedLabel = if (restoredStatus == DownloadStatus.PAUSED) "Paused" else "",
+                    localFilePath = savedPath
                 )
             }
         } catch (_: Exception) {
@@ -798,6 +808,9 @@ class BrowserRepository(
                 put("downloadedMb", item.downloadedMb.toDouble())
                 put("status", item.status.name)
                 put("fileType", item.fileType)
+                if (!item.localFilePath.isNullOrBlank()) {
+                    put("localFilePath", item.localFilePath)
+                }
             })
         }
         prefs.edit().putString("downloads_json", arr.toString()).apply()

@@ -59,6 +59,8 @@ import com.example.ui.theme.VeltoBlue
 import com.example.ui.theme.VeltoCyan
 import kotlinx.coroutines.launch
 
+import kotlinx.coroutines.withTimeoutOrNull
+
 @Composable
 fun AuthScreen() {
     val context = LocalContext.current
@@ -67,7 +69,10 @@ fun AuthScreen() {
     var errorMessage by rememberSaveable { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
-        when (val auto = attemptAutoSignIn(context)) {
+        val auto = withTimeoutOrNull(8_000L) {
+            attemptAutoSignIn(context)
+        } ?: AuthResult.Cancelled
+        when (auto) {
             is AuthResult.Success -> Unit
             is AuthResult.Cancelled -> isLoading = false
             is AuthResult.Error -> {

@@ -38,9 +38,13 @@ fun rememberVoiceSearchController(
     var statusText by remember { mutableStateOf<String?>(null) }
 
     val speechRecognizer = remember(context) {
-        if (SpeechRecognizer.isRecognitionAvailable(context)) {
-            SpeechRecognizer.createSpeechRecognizer(context)
-        } else {
+        try {
+            if (SpeechRecognizer.isRecognitionAvailable(context)) {
+                SpeechRecognizer.createSpeechRecognizer(context)
+            } else {
+                null
+            }
+        } catch (_: Exception) {
             null
         }
     }
@@ -115,7 +119,7 @@ fun rememberVoiceSearchController(
         })
 
         onDispose {
-            speechRecognizer?.destroy()
+            runCatching { speechRecognizer?.destroy() }
         }
     }
 
@@ -133,7 +137,13 @@ fun rememberVoiceSearchController(
         if (speechRecognizer != null) {
             isListening = true
             statusText = "Listening..."
-            speechRecognizer.startListening(intent)
+            runCatching {
+                speechRecognizer.startListening(intent)
+            }.onFailure {
+                isListening = false
+                statusText = null
+                onError("Unable to start microphone voice recognition.")
+            }
         } else {
             try {
                 isListening = true
@@ -162,7 +172,7 @@ fun rememberVoiceSearchController(
         statusText = statusText,
         startVoiceSearch = {
             if (isListening) {
-                speechRecognizer?.stopListening()
+                runCatching { speechRecognizer?.stopListening() }
                 isListening = false
                 statusText = null
             } else {
@@ -178,7 +188,7 @@ fun rememberVoiceSearchController(
             }
         },
         stopVoiceSearch = {
-            speechRecognizer?.cancel()
+            runCatching { speechRecognizer?.cancel() }
             isListening = false
             statusText = null
         }

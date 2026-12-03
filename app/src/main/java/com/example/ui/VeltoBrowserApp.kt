@@ -59,14 +59,57 @@ import com.example.ui.theme.VeltoBrowserTheme
 import com.example.viewmodel.BrowserUiState
 import com.example.viewmodel.BrowserViewModel
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.launch
 
 @Composable
 fun VeltoBrowserApp() {
-    val authFlow = remember { Firebase.auth.authStateFlow() }
-    val currentUser by authFlow.collectAsStateWithLifecycle(initialValue = Firebase.auth.currentUser)
+    val context = LocalContext.current
+    val isFirebaseReady = remember(context) {
+        runCatching {
+            if (FirebaseApp.getApps(context).isEmpty()) {
+                FirebaseApp.initializeApp(context)
+            }
+            FirebaseApp.getApps(context).isNotEmpty()
+        }.getOrDefault(false)
+    }
+
+    if (!isFirebaseReady) {
+        key("local_device_fallback") {
+            val viewModel: BrowserViewModel = viewModel(
+                key = "local_device_fallback",
+                factory = viewModelFactory {
+                    initializer {
+                        val app = this[APPLICATION_KEY] as Application
+                        BrowserViewModel(
+                            application = app,
+                            firestore = null,
+                            userId = "local_device",
+                            userDisplayName = "Velto User",
+                            userEmail = "Local Device Mode"
+                        )
+                    }
+                }
+            )
+            AuthenticatedVeltoBrowser(viewModel = viewModel)
+        }
+        return
+    }
+
+    val authInstance = remember(context) {
+        runCatching { Firebase.auth }.getOrNull()
+    }
+    if (authInstance == null) {
+        VeltoBrowserTheme(darkTheme = false) {
+            AuthScreen()
+        }
+        return
+    }
+
+    val authFlow = remember(authInstance) { authInstance.authStateFlow() }
+    val currentUser by authFlow.collectAsStateWithLifecycle(initialValue = authInstance.currentUser)
 
     val user = currentUser
     if (user == null) {
@@ -76,9 +119,11 @@ fun VeltoBrowserApp() {
         return
     }
 
-    val context = LocalContext.current
     val firestore = remember(context) {
-        FirebaseFirestore.getInstance(context.getString(R.string.firestore_database_id))
+        runCatching {
+            val dbId = context.getString(R.string.firestore_database_id)
+            if (dbId.isNotBlank()) FirebaseFirestore.getInstance(dbId) else FirebaseFirestore.getInstance()
+        }.getOrNull()
     }
 
     key(user.uid) {

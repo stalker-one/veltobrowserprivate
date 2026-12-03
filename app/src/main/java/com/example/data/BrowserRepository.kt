@@ -40,6 +40,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
@@ -64,18 +65,19 @@ data class UserProfileState(
 
 class BrowserRepository(
     context: Context,
-    private val firestore: FirebaseFirestore,
+    private val firestore: FirebaseFirestore?,
     private val userId: String,
     private val userDisplayName: String,
     private val userEmail: String
 ) {
     private val prefs = context.getSharedPreferences("velto_local_downloads_$userId", Context.MODE_PRIVATE)
 
-    private val userDocRef get() = firestore.collection("users").document(userId)
-    private val bookmarksCol get() = userDocRef.collection("bookmarks")
-    private val speedDialCol get() = userDocRef.collection("speedDial")
-    private val historyCol get() = userDocRef.collection("history")
-    private val extensionsCol get() = userDocRef.collection("extensions")
+    private fun requireDb(): FirebaseFirestore? = firestore
+    private val userDocRef get() = firestore?.collection("users")?.document(userId)
+    private val bookmarksCol get() = userDocRef?.collection("bookmarks")
+    private val speedDialCol get() = userDocRef?.collection("speedDial")
+    private val historyCol get() = userDocRef?.collection("history")
+    private val extensionsCol get() = userDocRef?.collection("extensions")
 
     private fun createAiModel(modelName: String, level: ThinkingLevel): GenerativeModel =
         Firebase.ai.generativeModel(
@@ -263,8 +265,12 @@ class BrowserRepository(
     // --- Firestore Seeding & Snapshot Listeners ---
 
     suspend fun ensureUserSeeded(): Result<Unit> {
+        val db = requireDb() ?: return Result.success(Unit)
+        val userDoc = userDocRef ?: return Result.success(Unit)
+        val speedCol = speedDialCol ?: return Result.success(Unit)
+        val extCol = extensionsCol ?: return Result.success(Unit)
         return try {
-            val profileSnap = userDocRef.get().await()
+            val profileSnap = userDoc.get().await()
             if (!profileSnap.exists()) {
                 val initialProfile = mapOf(
                     "userId" to userId,
@@ -287,14 +293,14 @@ class BrowserRepository(
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-                userDocRef.set(initialProfile).await()
+                userDoc.set(initialProfile).await()
             }
 
-            val speedSnap = speedDialCol.limit(1).get().await()
+            val speedSnap = speedCol.limit(1).get().await()
             if (speedSnap.isEmpty) {
-                val batch = firestore.batch()
+                val batch = db.batch()
                 defaultSpeedDial().forEach { item ->
-                    val ref = speedDialCol.document(item.id)
+                    val ref = speedCol.document(item.id)
                     batch.set(
                         ref,
                         mapOf(
@@ -311,11 +317,11 @@ class BrowserRepository(
                 batch.commit().await()
             }
 
-            val extSnap = extensionsCol.limit(1).get().await()
+            val extSnap = extCol.limit(1).get().await()
             if (extSnap.isEmpty) {
-                val batch = firestore.batch()
+                val batch = db.batch()
                 defaultBuiltInExtensions().forEach { ext ->
-                    val ref = extensionsCol.document(ext.id)
+                    val ref = extCol.document(ext.id)
                     batch.set(
                         ref,
                         mapOf(
@@ -344,8 +350,9 @@ class BrowserRepository(
         }
     }
 
-    fun observeProfile(): Flow<UserProfileState> =
-        userDocRef.snapshots()
+    fun observeProfile(): Flow<UserProfileState> {
+        val userDoc = userDocRef ?: return emptyFlow()
+        return userDoc.snapshots()
             .map { snapshot ->
                 val dto = snapshot.toObject(
                     FirestoreUserProfile::class.java,
@@ -382,9 +389,11 @@ class BrowserRepository(
                 if (error is CancellationException) throw error
                 if (error is Exception) handleFirestoreError(error, OperationType.GET, "users/$userId")
             }
+    }
 
-    fun observeSpeedDial(): Flow<List<SpeedDialItem>> =
-        speedDialCol.orderBy("sortOrder", Query.Direction.ASCENDING)
+    fun observeSpeedDial(): Flow<List<SpeedDialItem>> {
+        val col = speedDialCol ?: return emptyFlow()
+        return col.orderBy("sortOrder", Query.Direction.ASCENDING)
             .snapshots()
             .map { snapshot ->
                 snapshot.documents.mapNotNull { doc ->
@@ -406,9 +415,11 @@ class BrowserRepository(
                 if (error is CancellationException) throw error
                 if (error is Exception) handleFirestoreError(error, OperationType.LIST, "users/$userId/speedDial")
             }
+    }
 
-    fun observeBookmarks(): Flow<List<BookmarkItem>> =
-        bookmarksCol.orderBy("createdAt", Query.Direction.DESCENDING)
+    fun observeBookmarks(): Flow<List<BookmarkItem>> {
+        val col = bookmarksCol ?: return emptyFlow()
+        return col.orderBy("createdAt", Query.Direction.DESCENDING)
             .snapshots()
             .map { snapshot ->
                 snapshot.documents.mapNotNull { doc ->
@@ -429,9 +440,11 @@ class BrowserRepository(
                 if (error is CancellationException) throw error
                 if (error is Exception) handleFirestoreError(error, OperationType.LIST, "users/$userId/bookmarks")
             }
+    }
 
-    fun observeHistory(): Flow<List<HistoryItem>> =
-        historyCol.orderBy("createdAt", Query.Direction.DESCENDING)
+    fun observeHistory(): Flow<List<HistoryItem>> {
+        val col = historyCol ?: return emptyFlow()
+        return col.orderBy("createdAt", Query.Direction.DESCENDING)
             .limit(100)
             .snapshots()
             .map { snapshot ->
@@ -454,9 +467,11 @@ class BrowserRepository(
                 if (error is CancellationException) throw error
                 if (error is Exception) handleFirestoreError(error, OperationType.LIST, "users/$userId/history")
             }
+    }
 
-    fun observeExtensions(): Flow<List<ExtensionItem>> =
-        extensionsCol.orderBy("createdAt", Query.Direction.ASCENDING)
+    fun observeExtensions(): Flow<List<ExtensionItem>> {
+        val col = extensionsCol ?: return emptyFlow()
+        return col.orderBy("createdAt", Query.Direction.ASCENDING)
             .snapshots()
             .map { snapshot ->
                 snapshot.documents.mapNotNull { doc ->
@@ -482,16 +497,18 @@ class BrowserRepository(
                 if (error is CancellationException) throw error
                 if (error is Exception) handleFirestoreError(error, OperationType.LIST, "users/$userId/extensions")
             }
+    }
 
     // --- Mutations ---
 
     suspend fun saveSettings(settings: BrowserSettings): Result<Unit> {
+        val userDoc = userDocRef ?: return Result.success(Unit)
         return try {
-            val existing = userDocRef.get().await()
+            val existing = userDoc.get().await()
             if (!existing.exists()) {
                 ensureUserSeeded()
             }
-            userDocRef.update(
+            userDoc.update(
                 mapOf(
                     "darkMode" to settings.isDarkMode,
                     "showBookmarksBar" to settings.showBookmarksBar,
@@ -519,8 +536,9 @@ class BrowserRepository(
     }
 
     suspend fun incrementTrackersBlocked(): Result<Unit> {
+        val userDoc = userDocRef ?: return Result.success(Unit)
         return try {
-            userDocRef.update(
+            userDoc.update(
                 mapOf(
                     "totalTrackersBlocked" to FieldValue.increment(1L),
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -536,9 +554,10 @@ class BrowserRepository(
     }
 
     suspend fun addSpeedDial(item: SpeedDialItem): Result<Unit> {
+        val col = speedDialCol ?: return Result.success(Unit)
         val path = "users/$userId/speedDial/${item.id}"
         return try {
-            speedDialCol.document(item.id).set(
+            col.document(item.id).set(
                 mapOf(
                     "title" to item.title.take(120),
                     "url" to item.url.take(2048),
@@ -559,9 +578,10 @@ class BrowserRepository(
     }
 
     suspend fun removeSpeedDial(id: String): Result<Unit> {
+        val col = speedDialCol ?: return Result.success(Unit)
         val path = "users/$userId/speedDial/$id"
         return try {
-            speedDialCol.document(id).delete().await()
+            col.document(id).delete().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -572,9 +592,10 @@ class BrowserRepository(
     }
 
     suspend fun addBookmark(item: BookmarkItem): Result<Unit> {
+        val col = bookmarksCol ?: return Result.success(Unit)
         val path = "users/$userId/bookmarks/${item.id}"
         return try {
-            bookmarksCol.document(item.id).set(
+            col.document(item.id).set(
                 mapOf(
                     "title" to item.title.take(240),
                     "url" to item.url.take(2048),
@@ -594,9 +615,10 @@ class BrowserRepository(
     }
 
     suspend fun deleteBookmark(id: String): Result<Unit> {
+        val col = bookmarksCol ?: return Result.success(Unit)
         val path = "users/$userId/bookmarks/$id"
         return try {
-            bookmarksCol.document(id).delete().await()
+            col.document(id).delete().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -607,9 +629,10 @@ class BrowserRepository(
     }
 
     suspend fun addHistory(item: HistoryItem): Result<Unit> {
+        val col = historyCol ?: return Result.success(Unit)
         val path = "users/$userId/history/${item.id}"
         return try {
-            historyCol.document(item.id).set(
+            col.document(item.id).set(
                 mapOf(
                     "title" to item.title.take(240),
                     "url" to item.url.take(2048),
@@ -629,9 +652,10 @@ class BrowserRepository(
     }
 
     suspend fun deleteHistoryItem(id: String): Result<Unit> {
+        val col = historyCol ?: return Result.success(Unit)
         val path = "users/$userId/history/$id"
         return try {
-            historyCol.document(id).delete().await()
+            col.document(id).delete().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -642,10 +666,12 @@ class BrowserRepository(
     }
 
     suspend fun clearAllHistory(): Result<Unit> {
+        val db = requireDb() ?: return Result.success(Unit)
+        val col = historyCol ?: return Result.success(Unit)
         return try {
-            val snap = historyCol.get().await()
+            val snap = col.get().await()
             if (!snap.isEmpty) {
-                val batch = firestore.batch()
+                val batch = db.batch()
                 snap.documents.forEach { batch.delete(it.reference) }
                 batch.commit().await()
             }
@@ -659,10 +685,11 @@ class BrowserRepository(
     }
 
     suspend fun installExtension(item: OnlineExtensionCatalogItem): Result<Unit> {
+        val col = extensionsCol ?: return Result.success(Unit)
         val safeId = item.id.replace(Regex("[^a-zA-Z0-9_.-]"), "").take(100)
         val path = "users/$userId/extensions/$safeId"
         return try {
-            val docRef = extensionsCol.document(safeId)
+            val docRef = col.document(safeId)
             val existing = docRef.get().await()
             if (existing.exists()) {
                 docRef.update(
@@ -701,9 +728,10 @@ class BrowserRepository(
     }
 
     suspend fun setExtensionEnabled(id: String, enabled: Boolean): Result<Unit> {
+        val col = extensionsCol ?: return Result.success(Unit)
         val path = "users/$userId/extensions/$id"
         return try {
-            extensionsCol.document(id).update(
+            col.document(id).update(
                 mapOf(
                     "enabled" to enabled,
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -719,9 +747,10 @@ class BrowserRepository(
     }
 
     suspend fun uninstallExtension(id: String): Result<Unit> {
+        val col = extensionsCol ?: return Result.success(Unit)
         val path = "users/$userId/extensions/$id"
         return try {
-            extensionsCol.document(id).delete().await()
+            col.document(id).delete().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

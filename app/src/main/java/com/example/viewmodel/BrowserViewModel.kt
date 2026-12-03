@@ -114,7 +114,7 @@ data class BrowserUiState(
 
 class BrowserViewModel(
     application: Application,
-    firestore: FirebaseFirestore,
+    firestore: FirebaseFirestore?,
     private val userId: String,
     private val userDisplayName: String,
     private val userEmail: String

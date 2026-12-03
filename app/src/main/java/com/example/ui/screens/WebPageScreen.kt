@@ -1,7 +1,9 @@
 package com.example.ui.screens
 
 import android.os.Bundle
+import android.view.Gravity
 import android.view.ViewGroup
+import android.widget.TextView
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -66,37 +68,47 @@ fun WebPageScreen(
             key(tabId) {
                 AndroidView(
                     factory = { context ->
-                        val webView = WebViewPool.getOrCreate(
-                            context = context,
-                            tabId = tabId,
-                            initialUrl = url,
-                            savedBundle = savedBundle,
-                            isIncognito = isIncognito,
-                            isDesktopSite = isDesktopSite,
-                            zoomPercent = zoomPercent,
-                            extensionFlagsProvider = { latestFlags },
-                            onMetadataUpdate = { title, loading, currentUrl, progress ->
-                                latestMetadataCallback(title, loading, currentUrl, progress)
-                            },
-                            onTrackerBlocked = { latestTrackerCallback() },
-                            onStartDownload = { dlUrl, fileName, mimeType ->
-                                latestDownloadCallback(dlUrl, fileName, mimeType)
+                        try {
+                            val webView = WebViewPool.getOrCreate(
+                                context = context,
+                                tabId = tabId,
+                                initialUrl = url,
+                                savedBundle = savedBundle,
+                                isIncognito = isIncognito,
+                                isDesktopSite = isDesktopSite,
+                                zoomPercent = zoomPercent,
+                                extensionFlagsProvider = { latestFlags },
+                                onMetadataUpdate = { title, loading, currentUrl, progress ->
+                                    latestMetadataCallback(title, loading, currentUrl, progress)
+                                },
+                                onTrackerBlocked = { latestTrackerCallback() },
+                                onStartDownload = { dlUrl, fileName, mimeType ->
+                                    latestDownloadCallback(dlUrl, fileName, mimeType)
+                                }
+                            )
+                            (webView.parent as? ViewGroup)?.removeView(webView)
+                            webView.layoutParams = ViewGroup.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT
+                            )
+                            webView
+                        } catch (_: Throwable) {
+                            TextView(context).apply {
+                                text = "Android System WebView is unavailable or currently updating. Please retry in a moment."
+                                gravity = Gravity.CENTER
+                                setPadding(48, 48, 48, 48)
                             }
-                        )
-                        (webView.parent as? ViewGroup)?.removeView(webView)
-                        webView.layoutParams = ViewGroup.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.MATCH_PARENT
-                        )
-                        webView
+                        }
                     },
-                    update = { webView ->
-                        WebViewPool.applySettingsIfChanged(
-                            webView = webView,
-                            isDesktopSite = isDesktopSite,
-                            zoomPercent = zoomPercent,
-                            extensions = latestFlags
-                        )
+                    update = { view ->
+                        if (view is android.webkit.WebView) {
+                            WebViewPool.applySettingsIfChanged(
+                                webView = view,
+                                isDesktopSite = isDesktopSite,
+                                zoomPercent = zoomPercent,
+                                extensions = latestFlags
+                            )
+                        }
                     },
                     modifier = Modifier.fillMaxSize()
                 )

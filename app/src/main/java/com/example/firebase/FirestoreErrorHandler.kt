@@ -20,7 +20,7 @@ fun handleFirestoreError(
     operationType: OperationType,
     path: String?
 ) {
-    val user = Firebase.auth.currentUser
+    val user = runCatching { Firebase.auth.currentUser }.getOrNull()
     val payload = JSONObject().apply {
         put("error", error.localizedMessage ?: error.javaClass.simpleName)
         put("operationType", operationType.name.lowercase())

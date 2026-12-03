@@ -1,6 +1,8 @@
 package com.example.firebase
 
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.util.Log
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
@@ -14,6 +16,7 @@ import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
@@ -76,14 +79,24 @@ suspend fun onGoogleSignInClicked(context: Context): AuthResult {
     return executeCredentialSignIn(context, request, isSilent = false)
 }
 
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
 private suspend fun executeCredentialSignIn(
     context: Context,
     request: GetCredentialRequest,
     isSilent: Boolean
 ): AuthResult {
-    val credentialManager = CredentialManager.create(context)
+    if (FirebaseApp.getApps(context).isEmpty()) {
+        return AuthResult.Error("Firebase is not initialized for this build.")
+    }
+    val credentialContext = context.findActivity() ?: context
     return try {
-        val result = credentialManager.getCredential(context, request)
+        val credentialManager = CredentialManager.create(credentialContext)
+        val result = credentialManager.getCredential(credentialContext, request)
         val credential = result.credential
         if (credential is CustomCredential &&
             credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
@@ -115,14 +128,20 @@ private suspend fun executeCredentialSignIn(
     } catch (e: Exception) {
         Log.e(TAG, "Unexpected sign-in error", e)
         AuthResult.Error(e.localizedMessage ?: "Unable to sign in with Google.")
+    } catch (e: LinkageError) {
+        Log.e(TAG, "Play Services linkage error", e)
+        AuthResult.Error("Google Play Services Credential Manager is unavailable on this device.")
     }
 }
 
 suspend fun signOutGoogle(context: Context) {
     withContext(NonCancellable) {
         try {
-            Firebase.auth.signOut()
-            CredentialManager.create(context).clearCredentialState(ClearCredentialStateRequest())
+            if (FirebaseApp.getApps(context).isNotEmpty()) {
+                Firebase.auth.signOut()
+            }
+            CredentialManager.create(context.findActivity() ?: context)
+                .clearCredentialState(ClearCredentialStateRequest())
         } catch (e: Exception) {
             Log.e(TAG, "Error during sign out", e)
         }

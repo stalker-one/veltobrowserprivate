@@ -39,6 +39,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
@@ -47,6 +48,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 
 private const val TAG = "BrowserViewModel"
@@ -150,14 +152,24 @@ class BrowserViewModel(
             userEmail = userEmail,
             isSignedIn = isSignedIn,
             speedDial = BrowserRepository.defaultSpeedDial(),
-            extensions = BrowserRepository.defaultBuiltInExtensions(),
-            downloads = repository.loadDownloads()
+            extensions = BrowserRepository.defaultBuiltInExtensions()
         )
     )
     val uiState: StateFlow<BrowserUiState> = _uiState.asStateFlow()
 
     init {
         viewModelScope.launch {
+            val savedDownloads = withContext(Dispatchers.IO) { repository.loadDownloads() }
+            if (savedDownloads.isNotEmpty()) {
+                _uiState.update { state ->
+                    if (state.downloads.isEmpty()) state.copy(downloads = savedDownloads) else state
+                }
+            }
+            if (savedDownloads.any { it.status == DownloadStatus.DOWNLOADING && it.systemDownloadId > 0L }) {
+                startDownloadProgressPolling()
+            }
+        }
+        viewModelScope.launch(Dispatchers.IO) {
             repository.ensureUserSeeded().onFailure { e ->
                 Log.w(TAG, "Cloud seeding issue", e)
             }
@@ -196,10 +208,6 @@ class BrowserViewModel(
                     _uiState.update { it.copy(extensions = items) }
                 }
             }
-        }
-
-        if (_uiState.value.downloads.any { it.status == DownloadStatus.DOWNLOADING && it.systemDownloadId > 0L }) {
-            startDownloadProgressPolling()
         }
     }
 

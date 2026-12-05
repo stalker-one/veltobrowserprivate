@@ -1,6 +1,7 @@
 package com.example.ui
 
 import android.app.Application
+import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -21,6 +22,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -37,6 +39,7 @@ import com.example.browser.WebViewPool
 import com.example.browser.rememberBrowserEngineState
 import com.example.firebase.attemptAutoSignIn
 import com.example.firebase.authStateFlow
+import com.example.firebase.configureAppCheck
 import com.example.model.PlatformMode
 import com.example.model.VeltoPage
 import com.example.ui.components.AddBookmarkDialog
@@ -46,6 +49,7 @@ import com.example.ui.components.DesktopBrowserShell
 import com.example.ui.components.QrScannerDialog
 import com.example.ui.components.VeltoAiSheet
 import com.example.ui.components.VeltoSidebarDrawerContent
+import com.example.ui.components.VeltoStartupSplashOverlay
 import com.example.ui.components.VeltoToastBanner
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.BookmarksScreen
@@ -66,21 +70,32 @@ import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 @Composable
-fun VeltoBrowserApp() {
+fun VeltoBrowserApp(
+    launchIntent: Intent? = null
+) {
     val context = LocalContext.current
+    var showSplash by rememberSaveable { mutableStateOf(true) }
+    var servicesInitialized by remember { mutableStateOf(false) }
 
-    val isFirebaseReady = remember(context) {
-        runCatching {
-            if (FirebaseApp.getApps(context).isEmpty()) {
-                FirebaseApp.initializeApp(context)
-            }
-            FirebaseApp.getApps(context).isNotEmpty()
-        }.getOrDefault(false)
+    val isFirebaseReady = remember(context, servicesInitialized) {
+        if (!servicesInitialized) {
+            false
+        } else {
+            runCatching {
+                if (FirebaseApp.getApps(context).isEmpty()) {
+                    FirebaseApp.initializeApp(context)
+                }
+                FirebaseApp.getApps(context).isNotEmpty()
+            }.getOrDefault(false)
+        }
     }
 
     val authInstance = remember(context, isFirebaseReady) {
@@ -91,8 +106,19 @@ fun VeltoBrowserApp() {
     }
     val currentUser by authFlow.collectAsStateWithLifecycle(initialValue = authInstance?.currentUser)
 
-    // Instant non-blocking WebView warmup & silent background Google sign-in check
-    LaunchedEffect(authInstance) {
+    // Defer heavy initialization (App Check, Firebase, silent auto-sign-in, WebView warmup)
+    // until after the first UI frame and splash screen have rendered.
+    LaunchedEffect(Unit) {
+        withFrameNanos { }
+        withContext(Dispatchers.IO) {
+            configureAppCheck(context.applicationContext, launchIntent)
+        }
+        servicesInitialized = true
+    }
+
+    LaunchedEffect(servicesInitialized, authInstance) {
+        if (!servicesInitialized) return@LaunchedEffect
+        delay(220L)
         WebViewPool.warmUp(context)
         if (authInstance != null && authInstance.currentUser == null) {
             withTimeoutOrNull(4_000L) {
@@ -135,6 +161,11 @@ fun VeltoBrowserApp() {
             )
             AuthenticatedVeltoBrowser(viewModel = viewModel)
         }
+
+        VeltoStartupSplashOverlay(
+            visible = showSplash,
+            onFinished = { showSplash = false }
+        )
     }
 }
 

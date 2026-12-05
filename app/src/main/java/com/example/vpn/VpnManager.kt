@@ -53,14 +53,20 @@ object VpnManager {
         VpnCountryServer("IN", "India", "Mumbai", "🇮🇳", "1.1.1.1", "8.8.8.8", "103.102.166.224", 39)
     )
 
-    private val managerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val managerScope by lazy { CoroutineScope(SupervisorJob() + Dispatchers.IO) }
     private var connectJob: Job? = null
 
-    private val localProxyServer = LocalVpnProxyServer { socket ->
-        VeltoVpnService.protectSocket(socket)
+    private val localProxyServer by lazy {
+        LocalVpnProxyServer { socket ->
+            VeltoVpnService.protectSocket(socket)
+        }
     }
-    private val defaultProxySelector: ProxySelector? = runCatching { ProxySelector.getDefault() }.getOrNull()
-    private val cachedCountryRelays = ConcurrentHashMap<String, List<Pair<String, Int>>>()
+    private val defaultProxySelector: ProxySelector? by lazy {
+        runCatching { ProxySelector.getDefault() }.getOrNull()
+    }
+    private val cachedCountryRelays by lazy {
+        ConcurrentHashMap<String, List<Pair<String, Int>>>()
+    }
 
     private val _state = MutableStateFlow(
         VpnState(selectedCountry = availableCountries.first())

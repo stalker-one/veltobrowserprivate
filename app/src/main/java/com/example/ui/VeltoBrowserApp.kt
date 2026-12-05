@@ -84,9 +84,11 @@ fun VeltoBrowserApp() {
         }
     )
 
-    // Render Frame 1 (StartPageScreen) immediately; attach Firebase Auth, Firestore & auto sign-in after first frame.
+    // Render Frame 1 (StartPageScreen) immediately; lazy-load caches, Firebase Auth, Firestore & auto sign-in after first frame.
     LaunchedEffect(Unit) {
         withFrameNanos { }
+
+        viewModel.loadLocalCachesAsync()
 
         val authInstance = withContext(Dispatchers.IO) {
             val ready = runCatching {
@@ -100,7 +102,7 @@ fun VeltoBrowserApp() {
 
         if (authInstance != null) {
             launch {
-                delay(500L)
+                delay(650L)
                 if (authInstance.currentUser == null) {
                     withTimeoutOrNull(4_000L) {
                         attemptAutoSignIn(context)

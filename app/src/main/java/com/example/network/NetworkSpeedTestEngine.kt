@@ -3,11 +3,14 @@ package com.example.network
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.os.Build
 import com.example.model.NetworkSpeedTestState
 import com.example.model.SpeedTestHistoryEntry
 import com.example.model.SpeedTestPhase
 import com.example.vpn.VpnManager
 import java.net.HttpURLConnection
+import java.net.Inet4Address
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.Socket
@@ -34,19 +37,39 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import org.json.JSONObject
 
 object NetworkSpeedTestEngine {
 
-    private val engineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val engineScope by lazy { CoroutineScope(SupervisorJob() + Dispatchers.IO) }
     private var activeTestJob: Job? = null
+    private var diagnosticsJob: Job? = null
 
     private val _state = MutableStateFlow(NetworkSpeedTestState())
     val state: StateFlow<NetworkSpeedTestState> = _state.asStateFlow()
 
+    private data class SpeedServerEndpoint(
+        val url: String,
+        val label: String,
+        val host: String
+    )
+
     private val downloadEndpoints = listOf(
-        "https://speed.cloudflare.com/__down?bytes=25000000" to "Cloudflare Edge Anycast",
-        "https://proof.ovh.net/files/10Mb.dat" to "OVH Europe Edge",
-        "https://ash-speed.hetzner.com/10MB.bin" to "Hetzner US East"
+        SpeedServerEndpoint(
+            url = "https://speed.cloudflare.com/__down?bytes=25000000",
+            label = "Cloudflare Edge Anycast",
+            host = "speed.cloudflare.com"
+        ),
+        SpeedServerEndpoint(
+            url = "https://proof.ovh.net/files/10Mb.dat",
+            label = "OVH Europe Edge",
+            host = "proof.ovh.net"
+        ),
+        SpeedServerEndpoint(
+            url = "https://ash-speed.hetzner.com/10MB.bin",
+            label = "Hetzner US East",
+            host = "ash-speed.hetzner.com"
+        )
     )
 
     private val uploadEndpoints = listOf(
@@ -54,29 +77,79 @@ object NetworkSpeedTestEngine {
         "https://httpbin.org/post"
     )
 
+    private data class LocalNetworkSnapshot(
+        val transportLabel: String,
+        val interfaceName: String,
+        val localIp: String,
+        val dnsServers: String,
+        val linkSpecsLabel: String,
+        val isOnline: Boolean
+    )
+
     fun refreshNetworkInfo(context: Context) {
-        val label = detectNetworkTypeLabel(context)
-        _state.update { it.copy(networkTypeLabel = label) }
+        val appContext = context.applicationContext
+        val localNet = inspectLocalNetwork(appContext)
+        val deviceName = resolveDeviceName()
+        val deviceOs = resolveDeviceOsLabel()
+        val proxy = VpnManager.activeHttpProxy()
+        val protocol = if (proxy != null) "HTTPS · Velto VPN Proxy" else "HTTPS · Direct Multi-Stream"
+
+        _state.update {
+            it.copy(
+                networkTypeLabel = localNet.transportLabel,
+                networkInterfaceName = localNet.interfaceName,
+                localIp = localNet.localIp,
+                dnsServers = localNet.dnsServers,
+                linkSpecsLabel = localNet.linkSpecsLabel,
+                deviceName = deviceName,
+                deviceOsLabel = deviceOs,
+                protocolLabel = protocol,
+                isFetchingDiagnostics = localNet.isOnline,
+                publicIp = if (localNet.isOnline) it.publicIp else "Offline",
+                ispName = if (localNet.isOnline) it.ispName else "No Internet",
+                locationLabel = if (localNet.isOnline) it.locationLabel else "Offline"
+            )
+        }
+
+        if (!localNet.isOnline) return
+
+        diagnosticsJob?.cancel()
+        diagnosticsJob = engineScope.launch {
+            fetchAndPublishLiveDiagnostics(proxy)
+        }
     }
 
     fun startTest(context: Context) {
         val appContext = context.applicationContext
         activeTestJob?.cancel()
 
-        val networkLabel = detectNetworkTypeLabel(appContext)
-        if (networkLabel == "Offline") {
+        val localNet = inspectLocalNetwork(appContext)
+        val deviceName = resolveDeviceName()
+        val deviceOs = resolveDeviceOsLabel()
+        if (!localNet.isOnline) {
             _state.update {
                 it.copy(
                     phase = SpeedTestPhase.ERROR,
                     progress = 0f,
                     liveSpeedMbps = 0.0,
                     networkTypeLabel = "Offline",
+                    networkInterfaceName = localNet.interfaceName,
+                    localIp = localNet.localIp,
+                    dnsServers = localNet.dnsServers,
+                    linkSpecsLabel = localNet.linkSpecsLabel,
+                    deviceName = deviceName,
+                    deviceOsLabel = deviceOs,
+                    publicIp = "Offline",
+                    ispName = "No Internet",
+                    locationLabel = "Offline",
+                    isFetchingDiagnostics = false,
                     errorMessage = "No active internet connection. Connect to Wi-Fi or mobile data and try again."
                 )
             }
             return
         }
 
+        val proxy = VpnManager.activeHttpProxy()
         _state.update {
             it.copy(
                 phase = SpeedTestPhase.PING,
@@ -88,8 +161,17 @@ object NetworkSpeedTestEngine {
                 downloadMbps = null,
                 uploadMbps = null,
                 bytesTransferredMb = 0.0,
-                networkTypeLabel = networkLabel,
-                serverLabel = "Auto · Cloudflare Edge",
+                networkTypeLabel = localNet.transportLabel,
+                networkInterfaceName = localNet.interfaceName,
+                localIp = localNet.localIp,
+                dnsServers = localNet.dnsServers,
+                linkSpecsLabel = localNet.linkSpecsLabel,
+                deviceName = deviceName,
+                deviceOsLabel = deviceOs,
+                protocolLabel = if (proxy != null) "HTTPS · Velto VPN Proxy" else "HTTPS · Direct Multi-Stream",
+                isFetchingDiagnostics = true,
+                serverLabel = "Cloudflare Edge Anycast",
+                serverHost = "speed.cloudflare.com",
                 downloadSamplesMbps = emptyList(),
                 uploadSamplesMbps = emptyList(),
                 errorMessage = null
@@ -98,8 +180,12 @@ object NetworkSpeedTestEngine {
 
         activeTestJob = engineScope.launch {
             try {
-                val proxy = VpnManager.activeHttpProxy()
+                // Refresh live IP, ISP, Location, Server IP & Edge Node concurrently during Ping phase
+                val diagJob = async { fetchAndPublishLiveDiagnostics(proxy) }
+
                 val pingResult = measurePingAndJitter(proxy)
+                runCatching { diagJob.await() }
+
                 if (pingResult.pingMs == null) {
                     _state.update {
                         it.copy(
@@ -107,6 +193,7 @@ object NetworkSpeedTestEngine {
                             progress = 0f,
                             liveSpeedMbps = 0.0,
                             packetLossPercent = 100,
+                            isFetchingDiagnostics = false,
                             errorMessage = "Unable to reach test server. Check your internet connection or VPN relay."
                         )
                     }
@@ -141,6 +228,7 @@ object NetworkSpeedTestEngine {
                     it.copy(
                         downloadMbps = downloadResult.finalMbps,
                         serverLabel = downloadResult.serverLabel,
+                        serverHost = downloadResult.serverHost,
                         phase = SpeedTestPhase.UPLOAD,
                         progress = 0.58f,
                         liveSpeedMbps = 0.0
@@ -151,7 +239,7 @@ object NetworkSpeedTestEngine {
                 val timestamp = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date())
                 val completedEntry = SpeedTestHistoryEntry(
                     id = UUID.randomUUID().toString().take(8),
-                    networkLabel = networkLabel,
+                    networkLabel = localNet.transportLabel,
                     pingMs = pingResult.pingMs,
                     jitterMs = pingResult.jitterMs,
                     downloadMbps = downloadResult.finalMbps,
@@ -174,7 +262,8 @@ object NetworkSpeedTestEngine {
                     it.copy(
                         phase = SpeedTestPhase.IDLE,
                         progress = 0f,
-                        liveSpeedMbps = 0.0
+                        liveSpeedMbps = 0.0,
+                        isFetchingDiagnostics = false
                     )
                 }
             } catch (e: Exception) {
@@ -183,6 +272,7 @@ object NetworkSpeedTestEngine {
                         phase = SpeedTestPhase.ERROR,
                         progress = 0f,
                         liveSpeedMbps = 0.0,
+                        isFetchingDiagnostics = false,
                         errorMessage = e.localizedMessage ?: "Network speed test failed."
                     )
                 }
@@ -197,9 +287,193 @@ object NetworkSpeedTestEngine {
             it.copy(
                 phase = SpeedTestPhase.IDLE,
                 progress = 0f,
-                liveSpeedMbps = 0.0
+                liveSpeedMbps = 0.0,
+                isFetchingDiagnostics = false
             )
         }
+    }
+
+    private suspend fun fetchAndPublishLiveDiagnostics(proxy: Proxy?) = coroutineScope {
+        val traceDeferred = async(Dispatchers.IO) { fetchCloudflareTrace(proxy) }
+        val ipGeoDeferred = async(Dispatchers.IO) { fetchPublicIpDetails(proxy) }
+        val serverIpDeferred = async(Dispatchers.IO) { resolveHostIp("speed.cloudflare.com") }
+
+        val trace = traceDeferred.await()
+        val ipGeo = ipGeoDeferred.await()
+        val resolvedServerIp = serverIpDeferred.await()
+
+        val publicIp = ipGeo?.publicIp?.takeIf { it.isNotBlank() }
+            ?: trace?.ip?.takeIf { it.isNotBlank() }
+            ?: "Unavailable"
+
+        val location = ipGeo?.location?.takeIf { it.isNotBlank() }
+            ?: trace?.loc?.takeIf { it.isNotBlank() }?.let { countryDisplayName(it) }
+            ?: "Unknown Location"
+
+        val isp = ipGeo?.isp?.takeIf { it.isNotBlank() } ?: "Standard ISP"
+
+        val edgeNode = trace?.colo?.takeIf { it.isNotBlank() }?.let { colo ->
+            val tlsPart = trace.tls?.takeIf { it.isNotBlank() } ?: "TLS"
+            "$colo Edge POP · $tlsPart"
+        } ?: "Cloudflare Anycast"
+
+        val proto = buildString {
+            append(trace?.http?.uppercase(Locale.US)?.takeIf { it.isNotBlank() } ?: "HTTPS")
+            if (trace?.tls?.isNotBlank() == true) {
+                append(" · ")
+                append(trace.tls)
+            }
+            if (proxy != null) {
+                append(" · Velto VPN")
+            }
+        }
+
+        _state.update { current ->
+            current.copy(
+                publicIp = publicIp,
+                ispName = isp,
+                locationLabel = location,
+                serverIp = resolvedServerIp ?: current.serverIp,
+                serverEdgeNode = edgeNode,
+                protocolLabel = proto,
+                isFetchingDiagnostics = false
+            )
+        }
+    }
+
+    private data class CloudflareTrace(
+        val ip: String?,
+        val loc: String?,
+        val colo: String?,
+        val http: String?,
+        val tls: String?
+    )
+
+    private fun fetchCloudflareTrace(proxy: Proxy?): CloudflareTrace? {
+        var conn: HttpURLConnection? = null
+        return try {
+            val url = URL("https://speed.cloudflare.com/cdn-cgi/trace")
+            conn = (if (proxy != null) url.openConnection(proxy) else url.openConnection(Proxy.NO_PROXY)) as HttpURLConnection
+            conn.connectTimeout = 4_000
+            conn.readTimeout = 4_000
+            conn.useCaches = false
+            conn.setRequestProperty("User-Agent", "VeltoBrowser-SpeedTest/1.0")
+            if (conn.responseCode !in 200..299) return null
+
+            val map = linkedMapOf<String, String>()
+            conn.inputStream.bufferedReader().useLines { lines ->
+                lines.forEach { line ->
+                    val idx = line.indexOf('=')
+                    if (idx > 0) {
+                        map[line.substring(0, idx).trim()] = line.substring(idx + 1).trim()
+                    }
+                }
+            }
+            CloudflareTrace(
+                ip = map["ip"],
+                loc = map["loc"],
+                colo = map["colo"],
+                http = map["http"],
+                tls = map["tls"]
+            )
+        } catch (_: Exception) {
+            null
+        } finally {
+            runCatching { conn?.disconnect() }
+        }
+    }
+
+    private data class IpGeoDetails(
+        val publicIp: String,
+        val location: String,
+        val isp: String
+    )
+
+    private fun fetchPublicIpDetails(proxy: Proxy?): IpGeoDetails? {
+        return queryIpEndpoint("https://ipwho.is/", proxy)
+            ?: queryIpEndpoint("https://ipinfo.io/json", proxy)
+            ?: queryIpifyOnly(proxy)
+    }
+
+    private fun queryIpEndpoint(endpoint: String, proxy: Proxy?): IpGeoDetails? {
+        var conn: HttpURLConnection? = null
+        return try {
+            val url = URL(endpoint)
+            conn = (if (proxy != null) url.openConnection(proxy) else url.openConnection(Proxy.NO_PROXY)) as HttpURLConnection
+            conn.connectTimeout = 4_500
+            conn.readTimeout = 4_500
+            conn.useCaches = false
+            conn.setRequestProperty("Accept", "application/json")
+            conn.setRequestProperty("User-Agent", "VeltoBrowser-SpeedTest/1.0")
+            if (conn.responseCode !in 200..299) return null
+
+            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            val json = JSONObject(body)
+            if (json.has("success") && !json.optBoolean("success", true)) return null
+            val ip = json.optString("ip", "").trim()
+            if (ip.isBlank()) return null
+
+            val rawCountry = json.optString("country", json.optString("country_name", "")).trim()
+            val countryName = if (rawCountry.length == 2 && rawCountry.all { it.isLetter() }) {
+                countryDisplayName(rawCountry)
+            } else {
+                rawCountry
+            }
+            val city = json.optString("city", "").trim()
+            val region = json.optString("region", "").trim()
+            val location = listOf(city, region, countryName)
+                .filter { it.isNotBlank() }
+                .distinct()
+                .take(2)
+                .joinToString(", ")
+
+            val isp = json.optJSONObject("connection")?.optString("isp", "")
+                ?.takeIf { it.isNotBlank() }
+                ?: json.optString("org", "").trim()
+
+            IpGeoDetails(
+                publicIp = ip,
+                location = location,
+                isp = isp
+            )
+        } catch (_: Exception) {
+            null
+        } finally {
+            runCatching { conn?.disconnect() }
+        }
+    }
+
+    private fun queryIpifyOnly(proxy: Proxy?): IpGeoDetails? {
+        var conn: HttpURLConnection? = null
+        return try {
+            val url = URL("https://api.ipify.org?format=json")
+            conn = (if (proxy != null) url.openConnection(proxy) else url.openConnection(Proxy.NO_PROXY)) as HttpURLConnection
+            conn.connectTimeout = 4_000
+            conn.readTimeout = 4_000
+            conn.useCaches = false
+            if (conn.responseCode !in 200..299) return null
+            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            val ip = JSONObject(body).optString("ip", "").trim()
+            if (ip.isBlank()) null else IpGeoDetails(ip, "", "")
+        } catch (_: Exception) {
+            null
+        } finally {
+            runCatching { conn?.disconnect() }
+        }
+    }
+
+    private fun resolveHostIp(host: String): String? {
+        return runCatching {
+            val addresses = InetAddress.getAllByName(host)
+            addresses.firstOrNull { it is Inet4Address }?.hostAddress
+                ?: addresses.firstOrNull()?.hostAddress
+        }.getOrNull()
+    }
+
+    private fun countryDisplayName(code: String): String {
+        return runCatching {
+            Locale("", code.uppercase(Locale.US)).displayCountry.ifBlank { code }
+        }.getOrDefault(code)
     }
 
     private data class PingStats(
@@ -213,7 +487,6 @@ object NetworkSpeedTestEngine {
         var failures = 0
         val probeCount = 6
 
-        // Warm up DNS/route once without counting TLS cold handshake
         runCatching {
             if (proxy == null) {
                 Socket().use { socket ->
@@ -269,8 +542,7 @@ object NetworkSpeedTestEngine {
                 socket.tcpNoDelay = true
                 socket.connect(InetSocketAddress(host, port), 2_200)
             }
-            val ms = ((System.nanoTime() - startNs) / 1_000_000L).toInt().coerceAtLeast(1)
-            ms
+            ((System.nanoTime() - startNs) / 1_000_000L).toInt().coerceAtLeast(1)
         } catch (_: Exception) {
             null
         }
@@ -304,22 +576,32 @@ object NetworkSpeedTestEngine {
 
     private data class DownloadOutcome(
         val finalMbps: Double,
-        val serverLabel: String
+        val serverLabel: String,
+        val serverHost: String
     )
 
     private suspend fun measureDownloadMbps(proxy: Proxy?): DownloadOutcome = coroutineScope {
-        for ((endpointUrl, serverName) in downloadEndpoints) {
-            val outcome = runDownloadPass(endpointUrl, serverName, proxy)
+        for (endpoint in downloadEndpoints) {
+            val resolvedIp = resolveHostIp(endpoint.host)
+            _state.update {
+                it.copy(
+                    serverLabel = endpoint.label,
+                    serverHost = endpoint.host,
+                    serverIp = resolvedIp ?: it.serverIp
+                )
+            }
+            val outcome = runDownloadPass(endpoint.url, endpoint.label, endpoint.host, proxy)
             if (outcome.finalMbps > 0.0) {
                 return@coroutineScope outcome
             }
         }
-        DownloadOutcome(0.0, "Auto · Cloudflare Edge")
+        DownloadOutcome(0.0, "Cloudflare Edge Anycast", "speed.cloudflare.com")
     }
 
     private suspend fun runDownloadPass(
         endpointUrl: String,
         serverLabel: String,
+        serverHost: String,
         proxy: Proxy?
     ): DownloadOutcome = coroutineScope {
         val totalBytes = AtomicLong(0L)
@@ -405,6 +687,7 @@ object NetworkSpeedTestEngine {
                     progress = 0.14f + fraction * 0.42f,
                     bytesTransferredMb = curBytes / (1024.0 * 1024.0),
                     serverLabel = serverLabel,
+                    serverHost = serverHost,
                     downloadSamplesMbps = samples.takeLast(45)
                 )
             }
@@ -421,7 +704,7 @@ object NetworkSpeedTestEngine {
         val endNs = System.nanoTime()
         val finalBytes = totalBytes.get()
         if (finalBytes <= 0L) {
-            return@coroutineScope DownloadOutcome(0.0, serverLabel)
+            return@coroutineScope DownloadOutcome(0.0, serverLabel, serverHost)
         }
 
         val finalMbps = if (steadyStartNs > 0L && finalBytes > steadyStartBytes && endNs > steadyStartNs) {
@@ -432,7 +715,7 @@ object NetworkSpeedTestEngine {
             (finalBytes * 8.0) / sec / 1_000_000.0
         }
 
-        DownloadOutcome(finalMbps.coerceAtLeast(0.01), serverLabel)
+        DownloadOutcome(finalMbps.coerceAtLeast(0.01), serverLabel, serverHost)
     }
 
     private suspend fun measureUploadMbps(proxy: Proxy?): Double = coroutineScope {
@@ -455,9 +738,8 @@ object NetworkSpeedTestEngine {
         var steadyStartBytes = 0L
         val samples = mutableListOf<Double>()
 
-        // Pre-fill reusable 32KB pattern chunk once
         val chunk = ByteArray(32 * 1024) { idx -> (idx * 31 + 7).toByte() }
-        val burstBytes = 512 * 1024 // 512 KB fixed streaming bursts per request
+        val burstBytes = 512 * 1024
 
         val workerJobs = (0 until 2).map {
             async(Dispatchers.IO) {
@@ -563,13 +845,17 @@ object NetworkSpeedTestEngine {
         finalMbps.coerceAtLeast(0.01)
     }
 
-    private fun detectNetworkTypeLabel(context: Context): String {
+    private fun inspectLocalNetwork(context: Context): LocalNetworkSnapshot {
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-            ?: return "Unknown"
-        val network = cm.activeNetwork ?: return "Offline"
-        val caps = cm.getNetworkCapabilities(network) ?: return "Offline"
+            ?: return LocalNetworkSnapshot("Unknown", "—", "—", "—", "—", isOnline = false)
+        val network = cm.activeNetwork
+            ?: return LocalNetworkSnapshot("Offline", "—", "—", "—", "—", isOnline = false)
+        val caps = cm.getNetworkCapabilities(network)
+            ?: return LocalNetworkSnapshot("Offline", "—", "—", "—", "—", isOnline = false)
         val hasInternet = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-        if (!hasInternet) return "Offline"
+        if (!hasInternet) {
+            return LocalNetworkSnapshot("Offline", "—", "—", "—", "—", isOnline = false)
+        }
 
         val baseTransport = when {
             caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi"
@@ -578,7 +864,65 @@ object NetworkSpeedTestEngine {
             caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> "VPN Tunnel"
             else -> "Connected"
         }
-        return if (VpnManager.isExitProxyActive) "$baseTransport · Velto VPN" else baseTransport
+        val transportLabel = if (VpnManager.isExitProxyActive) "$baseTransport · Velto VPN" else baseTransport
+
+        val meteredLabel = if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)) {
+            "Unmetered"
+        } else {
+            "Metered"
+        }
+        val downCapMbps = (caps.linkDownstreamBandwidthKbps / 1000).takeIf { it > 0 }
+        val upCapMbps = (caps.linkUpstreamBandwidthKbps / 1000).takeIf { it > 0 }
+        val linkSpecs = buildString {
+            append(meteredLabel)
+            if (downCapMbps != null && upCapMbps != null) {
+                append(" · Link ↓$downCapMbps / ↑$upCapMbps Mbps")
+            }
+        }
+
+        val linkProps = runCatching { cm.getLinkProperties(network) }.getOrNull()
+        val iface = linkProps?.interfaceName?.takeIf { it.isNotBlank() } ?: "—"
+        val addresses = linkProps?.linkAddresses?.mapNotNull { it.address }.orEmpty()
+        val localIp = addresses.firstOrNull { it is Inet4Address && !it.isLoopbackAddress }?.hostAddress
+            ?: addresses.firstOrNull { !it.isLoopbackAddress }?.hostAddress
+            ?: "—"
+        val dns = linkProps?.dnsServers
+            ?.mapNotNull { it.hostAddress }
+            ?.distinct()
+            ?.take(2)
+            ?.joinToString(", ")
+            ?.ifBlank { "Auto" }
+            ?: "Auto"
+
+        return LocalNetworkSnapshot(
+            transportLabel = transportLabel,
+            interfaceName = iface,
+            localIp = localIp,
+            dnsServers = dns,
+            linkSpecsLabel = linkSpecs,
+            isOnline = true
+        )
+    }
+
+    private fun resolveDeviceName(): String {
+        val manufacturer = Build.MANUFACTURER.orEmpty().trim()
+            .replaceFirstChar { it.uppercase(Locale.US) }
+        val model = Build.MODEL.orEmpty().trim()
+        return if (model.startsWith(manufacturer, ignoreCase = true)) {
+            model
+        } else {
+            "$manufacturer $model".trim()
+        }.ifBlank { "Android Device" }
+    }
+
+    private fun resolveDeviceOsLabel(): String {
+        val abi = Build.SUPPORTED_ABIS?.firstOrNull().orEmpty()
+        val release = Build.VERSION.RELEASE ?: "Android"
+        return if (abi.isNotBlank()) {
+            "Android $release (API ${Build.VERSION.SDK_INT}) · $abi"
+        } else {
+            "Android $release (API ${Build.VERSION.SDK_INT})"
+        }
     }
 
     fun formatMbps(mbps: Double?): String {

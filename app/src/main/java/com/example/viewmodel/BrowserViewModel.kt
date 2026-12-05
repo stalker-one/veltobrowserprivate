@@ -166,7 +166,17 @@ class BrowserViewModel(
     )
     val uiState: StateFlow<BrowserUiState> = _uiState.asStateFlow()
 
+    private var localCachesLoaded = false
+
     init {
+        if (firestore != null) {
+            startSessionObservers(hasFirestore = true)
+        }
+    }
+
+    fun loadLocalCachesAsync() {
+        if (localCachesLoaded) return
+        localCachesLoaded = true
         viewModelScope.launch(Dispatchers.IO) {
             val cached = loadCachedSettings()
             if (cached != null && !_uiState.value.isCloudSynced) {
@@ -174,8 +184,16 @@ class BrowserViewModel(
                     if (!state.isCloudSynced) state.copy(settings = cached) else state
                 }
             }
+            val savedDownloads = repository.loadDownloads()
+            if (savedDownloads.isNotEmpty()) {
+                _uiState.update { state ->
+                    if (state.downloads.isEmpty()) state.copy(downloads = savedDownloads) else state
+                }
+            }
+            if (savedDownloads.any { it.status == DownloadStatus.DOWNLOADING && it.systemDownloadId > 0L }) {
+                startDownloadProgressPolling()
+            }
         }
-        startSessionObservers(hasFirestore = firestore != null)
     }
 
     fun attachCloudSession(

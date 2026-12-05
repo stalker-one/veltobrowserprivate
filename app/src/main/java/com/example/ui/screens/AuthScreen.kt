@@ -34,8 +34,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -52,7 +54,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.runtime.remember
 import com.example.firebase.AuthResult
 import com.example.firebase.isGoogleSignInConfigured
 import com.example.firebase.onGoogleSignInClicked
@@ -66,6 +67,7 @@ import kotlinx.coroutines.launch
 
 @Composable
 fun AuthScreen(
+    isSignedIn: Boolean = false,
     onSignedIn: (String?) -> Unit = {},
     onContinueWithoutAccount: (() -> Unit)? = null
 ) {
@@ -75,6 +77,13 @@ fun AuthScreen(
 
     var isLoading by rememberSaveable { mutableStateOf(false) }
     var errorMessage by rememberSaveable { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(isSignedIn) {
+        if (isSignedIn) {
+            isLoading = false
+            onSignedIn(null)
+        }
+    }
 
     Box(
         contentAlignment = Alignment.Center,
@@ -221,7 +230,10 @@ fun AuthScreen(
                                         isLoading = false
                                         onSignedIn(result.infoMessage)
                                     }
-                                    is AuthResult.Cancelled -> isLoading = false
+                                    is AuthResult.Cancelled -> {
+                                        isLoading = false
+                                        errorMessage = result.reason
+                                    }
                                     is AuthResult.Error -> {
                                         isLoading = false
                                         errorMessage = result.message

@@ -139,6 +139,20 @@ fun VeltoBrowserApp(
     }
 
     val sessionKey = currentUser?.uid ?: "local_guest_session"
+    val engineState = rememberBrowserEngineState()
+    var wasGuestSession by remember { mutableStateOf(false) }
+
+    LaunchedEffect(currentUser?.uid) {
+        val signedUser = currentUser
+        if (signedUser == null) {
+            wasGuestSession = true
+        } else if (engineState.currentPage is VeltoPage.Auth) {
+            engineState.navigateToUrl(
+                url = "velto://start",
+                customTitle = "Start Page"
+            )
+        }
+    }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         key(sessionKey) {
@@ -159,7 +173,17 @@ fun VeltoBrowserApp(
                     }
                 }
             )
-            AuthenticatedVeltoBrowser(viewModel = viewModel)
+            LaunchedEffect(currentUser?.uid, wasGuestSession) {
+                val signedUser = currentUser
+                if (signedUser != null && wasGuestSession) {
+                    wasGuestSession = false
+                    viewModel.showToast("Signed in with Google (${signedUser.email ?: "synced"}).")
+                }
+            }
+            AuthenticatedVeltoBrowser(
+                viewModel = viewModel,
+                engineState = engineState
+            )
         }
 
         VeltoStartupSplashOverlay(
@@ -171,12 +195,12 @@ fun VeltoBrowserApp(
 
 @Composable
 private fun AuthenticatedVeltoBrowser(
-    viewModel: BrowserViewModel
+    viewModel: BrowserViewModel,
+    engineState: BrowserEngineState
 ) {
     val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val latestUiState by rememberUpdatedState(uiState)
-    val engineState = rememberBrowserEngineState()
     var initializedLayout by rememberSaveable { mutableStateOf(false) }
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
@@ -654,6 +678,7 @@ private fun VeltoPageViewport(
             }
             is VeltoPage.Auth -> {
                 AuthScreen(
+                    isSignedIn = uiState.isSignedIn,
                     onSignedIn = { msg ->
                         navigateUrl("velto://start", "Start Page")
                         msg?.let(viewModel::showToast)

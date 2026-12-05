@@ -62,9 +62,14 @@ object LocalApkUpdater {
             val json = JSONObject(rawJson)
             val tagName = json.optString("tag_name", "").ifBlank { "v${BuildConfig.VERSION_NAME}" }
             val releaseTitle = json.optString("name", "").ifBlank { "Velto-Browser $tagName" }
-            val releaseNotes = json.optString("body", "")
+            val rawBody = json.optString("body", "")
                 .ifBlank { "Latest automated Android APK build for Velto-Browser." }
                 .trim()
+            val releaseNotes = rawBody
+                .lines()
+                .map { it.trim().removePrefix("- ").removePrefix("* ").replace("`", "") }
+                .filter { it.isNotBlank() }
+                .joinToString("\n")
             val publishedAt = json.optString("published_at", "").take(10)
             val htmlUrl = json.optString("html_url", releasesFallbackUrl)
 

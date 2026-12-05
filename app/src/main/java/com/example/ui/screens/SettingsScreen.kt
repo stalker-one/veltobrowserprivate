@@ -452,7 +452,7 @@ fun SettingsScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
                         ) {
-                            VeltoCompassLogo(size = 38.dp)
+                            VeltoCompassLogo(size = 40.dp)
                             Spacer(Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
@@ -466,24 +466,29 @@ fun SettingsScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            Button(
-                                onClick = onCheckForUpdates,
-                                enabled = !isCheckingUpdates,
-                                shape = MaterialTheme.shapes.small,
-                                modifier = Modifier.testTag("settings_check_updates_button")
-                            ) {
-                                if (isCheckingUpdates) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(16.dp),
-                                        strokeWidth = 2.dp,
-                                        color = MaterialTheme.colorScheme.onPrimary
-                                    )
-                                } else {
-                                    Icon(Icons.Filled.Refresh, null, modifier = Modifier.size(17.dp))
-                                }
-                                Spacer(Modifier.width(6.dp))
-                                Text(if (isCheckingUpdates) "Checking..." else "Check Updates")
+                        }
+
+                        Spacer(Modifier.height(10.dp))
+
+                        Button(
+                            onClick = onCheckForUpdates,
+                            enabled = !isCheckingUpdates,
+                            shape = MaterialTheme.shapes.small,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("settings_check_updates_button")
+                        ) {
+                            if (isCheckingUpdates) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary
+                                )
+                            } else {
+                                Icon(Icons.Filled.Refresh, null, modifier = Modifier.size(17.dp))
                             }
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (isCheckingUpdates) "Checking..." else "Check Updates")
                         }
 
                         when (val updateState = uiState.appUpdateState) {
@@ -538,12 +543,11 @@ fun SettingsScreen(
                                         }
 
                                         if (info.releaseNotes.isNotBlank()) {
-                                            Spacer(Modifier.height(6.dp))
+                                            Spacer(Modifier.height(8.dp))
                                             Text(
                                                 text = info.releaseNotes,
                                                 style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 4
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
 

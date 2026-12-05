@@ -291,6 +291,10 @@ data class VpnState(
     val customProxyHost: String = "",
     val customProxyPort: String = "",
     val isFetchingRelay: Boolean = false,
+    val isExitRelayActive: Boolean = false,
+    val activeRelayCount: Int = 0,
+    val localProxyPort: Int = 0,
+    val isAutoDiscoveredRelay: Boolean = false,
     val statusNote: String = "Select any country to route DNS & IP via Velto VPN",
     val liveIpInfo: LiveIpInfo? = null
 )

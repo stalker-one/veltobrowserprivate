@@ -14,12 +14,15 @@ import androidx.core.app.NotificationCompat
 import com.example.MainActivity
 import com.example.R
 import com.example.model.VpnConnectionStatus
+import java.net.Socket
 
 class VeltoVpnService : VpnService() {
 
     private var vpnInterface: ParcelFileDescriptor? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        activeInstance = this
+
         if (intent?.action == ACTION_DISCONNECT) {
             tearDownVpn()
             stopSelf()
@@ -33,9 +36,11 @@ class VeltoVpnService : VpnService() {
         val dnsSecondary = intent?.getStringExtra(EXTRA_DNS_SECONDARY).orEmpty().ifBlank { "8.8.8.8" }
         val proxyHost = intent?.getStringExtra(EXTRA_PROXY_HOST).orEmpty().trim()
         val proxyPort = intent?.getIntExtra(EXTRA_PROXY_PORT, 0) ?: 0
+        val relayCount = intent?.getIntExtra(EXTRA_RELAY_COUNT, 0) ?: 0
+        val exitHostLabel = intent?.getStringExtra(EXTRA_EXIT_HOST_LABEL).orEmpty().trim()
 
         ensureNotificationChannel()
-        val notification = buildNotification(countryName, city, proxyHost, proxyPort)
+        val notification = buildNotification(countryName, city, relayCount, exitHostLabel)
         try {
             startForeground(NOTIFICATION_ID, notification)
         } catch (e: Exception) {
@@ -49,9 +54,11 @@ class VeltoVpnService : VpnService() {
             dnsPrimary = dnsPrimary,
             dnsSecondary = dnsSecondary,
             proxyHost = proxyHost,
-            proxyPort = proxyPort
+            proxyPort = proxyPort,
+            relayCount = relayCount,
+            exitHostLabel = exitHostLabel
         )
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     private fun establishTunnel(
@@ -61,7 +68,9 @@ class VeltoVpnService : VpnService() {
         dnsPrimary: String,
         dnsSecondary: String,
         proxyHost: String,
-        proxyPort: Int
+        proxyPort: Int,
+        relayCount: Int,
+        exitHostLabel: String
     ) {
         runCatching { vpnInterface?.close() }
         vpnInterface = null
@@ -96,10 +105,11 @@ class VeltoVpnService : VpnService() {
             val descriptor = builder.establish()
             if (descriptor != null) {
                 vpnInterface = descriptor
-                val note = if (hasValidProxy) {
-                    "Connected to $countryName ($city) via gateway $proxyHost:$proxyPort"
+                val note = if (hasValidProxy || relayCount > 0) {
+                    val label = exitHostLabel.ifBlank { "$proxyHost:$proxyPort" }
+                    "Exit IP masked via $countryName ($city) · $label"
                 } else {
-                    "VPN Shield active ($countryName · $city · DNS $dnsPrimary)"
+                    "DNS Shield active ($countryName · $dnsPrimary). No public HTTPS exit relay responded for $countryCode."
                 }
                 VpnManager.onServiceConnected(countryCode, note)
             } else {
@@ -126,6 +136,9 @@ class VeltoVpnService : VpnService() {
     }
 
     private fun tearDownVpn() {
+        if (activeInstance === this) {
+            activeInstance = null
+        }
         runCatching { vpnInterface?.close() }
         vpnInterface = null
         stopForegroundCompat()
@@ -163,8 +176,8 @@ class VeltoVpnService : VpnService() {
     private fun buildNotification(
         countryName: String,
         city: String,
-        proxyHost: String,
-        proxyPort: Int
+        relayCount: Int,
+        exitHostLabel: String
     ): Notification {
         val openAppIntent = PendingIntent.getActivity(
             this,
@@ -181,10 +194,10 @@ class VeltoVpnService : VpnService() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
-        val detail = if (proxyHost.isNotBlank() && proxyPort in 1..65535) {
-            "$countryName ($city) · Exit $proxyHost:$proxyPort"
+        val detail = if (relayCount > 0 && exitHostLabel.isNotBlank()) {
+            "$countryName ($city) · Exit $exitHostLabel ($relayCount active)"
         } else {
-            "$countryName ($city) · Protected Tunnel"
+            "$countryName ($city) · DNS Shield Active"
         }
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
@@ -203,6 +216,15 @@ class VeltoVpnService : VpnService() {
         private const val CHANNEL_ID = "velto_vpn_channel"
         private const val NOTIFICATION_ID = 4207
 
+        @Volatile
+        var activeInstance: VeltoVpnService? = null
+            private set
+
+        fun protectSocket(socket: Socket): Boolean {
+            val svc = activeInstance ?: return false
+            return runCatching { svc.protect(socket) }.getOrDefault(false)
+        }
+
         const val ACTION_CONNECT = "com.example.vpn.ACTION_CONNECT"
         const val ACTION_DISCONNECT = "com.example.vpn.ACTION_DISCONNECT"
 
@@ -213,5 +235,7 @@ class VeltoVpnService : VpnService() {
         const val EXTRA_DNS_SECONDARY = "extra_dns_secondary"
         const val EXTRA_PROXY_HOST = "extra_proxy_host"
         const val EXTRA_PROXY_PORT = "extra_proxy_port"
+        const val EXTRA_RELAY_COUNT = "extra_relay_count"
+        const val EXTRA_EXIT_HOST_LABEL = "extra_exit_host_label"
     }
 }

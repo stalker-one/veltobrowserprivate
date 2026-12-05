@@ -10,6 +10,7 @@ import android.provider.MediaStore
 import android.webkit.CookieManager
 import androidx.core.content.FileProvider
 import com.example.model.DownloadStatus
+import com.example.vpn.VpnManager
 import java.io.File
 import java.io.FileOutputStream
 import java.io.RandomAccessFile
@@ -287,7 +288,12 @@ class FastDownloadEngine(
     }
 
     private fun openConnection(url: String, method: String): HttpURLConnection {
-        val conn = URL(url).openConnection() as HttpURLConnection
+        val activeProxy = VpnManager.activeHttpProxy()
+        val conn = (if (activeProxy != null) {
+            URL(url).openConnection(activeProxy)
+        } else {
+            URL(url).openConnection()
+        }) as HttpURLConnection
         conn.requestMethod = method
         conn.connectTimeout = 10_000
         conn.readTimeout = 15_000

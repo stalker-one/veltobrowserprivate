@@ -52,13 +52,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.runtime.remember
 import com.example.firebase.AuthResult
+import com.example.firebase.isGoogleSignInConfigured
 import com.example.firebase.onGoogleSignInClicked
 import com.example.ui.components.VeltoCompassLogo
 import com.example.ui.theme.DangerRose
 import com.example.ui.theme.ShieldEmerald
 import com.example.ui.theme.VeltoBlue
 import com.example.ui.theme.VeltoCyan
+import com.example.ui.theme.WarningAmber
 import kotlinx.coroutines.launch
 
 @Composable
@@ -68,6 +71,7 @@ fun AuthScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val googleConfigured = remember(context) { isGoogleSignInConfigured(context) }
 
     var isLoading by rememberSaveable { mutableStateOf(false) }
     var errorMessage by rememberSaveable { mutableStateOf<String?>(null) }
@@ -169,6 +173,24 @@ fun AuthScreen(
                 }
 
                 Spacer(Modifier.height(18.dp))
+
+                if (!googleConfigured && errorMessage == null) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = WarningAmber.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, WarningAmber.copy(alpha = 0.45f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 12.dp)
+                    ) {
+                        Text(
+                            text = "This APK was compiled without app/google-services.json. To enable Google Sign-In on GitHub Builds, add your GOOGLE_SERVICES_JSON secret in GitHub Actions and rebuild, or use Local Mode below.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                }
 
                 if (errorMessage != null) {
                     Surface(

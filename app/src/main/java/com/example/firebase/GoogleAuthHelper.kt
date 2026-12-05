@@ -61,6 +61,9 @@ private fun resolveWebClientId(context: Context): String? {
     }.getOrNull()
 }
 
+fun isGoogleSignInConfigured(context: Context): Boolean =
+    resolveWebClientId(context) != null && ensureFirebaseReady(context)
+
 suspend fun attemptAutoSignIn(context: Context): AuthResult {
     val webClientId = resolveWebClientId(context) ?: return AuthResult.Cancelled
     val googleIdOption = GetGoogleIdOption.Builder()
@@ -78,15 +81,31 @@ suspend fun attemptAutoSignIn(context: Context): AuthResult {
 
 suspend fun onGoogleSignInClicked(context: Context): AuthResult {
     val webClientId = resolveWebClientId(context)
-        ?: return AuthResult.Error("Google Sign-In is not configured for this build (missing google-services.json).")
+        ?: return AuthResult.Error("Google Sign-In is not configured for this APK build. Include app/google-services.json or set the GOOGLE_SERVICES_JSON GitHub Secret and rebuild.")
     val signInOption = GetSignInWithGoogleOption.Builder(webClientId)
         .build()
 
-    val request = GetCredentialRequest.Builder()
+    val primaryRequest = GetCredentialRequest.Builder()
         .addCredentialOption(signInOption)
         .build()
 
-    return executeCredentialSignIn(context, request, isSilent = false)
+    val primaryResult = executeCredentialSignIn(context, primaryRequest, isSilent = false)
+    if (primaryResult is AuthResult.Error &&
+        primaryResult.message.contains("No Google account", ignoreCase = true)
+    ) {
+        val fallbackOption = GetGoogleIdOption.Builder()
+            .setFilterByAuthorizedAccounts(false)
+            .setServerClientId(webClientId)
+            .build()
+        val fallbackRequest = GetCredentialRequest.Builder()
+            .addCredentialOption(fallbackOption)
+            .build()
+        val fallbackResult = executeCredentialSignIn(context, fallbackRequest, isSilent = false)
+        if (fallbackResult is AuthResult.Success || fallbackResult is AuthResult.Cancelled) {
+            return fallbackResult
+        }
+    }
+    return primaryResult
 }
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {

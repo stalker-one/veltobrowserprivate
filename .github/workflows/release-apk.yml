@@ -68,11 +68,29 @@ jobs:
           fi
 
       - name: Restore google-services.json if provided in secrets
+        id: gs_check
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
-          if [ -n "$GOOGLE_SERVICES_JSON" ] && [ ! -f app/google-services.json ]; then
-            printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+          if [ ! -f app/google-services.json ] && [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            TRIMMED=$(printf '%s' "$GOOGLE_SERVICES_JSON" | sed 's/^[[:space:]]*//')
+            case "$TRIMMED" in
+              \{*)
+                printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+                ;;
+              *)
+                printf '%s' "$GOOGLE_SERVICES_JSON" | tr -d '\r\n' | base64 -d > app/google-services.json || true
+                ;;
+            esac
+          fi
+
+          if [ -s app/google-services.json ] && python3 -c "import json,sys; d=json.load(open('app/google-services.json')); sys.exit(0 if any(c.get('client_type')==3 for cl in d.get('client',[]) for c in cl.get('oauth_client',[])) else 1)" 2>/dev/null; then
+            echo "google_services_ok=true" >> "$GITHUB_OUTPUT"
+            echo "Verified valid app/google-services.json with OAuth client_type 3."
+          else
+            echo "google_services_ok=false" >> "$GITHUB_OUTPUT"
+            rm -f app/google-services.json
+            echo "::warning::app/google-services.json is missing or invalid in this CI build. Add GOOGLE_SERVICES_JSON to GitHub Repository Secrets (or commit app/google-services.json) so Firebase and Google Sign-In work in the APK."
           fi
 
       - name: Build Velto-Browser APK
@@ -94,6 +112,7 @@ jobs:
           name: Velto-Browser v1.1.${{ github.run_number }}
           body: |
             Automated Android APK build for **Velto-Browser**.
+            Firebase & Google Sign-In configured: `${{ steps.gs_check.outputs.google_services_ok }}`.
             Download `Velto-Browser.apk` below to install or update on your Android device.
           files: release-artifacts/Velto-Browser.apk
           fail_on_unmatched_files: true

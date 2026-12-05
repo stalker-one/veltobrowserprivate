@@ -115,10 +115,6 @@ fun VpnScreen(
     ) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
             VpnManager.startVpn(context)
-            scope.launch {
-                delay(900L)
-                VpnManager.refreshLivePublicIp()
-            }
         } else {
             onShowToast("VPN permission cancelled.")
         }
@@ -130,10 +126,6 @@ fun VpnScreen(
             vpnPermissionLauncher.launch(prepareIntent)
         } else {
             VpnManager.startVpn(context)
-            scope.launch {
-                delay(900L)
-                VpnManager.refreshLivePublicIp()
-            }
         }
     }
 
@@ -227,18 +219,30 @@ fun VpnScreen(
                         }
 
                         if (vpnState.status == VpnConnectionStatus.CONNECTED) {
+                            val badgeColor = if (vpnState.isExitRelayActive) ShieldEmerald else WarningAmber
+                            val badgeLabel = if (vpnState.isExitRelayActive) {
+                                "Exit IP (${vpnState.activeRelayCount}) · ${formatDuration(elapsedSeconds)}"
+                            } else {
+                                "DNS Shield · ${formatDuration(elapsedSeconds)}"
+                            }
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
-                                color = ShieldEmerald.copy(alpha = 0.14f)
+                                color = badgeColor.copy(alpha = 0.14f)
                             ) {
                                 Text(
-                                    text = formatDuration(elapsedSeconds),
+                                    text = badgeLabel,
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = ShieldEmerald,
+                                    color = badgeColor,
                                     fontWeight = FontWeight.Bold,
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                                 )
                             }
+                        } else if (vpnState.status == VpnConnectionStatus.CONNECTING) {
+                            CircularProgressIndicator(
+                                strokeWidth = 2.5.dp,
+                                color = WarningAmber,
+                                modifier = Modifier.size(20.dp)
+                            )
                         }
                     }
 
@@ -264,10 +268,13 @@ fun VpnScreen(
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold
                                 )
-                                val routeModeText = if (vpnState.customProxyHost.isNotBlank() && vpnState.customProxyPort.isNotBlank()) {
-                                    "Exit Gateway ${vpnState.customProxyHost}:${vpnState.customProxyPort} · DNS ${vpnState.selectedCountry.dnsPrimary}"
-                                } else {
-                                    "Protected DNS ${vpnState.selectedCountry.dnsPrimary} · Ping ~${vpnState.selectedCountry.latencyMs}ms"
+                                val routeModeText = when {
+                                    vpnState.isExitRelayActive && vpnState.customProxyHost.isNotBlank() ->
+                                        "Active Exit ${vpnState.customProxyHost}:${vpnState.customProxyPort} · Local Relay :${vpnState.localProxyPort}"
+                                    vpnState.customProxyHost.isNotBlank() && vpnState.customProxyPort.isNotBlank() ->
+                                        "Configured Gateway ${vpnState.customProxyHost}:${vpnState.customProxyPort} · DNS ${vpnState.selectedCountry.dnsPrimary}"
+                                    else ->
+                                        "Auto-discover HTTPS Relay or DNS ${vpnState.selectedCountry.dnsPrimary} · Ping ~${vpnState.selectedCountry.latencyMs}ms"
                                 }
                                 Text(
                                     text = routeModeText,
@@ -462,7 +469,7 @@ fun VpnScreen(
                                     val msg = VpnManager.findLiveCountryRelay(vpnState.selectedCountry)
                                     onShowToast(msg)
                                     if (vpnState.status == VpnConnectionStatus.CONNECTED) {
-                                        VpnManager.startVpn(context)
+                                        VpnManager.refreshLivePublicIp()
                                     }
                                 }
                             },
@@ -541,13 +548,13 @@ fun VpnScreen(
                 selected = selected,
                 connectedHere = connectedHere,
                 onClick = {
-                    VpnManager.selectCountry(country)
-                    if (vpnState.status == VpnConnectionStatus.CONNECTED) {
-                        VpnManager.startVpn(context)
-                        scope.launch {
-                            delay(800L)
-                            VpnManager.refreshLivePublicIp()
-                        }
+                    if (vpnState.status == VpnConnectionStatus.CONNECTED ||
+                        vpnState.status == VpnConnectionStatus.CONNECTING
+                    ) {
+                        VpnManager.selectCountry(country)
+                        VpnManager.startVpn(context, countryOverride = country)
+                    } else {
+                        VpnManager.selectCountry(country)
                     }
                 },
                 modifier = Modifier

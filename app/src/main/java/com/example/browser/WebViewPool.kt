@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.os.Build
 import android.os.Bundle
 import android.view.View
+import android.webkit.CookieManager
 import android.webkit.DownloadListener
 import android.webkit.URLUtil
 import android.webkit.WebChromeClient
@@ -14,7 +15,12 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import com.example.vpn.VpnManager
 import java.io.ByteArrayInputStream
+import java.io.FilterInputStream
+import java.net.HttpURLConnection
+import java.net.Proxy
+import java.net.URL
 import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
 
@@ -342,6 +348,20 @@ object WebViewPool {
                             ByteArrayInputStream(emptyResponseBytes)
                         )
                     }
+
+                    val activeProxy = VpnManager.activeHttpProxy()
+                    val scheme = uri?.scheme?.lowercase().orEmpty()
+                    if (activeProxy != null &&
+                        request != null &&
+                        request.method.equals("GET", ignoreCase = true) &&
+                        (scheme == "http" || scheme == "https") &&
+                        !request.requestHeaders.containsKey("Range")
+                    ) {
+                        fetchViaVpnProxy(uri.toString(), request, activeProxy, isIncognito)?.let {
+                            return it
+                        }
+                    }
+
                     return super.shouldInterceptRequest(view, request)
                 }
 
@@ -545,5 +565,80 @@ object WebViewPool {
             dotIdx = host.indexOf('.', dotIdx + 1)
         }
         return false
+    }
+
+    private fun fetchViaVpnProxy(
+        targetUrl: String,
+        request: WebResourceRequest,
+        proxy: Proxy,
+        isIncognito: Boolean
+    ): WebResourceResponse? {
+        return try {
+            val conn = (URL(targetUrl).openConnection(proxy) as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 7_500
+                readTimeout = 10_000
+                instanceFollowRedirects = true
+            }
+            request.requestHeaders.forEach { (key, value) ->
+                if (!key.equals("Accept-Encoding", ignoreCase = true) &&
+                    !key.equals("Host", ignoreCase = true)
+                ) {
+                    conn.setRequestProperty(key, value)
+                }
+            }
+            if (!isIncognito) {
+                runCatching { CookieManager.getInstance()?.getCookie(targetUrl) }
+                    .getOrNull()
+                    ?.takeIf { it.isNotBlank() }
+                    ?.let { cookie ->
+                        if (conn.getRequestProperty("Cookie").isNullOrBlank()) {
+                            conn.setRequestProperty("Cookie", cookie)
+                        }
+                    }
+            }
+
+            val statusCode = conn.responseCode.takeIf { it in 100..599 } ?: 200
+            val reason = conn.responseMessage?.takeIf { it.isNotBlank() } ?: "OK"
+            val rawContentType = conn.contentType ?: "text/html"
+            val mimeType = rawContentType.substringBefore(';').trim().ifBlank { "text/html" }
+            val charset = rawContentType
+                .substringAfter("charset=", "")
+                .substringBefore(';')
+                .trim()
+                .ifBlank { "utf-8" }
+
+            val responseHeaders = linkedMapOf<String, String>()
+            val cookieMgr = if (!isIncognito) runCatching { CookieManager.getInstance() }.getOrNull() else null
+            conn.headerFields?.forEach { (headerName, values) ->
+                if (headerName != null && !values.isNullOrEmpty()) {
+                    if (headerName.equals("Set-Cookie", ignoreCase = true)) {
+                        values.forEach { setCookie ->
+                            runCatching { cookieMgr?.setCookie(targetUrl, setCookie) }
+                        }
+                    } else if (!headerName.equals("Content-Encoding", ignoreCase = true) &&
+                        !headerName.equals("Transfer-Encoding", ignoreCase = true) &&
+                        !headerName.equals("Content-Length", ignoreCase = true)
+                    ) {
+                        responseHeaders[headerName] = values.last()
+                    }
+                }
+            }
+
+            val rawStream = if (statusCode >= 400) (conn.errorStream ?: conn.inputStream) else conn.inputStream
+            val managedStream = object : FilterInputStream(rawStream) {
+                override fun close() {
+                    try {
+                        super.close()
+                    } finally {
+                        runCatching { conn.disconnect() }
+                    }
+                }
+            }
+
+            WebResourceResponse(mimeType, charset, statusCode, reason, responseHeaders, managedStream)
+        } catch (_: Exception) {
+            null
+        }
     }
 }

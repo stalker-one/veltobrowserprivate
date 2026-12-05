@@ -52,9 +52,16 @@ jobs:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
           if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
-            printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n' | base64 -d > debug.keystore
-          elif [ -f debug.keystore.base64 ]; then
-            tr -d '\r\n' < debug.keystore.base64 | base64 -d > debug.keystore
+            if printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > debug.keystore.tmp 2>/dev/null && [ -s debug.keystore.tmp ] && keytool -list -keystore debug.keystore.tmp -storepass android >/dev/null 2>&1; then
+              mv debug.keystore.tmp debug.keystore
+              echo "Loaded signing keystore from ANDROID_KEYSTORE_BASE64 secret."
+            else
+              rm -f debug.keystore.tmp
+              echo "::warning::ANDROID_KEYSTORE_BASE64 secret could not be decoded with storepass 'android'; falling back to debug.keystore.base64 or cache."
+            fi
+          fi
+          if [ ! -s debug.keystore ] && [ -f debug.keystore.base64 ]; then
+            tr -d '[:space:]' < debug.keystore.base64 | base64 -d > debug.keystore
           fi
           if [ ! -s debug.keystore ]; then
             keytool -genkeypair -v \
@@ -81,7 +88,7 @@ jobs:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
           ACTIVE_SHA1: ${{ steps.sign_info.outputs.sha1 }}
         run: |
-          if [ ! -f app/google-services.json ] && [ -n "$GOOGLE_SERVICES_JSON" ]; then
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
             python3 -c 'import textwrap; exec(textwrap.dedent("""
               import base64, json, os
               raw = os.environ.get("GOOGLE_SERVICES_JSON", "").strip()
@@ -131,8 +138,16 @@ jobs:
           APK_CERTS=$(keytool -printcert -jarfile release-artifacts/Velto-Browser.apk 2>/dev/null || true)
           APK_SHA1=$(printf '%s\n' "$APK_CERTS" | grep -oE '([0-9A-Fa-f]{2}:){19}[0-9A-Fa-f]{2}' | head -n 1 | tr '[:lower:]' '[:upper:]')
           APK_SHA256=$(printf '%s\n' "$APK_CERTS" | grep -oE '([0-9A-Fa-f]{2}:){31}[0-9A-Fa-f]{2}' | head -n 1 | tr '[:lower:]' '[:upper:]')
-          echo "sha1=${APK_SHA1:-${{ steps.sign_info.outputs.sha1 }}}" >> "$GITHUB_OUTPUT"
-          echo "sha256=${APK_SHA256:-${{ steps.sign_info.outputs.sha256 }}}" >> "$GITHUB_OUTPUT"
+          FINAL_SHA1="${APK_SHA1:-${{ steps.sign_info.outputs.sha1 }}}"
+          FINAL_SHA256="${APK_SHA256:-${{ steps.sign_info.outputs.sha256 }}}"
+          SHA1_NORM=$(printf '%s' "$FINAL_SHA1" | tr -d ':' | tr '[:upper:]' '[:lower:]')
+          APK_SHA1_MATCHED=false
+          if [ -n "$SHA1_NORM" ] && [ -s app/google-services.json ] && grep -qi "$SHA1_NORM" app/google-services.json; then
+            APK_SHA1_MATCHED=true
+          fi
+          echo "sha1=$FINAL_SHA1" >> "$GITHUB_OUTPUT"
+          echo "sha256=$FINAL_SHA256" >> "$GITHUB_OUTPUT"
+          echo "sha1_matched=$APK_SHA1_MATCHED" >> "$GITHUB_OUTPUT"
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
@@ -143,7 +158,7 @@ jobs:
           body: |
             Automated Android APK build for **Velto-Browser**.
             - Firebase & Google Sign-In configured: `${{ steps.gs_check.outputs.google_services_ok }}`
-            - APK SHA-1 matched in `google-services.json`: `${{ steps.gs_check.outputs.sha1_matched }}`
+            - APK SHA-1 matched in `google-services.json`: `${{ steps.apk_info.outputs.sha1_matched }}`
             - Signing SHA-1: `${{ steps.apk_info.outputs.sha1 }}`
             - Signing SHA-256: `${{ steps.apk_info.outputs.sha256 }}`
             Download `Velto-Browser.apk` below to install or update on your Android device.

@@ -1,0 +1,55 @@
+{
+  "project_info": {
+    "project_number": "164950357423",
+    "project_id": "gen-lang-client-0724859608",
+    "storage_bucket": "gen-lang-client-0724859608.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:164950357423:android:0818824c21e2227559ab5a",
+        "android_client_info": {
+          "package_name": "com.aistudio.veltobrowser.k7m2px"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "164950357423-c8qhn867ping6igl1j3f4fctjc48u925.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aistudio.veltobrowser.k7m2px",
+            "certificate_hash": "ea1e22c77c816b396e248542c23c3a1b27c937c0"
+          }
+        },
+        {
+          "client_id": "164950357423-pnr6rh7jmssv1du3ugjmn10fjqnlgbo8.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aistudio.veltobrowser.k7m2px",
+            "certificate_hash": "846258cc422cb44bf5df686f4e0408bb4eb2d16c"
+          }
+        },
+        {
+          "client_id": "164950357423-ifl4s3b59ht8mnrl8fledpfmmpiqsas3.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDgodzeBy-yUBPhqZfZaRC-PcymurYbhK0"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "164950357423-ifl4s3b59ht8mnrl8fledpfmmpiqsas3.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

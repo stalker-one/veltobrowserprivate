@@ -497,12 +497,11 @@ class BrowserViewModel(
         if (clearCache) {
             android.webkit.WebStorage.getInstance().deleteAllData()
         }
+        var toDelete = emptyList<DownloadItem>()
         _uiState.update { state ->
             val updatedHistory = if (clearHistory) emptyList() else state.history
             val updatedDownloads = if (clearDownloads) {
-                state.downloads
-                    .filter { it.status != DownloadStatus.DOWNLOADING }
-                    .forEach { fastDownloader.deleteFiles(it.id, it.fileName, it.localFilePath) }
+                toDelete = state.downloads.filter { it.status != DownloadStatus.DOWNLOADING }
                 val filtered = state.downloads.filter { it.status == DownloadStatus.DOWNLOADING }
                 repository.saveDownloads(filtered)
                 filtered
@@ -510,6 +509,11 @@ class BrowserViewModel(
                 state.downloads
             }
             state.copy(history = updatedHistory, downloads = updatedDownloads)
+        }
+        if (toDelete.isNotEmpty()) {
+            viewModelScope.launch(Dispatchers.IO) {
+                toDelete.forEach { fastDownloader.deleteFiles(it.id, it.fileName, it.localFilePath) }
+            }
         }
         if (clearHistory) {
             viewModelScope.launch { repository.clearAllHistory() }
@@ -610,31 +614,60 @@ class BrowserViewModel(
 
     fun openDownloadedFile(id: String) {
         val target = _uiState.value.downloads.firstOrNull { it.id == id } ?: return
-        val opened = fastDownloader.openFile(
-            localFilePath = target.localFilePath,
-            mimeType = mimeTypeForFileName(target.fileName)
+        if (target.fileName.endsWith(".apk", ignoreCase = true)) {
+            installDownloadedApk(target)
+        }
+    }
+
+    fun installDownloadedApk(item: DownloadItem) {
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                fastDownloader.installApk(item.localFilePath, item.fileName)
+            }
+            when (result) {
+                com.example.browser.ApkInstallResult.Launched -> Unit
+                com.example.browser.ApkInstallResult.NeedsUnknownSourcesPermission -> {
+                    showToast("Enable \"Allow from this source\" for Velto-Browser, then tap the APK again.")
+                }
+                com.example.browser.ApkInstallResult.FileMissing -> {
+                    showToast("${item.fileName} is no longer on device storage.")
+                }
+                is com.example.browser.ApkInstallResult.Error -> {
+                    showToast(result.message)
+                }
+            }
+        }
+    }
+
+    fun shareDownloadedFileExternally(item: DownloadItem) {
+        val launched = fastDownloader.shareOrOpenExternally(
+            localFilePath = item.localFilePath,
+            fileName = item.fileName,
+            mimeType = mimeTypeForFileName(item.fileName)
         )
-        if (!opened) {
-            openDeviceDownloadsToInstallApk()
+        if (!launched) {
+            showToast("No compatible external app found for ${item.fileName}")
         }
     }
 
     fun deleteDownload(id: String) {
+        val target = _uiState.value.downloads.firstOrNull { it.id == id }
         _uiState.update { state ->
-            val target = state.downloads.firstOrNull { it.id == id }
-            if (target != null) {
-                fastDownloader.deleteFiles(target.id, target.fileName, target.localFilePath)
-                if (target.systemDownloadId > 0L) {
-                    try {
-                        val dm = getApplication<Application>().getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-                        dm.remove(target.systemDownloadId)
-                    } catch (_: Exception) {
-                    }
-                }
-            }
             val updated = state.downloads.filterNot { it.id == id }
             repository.saveDownloads(updated)
             state.copy(downloads = updated)
+        }
+        if (target != null) {
+            viewModelScope.launch(Dispatchers.IO) {
+                fastDownloader.deleteFiles(target.id, target.fileName, target.localFilePath)
+                if (target.systemDownloadId > 0L) {
+                    runCatching {
+                        val dm = getApplication<Application>().getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+                        dm.remove(target.systemDownloadId)
+                    }
+                }
+            }
+            showToast("Deleted ${target.fileName} from device")
         }
     }
 
@@ -643,24 +676,29 @@ class BrowserViewModel(
             var changed = false
             val updated = state.downloads.map { item ->
                 if (item.id == snapshot.id) {
-                    changed = true
-                    val speedText = when (snapshot.status) {
-                        DownloadStatus.DOWNLOADING ->
-                            FastDownloadEngine.formatSpeed(snapshot.speedBytesPerSec)
-                                .ifBlank { "Downloading..." }
-                        DownloadStatus.PAUSED -> "Paused"
-                        DownloadStatus.COMPLETED -> "Completed"
-                        DownloadStatus.FAILED -> "Failed · Tap to retry"
+                    // Prevent delayed DOWNLOADING ticker ticks from overriding an immediate PAUSED state
+                    if (snapshot.status == DownloadStatus.DOWNLOADING && item.status == DownloadStatus.PAUSED) {
+                        item
+                    } else {
+                        changed = true
+                        val speedText = when (snapshot.status) {
+                            DownloadStatus.DOWNLOADING ->
+                                FastDownloadEngine.formatSpeed(snapshot.speedBytesPerSec)
+                                    .ifBlank { "Downloading..." }
+                            DownloadStatus.PAUSED -> "Paused"
+                            DownloadStatus.COMPLETED -> "Completed"
+                            DownloadStatus.FAILED -> "Failed · Tap to retry"
+                        }
+                        item.copy(
+                            downloadedMb = snapshot.downloadedBytes / (1024f * 1024f),
+                            totalMb = if (snapshot.totalBytes > 0L) {
+                                snapshot.totalBytes / (1024f * 1024f)
+                            } else item.totalMb,
+                            status = snapshot.status,
+                            speedLabel = speedText,
+                            localFilePath = snapshot.localFilePath ?: item.localFilePath
+                        )
                     }
-                    item.copy(
-                        downloadedMb = snapshot.downloadedBytes / (1024f * 1024f),
-                        totalMb = if (snapshot.totalBytes > 0L) {
-                            snapshot.totalBytes / (1024f * 1024f)
-                        } else item.totalMb,
-                        status = snapshot.status,
-                        speedLabel = speedText,
-                        localFilePath = snapshot.localFilePath ?: item.localFilePath
-                    )
                 } else item
             }
             if (changed && snapshot.status != DownloadStatus.DOWNLOADING) {
@@ -670,7 +708,7 @@ class BrowserViewModel(
         }
     }
 
-    private fun mimeTypeForFileName(fileName: String): String {
+    fun mimeTypeForFileName(fileName: String): String {
         val ext = fileName.substringAfterLast('.', "").lowercase()
         if (ext == "apk") return "application/vnd.android.package-archive"
         return MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "*/*"

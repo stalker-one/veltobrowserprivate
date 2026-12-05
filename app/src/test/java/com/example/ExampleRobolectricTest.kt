@@ -139,9 +139,48 @@ class ExampleRobolectricTest {
   }
 
   @Test
-  fun `fast download engine formats speeds cleanly`() {
+  fun `fast download engine formats speeds and computes chunk ranges cleanly`() {
     assertEquals("", com.example.browser.FastDownloadEngine.formatSpeed(0L))
     assertEquals("512 KB/s", com.example.browser.FastDownloadEngine.formatSpeed(512L * 1024L))
     assertEquals("4.5 MB/s", com.example.browser.FastDownloadEngine.formatSpeed((4.5 * 1024 * 1024).toLong()))
+
+    assertEquals(12_345_678L, com.example.browser.FastDownloadEngine.parseContentRangeTotal("bytes 0-0/12345678"))
+    val ranges = com.example.browser.FastDownloadEngine.computeChunkRanges(1001L, 4)
+    assertEquals(4, ranges.size)
+    assertEquals(0L, ranges.first().start)
+    assertEquals(1000L, ranges.last().end)
+    assertEquals(1001L, ranges.sumOf { it.expectedSize })
+  }
+
+  @Test
+  fun `in app file reader classifies common download types cleanly`() {
+    assertEquals(
+      com.example.browser.InAppFileKind.APK,
+      com.example.browser.InAppFileReader.classifyFileKind("Velto-Browser-v1.1.19.apk")
+    )
+    assertEquals(
+      com.example.browser.InAppFileKind.PDF,
+      com.example.browser.InAppFileReader.classifyFileKind("invoice.pdf")
+    )
+    assertEquals(
+      com.example.browser.InAppFileKind.IMAGE,
+      com.example.browser.InAppFileReader.classifyFileKind("photo.webp")
+    )
+    assertEquals(
+      com.example.browser.InAppFileKind.VIDEO,
+      com.example.browser.InAppFileReader.classifyFileKind("clip.mp4")
+    )
+    assertEquals(
+      com.example.browser.InAppFileKind.AUDIO,
+      com.example.browser.InAppFileReader.classifyFileKind("track.mp3")
+    )
+    assertEquals(
+      com.example.browser.InAppFileKind.TEXT,
+      com.example.browser.InAppFileReader.classifyFileKind("config.json")
+    )
+    assertEquals(
+      com.example.browser.InAppFileKind.ARCHIVE,
+      com.example.browser.InAppFileReader.classifyFileKind("bundle.zip")
+    )
   }
 }

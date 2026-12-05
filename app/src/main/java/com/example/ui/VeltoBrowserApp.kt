@@ -594,10 +594,13 @@ private fun VeltoPageViewport(
                     selectedFilter = engineState.downloadFilter,
                     onSelectFilter = engineState::updateDownloadFilter,
                     onTogglePauseResume = viewModel::togglePauseResumeDownload,
-                    onOpenDownload = viewModel::openDownloadedFile,
+                    onInstallApk = viewModel::installDownloadedApk,
+                    onShareExternally = viewModel::shareDownloadedFileExternally,
                     onDeleteDownload = viewModel::deleteDownload,
                     onStartUrlDownload = viewModel::startDirectUrlDownload,
-                    onOpenSystemDownloads = viewModel::openDeviceDownloadsToInstallApk
+                    onOpenHtmlInTab = { url, title -> navigateUrl(url, title) },
+                    onShowToast = viewModel::showToast,
+                    mimeTypeForFileName = viewModel::mimeTypeForFileName
                 )
             }
             is VeltoPage.Extensions -> {

@@ -24,13 +24,14 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.InstallMobile
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -38,7 +39,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -63,6 +63,7 @@ import androidx.compose.ui.unit.dp
 import com.example.model.DownloadFilter
 import com.example.model.DownloadItem
 import com.example.model.DownloadStatus
+import com.example.ui.components.InAppDownloadViewerDialog
 import com.example.ui.theme.DangerRose
 import com.example.ui.theme.ShieldEmerald
 import com.example.ui.theme.VeltoBlue
@@ -76,13 +77,17 @@ fun DownloadsScreen(
     selectedFilter: DownloadFilter,
     onSelectFilter: (DownloadFilter) -> Unit,
     onTogglePauseResume: (String) -> Unit,
-    onOpenDownload: (String) -> Unit,
+    onInstallApk: (DownloadItem) -> Unit,
+    onShareExternally: (DownloadItem) -> Unit,
     onDeleteDownload: (String) -> Unit,
     onStartUrlDownload: (String) -> Unit,
-    onOpenSystemDownloads: () -> Unit
+    onOpenHtmlInTab: (String, String) -> Unit,
+    onShowToast: (String) -> Unit,
+    mimeTypeForFileName: (String) -> String
 ) {
     var showUrlDialog by rememberSaveable { mutableStateOf(false) }
     var directUrl by rememberSaveable { mutableStateOf("") }
+    var viewingItem by remember { mutableStateOf<DownloadItem?>(null) }
 
     val filtered = remember(uiState.downloads, selectedFilter) {
         when (selectedFilter) {
@@ -130,7 +135,7 @@ fun DownloadsScreen(
                             text = if (uiState.activeDownloadCount > 0) {
                                 "${uiState.activeDownloadCount} active · 4-stream turbo · Tap to pause"
                             } else {
-                                "4-stream turbo downloader · Tap card to pause/resume"
+                                "Opens all files in-app · APKs install directly"
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -142,27 +147,15 @@ fun DownloadsScreen(
 
                 Spacer(Modifier.width(8.dp))
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(
-                        onClick = { showUrlDialog = true },
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.testTag("downloads_add_url_button")
-                    ) {
-                        Icon(Icons.Filled.Add, null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("URL")
-                    }
-
-                    Button(
-                        onClick = onOpenSystemDownloads,
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = VeltoBlue),
-                        modifier = Modifier.testTag("downloads_open_system_button")
-                    ) {
-                        Icon(Icons.Filled.FolderOpen, null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Files")
-                    }
+                Button(
+                    onClick = { showUrlDialog = true },
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = VeltoBlue),
+                    modifier = Modifier.testTag("downloads_add_url_button")
+                ) {
+                    Icon(Icons.Filled.Add, null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Add URL")
                 }
             }
 
@@ -208,7 +201,7 @@ fun DownloadsScreen(
                         )
                         Spacer(Modifier.height(10.dp))
                         Text(
-                            text = "No downloads yet. Downloads use 4 parallel streams and support tap-to-pause and tap-to-resume.",
+                            text = "No downloads yet. Downloads support 4-stream turbo speed, instant pause/resume, direct APK installation, and built-in viewing for all file types.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center
@@ -222,22 +215,47 @@ fun DownloadsScreen(
                     modifier = Modifier.fillMaxSize()
                 ) {
                     items(filtered, key = { it.id }, contentType = { "download_card" }) { item ->
+                        val isApk = item.fileName.endsWith(".apk", ignoreCase = true)
                         DownloadCard(
                             item = item,
+                            isApk = isApk,
                             onCardClick = {
                                 if (item.status == DownloadStatus.COMPLETED) {
-                                    onOpenDownload(item.id)
+                                    if (isApk) {
+                                        onInstallApk(item)
+                                    } else {
+                                        viewingItem = item
+                                    }
                                 } else {
                                     onTogglePauseResume(item.id)
                                 }
                             },
+                            onInspectInApp = { viewingItem = item },
                             onTogglePauseResume = { onTogglePauseResume(item.id) },
-                            onDelete = { onDeleteDownload(item.id) }
+                            onDelete = {
+                                if (viewingItem?.id == item.id) {
+                                    viewingItem = null
+                                }
+                                onDeleteDownload(item.id)
+                            }
                         )
                     }
                 }
             }
         }
+    }
+
+    val activeViewerItem = viewingItem
+    if (activeViewerItem != null) {
+        InAppDownloadViewerDialog(
+            item = activeViewerItem,
+            mimeType = mimeTypeForFileName(activeViewerItem.fileName),
+            onDismiss = { viewingItem = null },
+            onInstallApk = onInstallApk,
+            onOpenHtmlInTab = onOpenHtmlInTab,
+            onShareExternally = onShareExternally,
+            onShowToast = onShowToast
+        )
     }
 
     if (showUrlDialog) {
@@ -299,7 +317,9 @@ fun DownloadsScreen(
 @Composable
 private fun DownloadCard(
     item: DownloadItem,
+    isApk: Boolean,
     onCardClick: () -> Unit,
+    onInspectInApp: () -> Unit,
     onTogglePauseResume: () -> Unit,
     onDelete: () -> Unit
 ) {
@@ -345,7 +365,12 @@ private fun DownloadCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    val statusDetail = item.speedLabel.ifBlank { item.status.label }
+                    val statusDetail = when {
+                        item.status == DownloadStatus.COMPLETED && isApk -> "Tap to install APK"
+                        item.status == DownloadStatus.COMPLETED -> "Tap to open in-app"
+                        item.speedLabel.isNotBlank() -> item.speedLabel
+                        else -> item.status.label
+                    }
                     val sizeSummary = if (item.totalMb > 0f) {
                         String.format(
                             Locale.US,
@@ -365,10 +390,10 @@ private fun DownloadCard(
                     Text(
                         text = sizeSummary,
                         style = MaterialTheme.typography.bodySmall,
-                        color = if (item.status == DownloadStatus.DOWNLOADING) {
-                            VeltoBlue
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
+                        color = when (item.status) {
+                            DownloadStatus.DOWNLOADING -> VeltoBlue
+                            DownloadStatus.COMPLETED -> ShieldEmerald
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
                         },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -423,14 +448,64 @@ private fun DownloadCard(
                         }
                     }
                     DownloadStatus.COMPLETED -> {
-                        Icon(
-                            Icons.Filled.CheckCircle,
-                            contentDescription = "Completed",
-                            tint = ShieldEmerald,
-                            modifier = Modifier
-                                .padding(horizontal = 8.dp)
-                                .size(22.dp)
-                        )
+                        if (isApk) {
+                            IconButton(
+                                onClick = onInspectInApp,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("inspect_apk_${item.id}")
+                            ) {
+                                Icon(
+                                    Icons.Filled.Info,
+                                    contentDescription = "Inspect APK details",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            IconButton(
+                                onClick = onCardClick,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("install_apk_${item.id}")
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(ShieldEmerald.copy(alpha = 0.16f))
+                                ) {
+                                    Icon(
+                                        Icons.Filled.InstallMobile,
+                                        contentDescription = "Install APK",
+                                        tint = ShieldEmerald,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        } else {
+                            IconButton(
+                                onClick = onInspectInApp,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("open_in_app_${item.id}")
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(ShieldEmerald.copy(alpha = 0.16f))
+                                ) {
+                                    Icon(
+                                        Icons.Filled.Visibility,
+                                        contentDescription = "Open file in Velto-Browser",
+                                        tint = ShieldEmerald,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -442,7 +517,7 @@ private fun DownloadCard(
                 ) {
                     Icon(
                         Icons.Filled.DeleteOutline,
-                        contentDescription = "Delete download",
+                        contentDescription = "Delete download from device",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }

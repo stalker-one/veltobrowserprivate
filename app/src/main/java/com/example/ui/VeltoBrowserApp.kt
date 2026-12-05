@@ -53,6 +53,7 @@ import com.example.ui.screens.DownloadsScreen
 import com.example.ui.screens.ExtensionsScreen
 import com.example.ui.screens.HistoryScreen
 import com.example.ui.screens.IncognitoScreen
+import com.example.ui.screens.NetworkSpeedTestScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.StartPageScreen
 import com.example.ui.screens.TabSwitcherScreen
@@ -611,6 +612,11 @@ private fun VeltoPageViewport(
             }
             is VeltoPage.Vpn -> {
                 VpnScreen(
+                    onShowToast = viewModel::showToast
+                )
+            }
+            is VeltoPage.SpeedTest -> {
+                NetworkSpeedTestScreen(
                     onShowToast = viewModel::showToast
                 )
             }

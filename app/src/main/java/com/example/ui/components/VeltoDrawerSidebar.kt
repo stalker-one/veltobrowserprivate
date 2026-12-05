@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.Tab
 import androidx.compose.material.icons.filled.VpnLock
@@ -96,6 +97,7 @@ fun VeltoSidebarDrawerContent(
             listOf(
                 DrawerPageEntry("Start Page", "velto://start", Icons.Filled.Home),
                 DrawerPageEntry("Velto VPN & IP", "velto://vpn", Icons.Filled.VpnLock, vpnBadge),
+                DrawerPageEntry("Network Speed Test", "velto://speedtest", Icons.Filled.Speed),
                 DrawerPageEntry("Tabs Switcher", "velto://tabs", Icons.Filled.Tab, "$tabCount"),
                 DrawerPageEntry("Incognito Mode", "velto://incognito", Icons.Outlined.VisibilityOff),
                 DrawerPageEntry("Bookmarks", "velto://bookmarks", Icons.Filled.Bookmark, "$bookmarkCount"),

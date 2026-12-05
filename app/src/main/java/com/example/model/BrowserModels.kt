@@ -52,6 +52,7 @@ sealed class VeltoPage(val url: String, val title: String) {
     data object Downloads : VeltoPage("velto://downloads", "Downloads")
     data object Extensions : VeltoPage("velto://extensions", "Extensions")
     data object Vpn : VeltoPage("velto://vpn", "Velto VPN & IP")
+    data object SpeedTest : VeltoPage("velto://speedtest", "Network Speed Test")
     data object Settings : VeltoPage("velto://settings", "Settings")
     data object Auth : VeltoPage("velto://auth", "Account Sign In")
     data class Web(val webUrl: String, val pageTitle: String = webUrl) : VeltoPage(webUrl, pageTitle)
@@ -67,6 +68,7 @@ sealed class VeltoPage(val url: String, val title: String) {
                 "velto://downloads" -> Downloads
                 "velto://extensions" -> Extensions
                 "velto://vpn" -> Vpn
+                "velto://speedtest" -> SpeedTest
                 "velto://settings" -> Settings
                 "velto://auth" -> Auth
                 else -> Web(url, fallbackTitle)
@@ -298,3 +300,48 @@ data class VpnState(
     val statusNote: String = "Select any country to route DNS & IP via Velto VPN",
     val liveIpInfo: LiveIpInfo? = null
 )
+
+enum class SpeedTestPhase(val label: String) {
+    IDLE("Ready to Test"),
+    PING("Measuring Ping & Jitter"),
+    DOWNLOAD("Testing Download"),
+    UPLOAD("Testing Upload"),
+    COMPLETED("Test Complete"),
+    ERROR("Test Interrupted")
+}
+
+@Immutable
+data class SpeedTestHistoryEntry(
+    val id: String,
+    val networkLabel: String,
+    val pingMs: Int,
+    val jitterMs: Int,
+    val downloadMbps: Double,
+    val uploadMbps: Double,
+    val timestampLabel: String
+)
+
+@Immutable
+data class NetworkSpeedTestState(
+    val phase: SpeedTestPhase = SpeedTestPhase.IDLE,
+    val progress: Float = 0f,
+    val liveSpeedMbps: Double = 0.0,
+    val pingMs: Int? = null,
+    val jitterMs: Int? = null,
+    val packetLossPercent: Int = 0,
+    val downloadMbps: Double? = null,
+    val uploadMbps: Double? = null,
+    val bytesTransferredMb: Double = 0.0,
+    val networkTypeLabel: String = "Checking...",
+    val serverLabel: String = "Auto · Cloudflare Edge",
+    val downloadSamplesMbps: List<Double> = emptyList(),
+    val uploadSamplesMbps: List<Double> = emptyList(),
+    val history: List<SpeedTestHistoryEntry> = emptyList(),
+    val errorMessage: String? = null
+) {
+    val isRunning: Boolean
+        get() = phase == SpeedTestPhase.PING ||
+            phase == SpeedTestPhase.DOWNLOAD ||
+            phase == SpeedTestPhase.UPLOAD
+}
+

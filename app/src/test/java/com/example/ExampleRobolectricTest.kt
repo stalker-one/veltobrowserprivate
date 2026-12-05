@@ -10,6 +10,7 @@ import com.example.data.BrowserRepository
 import com.example.data.OnlineExtensionCatalog
 import com.example.model.PlatformMode
 import com.example.model.VeltoPage
+import com.example.network.NetworkSpeedTestEngine
 import com.example.vpn.VpnManager
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -120,11 +121,21 @@ class ExampleRobolectricTest {
   fun `vpn country list and internal routes resolve properly`() {
     assertTrue(VpnManager.availableCountries.size >= 10)
     assertEquals(VeltoPage.Vpn, VeltoPage.fromUrl("velto://vpn"))
+    assertEquals(VeltoPage.SpeedTest, VeltoPage.fromUrl("velto://speedtest"))
     assertEquals(VeltoPage.Auth, VeltoPage.fromUrl("velto://auth"))
 
     val japan = VpnManager.availableCountries.first { it.code == "JP" }
     VpnManager.selectCountry(japan)
     assertEquals("JP", VpnManager.state.value.selectedCountry.code)
+  }
+
+  @Test
+  fun `network speed test formatting and quality classification work cleanly`() {
+    assertEquals("—", NetworkSpeedTestEngine.formatMbps(null))
+    assertEquals("142", NetworkSpeedTestEngine.formatMbps(142.4))
+    assertEquals("48.6", NetworkSpeedTestEngine.formatMbps(48.62))
+    assertEquals("4.25", NetworkSpeedTestEngine.formatMbps(4.25))
+    assertTrue(NetworkSpeedTestEngine.qualityLabel(150.0, 18).contains("Ultra Fast"))
   }
 
   @Test

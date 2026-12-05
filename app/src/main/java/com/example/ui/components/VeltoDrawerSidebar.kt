@@ -1,7 +1,6 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,7 +25,6 @@ import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.DesktopWindows
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Extension
-import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
@@ -64,7 +62,6 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.model.PlatformMode
 import com.example.ui.theme.ShieldEmerald
 import com.example.viewmodel.BrowserUiState
 
@@ -80,11 +77,10 @@ fun VeltoSidebarDrawerContent(
     activeUrl: String,
     isIncognito: Boolean,
     tabCount: Int,
-    platformMode: PlatformMode,
     uiState: BrowserUiState,
     onCloseDrawer: () -> Unit,
     onNavigatePage: (String) -> Unit,
-    onSelectPlatform: (PlatformMode) -> Unit,
+    onToggleDesktopSite: () -> Unit,
     onToggleDarkMode: () -> Unit,
     onToggleBottomAddressBar: () -> Unit
 ) {
@@ -294,71 +290,30 @@ fun VeltoSidebarDrawerContent(
 
             Spacer(Modifier.height(10.dp))
             HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f))
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(10.dp))
 
             Text(
-                text = "DISPLAY MODE",
+                text = "QUICK CONTROLS",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
             )
 
-            Spacer(Modifier.height(6.dp))
-
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                PlatformMode.entries.forEach { mode ->
-                    val selected = platformMode == mode
-                    val icon = when (mode) {
-                        PlatformMode.ANDROID_FULLSCREEN -> Icons.Filled.Fullscreen
-                        PlatformMode.DESKTOP_UI -> Icons.Filled.DesktopWindows
-                    }
-                    val label = when (mode) {
-                        PlatformMode.ANDROID_FULLSCREEN -> "Android Fullscreen"
-                        PlatformMode.DESKTOP_UI -> "Desktop Browser UI"
-                    }
-                    Surface(
-                        shape = MaterialTheme.shapes.small,
-                        color = if (selected) MaterialTheme.colorScheme.primaryContainer
-                        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .border(
-                                width = if (selected) 1.dp else 0.dp,
-                                color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
-                                shape = MaterialTheme.shapes.small
-                            )
-                            .clip(MaterialTheme.shapes.small)
-                            .clickable {
-                                onCloseDrawer()
-                                onSelectPlatform(mode)
-                            }
-                            .testTag("sidebar_mode_${mode.name.lowercase()}")
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
-                        ) {
-                            Icon(
-                                imageVector = icon,
-                                contentDescription = label,
-                                tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(Modifier.width(10.dp))
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                    }
-                }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(MaterialTheme.shapes.small)
+                    .clickable { onToggleDesktopSite() }
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                    .testTag("sidebar_desktop_site_toggle")
+            ) {
+                Icon(Icons.Filled.DesktopWindows, contentDescription = null, modifier = Modifier.size(19.dp))
+                Spacer(Modifier.width(10.dp))
+                Text("Desktop Site", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                Switch(checked = uiState.settings.isDesktopSite, onCheckedChange = { onToggleDesktopSite() })
             }
-
-            Spacer(Modifier.height(14.dp))
-            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f))
-            Spacer(Modifier.height(8.dp))
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -375,21 +330,19 @@ fun VeltoSidebarDrawerContent(
                 Switch(checked = uiState.settings.isDarkMode, onCheckedChange = { onToggleDarkMode() })
             }
 
-            if (platformMode != PlatformMode.DESKTOP_UI) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(MaterialTheme.shapes.small)
-                        .clickable { onToggleBottomAddressBar() }
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
-                        .testTag("sidebar_bottom_bar_toggle")
-                ) {
-                    Icon(Icons.Filled.SwapVert, contentDescription = null, modifier = Modifier.size(19.dp))
-                    Spacer(Modifier.width(10.dp))
-                    Text("Bottom Address Bar", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                    Switch(checked = uiState.settings.isBottomAddressBar, onCheckedChange = { onToggleBottomAddressBar() })
-                }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(MaterialTheme.shapes.small)
+                    .clickable { onToggleBottomAddressBar() }
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                    .testTag("sidebar_bottom_bar_toggle")
+            ) {
+                Icon(Icons.Filled.SwapVert, contentDescription = null, modifier = Modifier.size(19.dp))
+                Spacer(Modifier.width(10.dp))
+                Text("Bottom Address Bar", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                Switch(checked = uiState.settings.isBottomAddressBar, onCheckedChange = { onToggleBottomAddressBar() })
             }
         }
     }

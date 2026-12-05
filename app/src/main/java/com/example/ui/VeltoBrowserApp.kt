@@ -21,6 +21,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -33,7 +34,6 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.R
 import com.example.browser.BrowserEngineState
 import com.example.browser.WebExtensionFlags
-import com.example.browser.WebViewPool
 import com.example.browser.rememberBrowserEngineState
 import com.example.firebase.attemptAutoSignIn
 import com.example.firebase.authStateFlow
@@ -46,7 +46,6 @@ import com.example.ui.components.DesktopBrowserShell
 import com.example.ui.components.QrScannerDialog
 import com.example.ui.components.VeltoAiSheet
 import com.example.ui.components.VeltoSidebarDrawerContent
-import com.example.ui.components.VeltoStartupSplashOverlay
 import com.example.ui.components.VeltoToastBanner
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.BookmarksScreen
@@ -64,112 +63,97 @@ import com.example.viewmodel.BrowserUiState
 import com.example.viewmodel.BrowserViewModel
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
-import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 @Composable
 fun VeltoBrowserApp() {
     val context = LocalContext.current
-    var showSplash by rememberSaveable { mutableStateOf(true) }
-
-    val isFirebaseReady = remember(context) {
-        runCatching {
-            if (FirebaseApp.getApps(context).isEmpty()) {
-                FirebaseApp.initializeApp(context)
-            }
-            FirebaseApp.getApps(context).isNotEmpty()
-        }.getOrDefault(false)
-    }
-
-    val authInstance = remember(context, isFirebaseReady) {
-        if (isFirebaseReady) runCatching { Firebase.auth }.getOrNull() else null
-    }
-    val authFlow = remember(authInstance) {
-        authInstance?.authStateFlow() ?: emptyFlow<FirebaseUser?>()
-    }
-    val currentUser by authFlow.collectAsStateWithLifecycle(initialValue = authInstance?.currentUser)
-
-    // Defer WebView Chromium initialization and silent auto-sign-in until after the home page has rendered.
-    LaunchedEffect(authInstance) {
-        delay(450L)
-        if (authInstance != null && authInstance.currentUser == null) {
-            withTimeoutOrNull(4_000L) {
-                attemptAutoSignIn(context)
-            }
-        }
-        delay(350L)
-        WebViewPool.warmUp(context)
-    }
-
-    val firestore = remember(context, isFirebaseReady, currentUser?.uid) {
-        if (isFirebaseReady && currentUser != null) {
-            runCatching {
-                val dbId = context.getString(R.string.firestore_database_id)
-                if (dbId.isNotBlank()) FirebaseFirestore.getInstance(dbId) else FirebaseFirestore.getInstance()
-            }.getOrNull()
-        } else {
-            null
-        }
-    }
-
-    val sessionKey = currentUser?.uid ?: "local_guest_session"
     val engineState = rememberBrowserEngineState()
-    var wasGuestSession by remember { mutableStateOf(false) }
-
-    LaunchedEffect(currentUser?.uid) {
-        val signedUser = currentUser
-        if (signedUser == null) {
-            wasGuestSession = true
-        } else if (engineState.currentPage is VeltoPage.Auth) {
-            engineState.navigateToUrl(
-                url = "velto://start",
-                customTitle = "Start Page"
-            )
+    val viewModel: BrowserViewModel = viewModel(
+        factory = viewModelFactory {
+            initializer {
+                BrowserViewModel(application = this[APPLICATION_KEY] as Application)
+            }
         }
-    }
+    )
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        key(sessionKey) {
-            val viewModel: BrowserViewModel = viewModel(
-                key = sessionKey,
-                factory = viewModelFactory {
-                    initializer {
-                        val app = this[APPLICATION_KEY] as Application
-                        val user = currentUser
-                        BrowserViewModel(
-                            application = app,
-                            firestore = firestore,
-                            userId = user?.uid ?: "local_device",
-                            userDisplayName = user?.displayName ?: user?.email?.substringBefore("@") ?: "Velto User",
-                            userEmail = user?.email ?: "Local Mode (Sign in to sync)",
-                            isSignedIn = user != null
-                        )
+    // Render Frame 1 (StartPageScreen) immediately; attach Firebase Auth, Firestore & auto sign-in after first frame.
+    LaunchedEffect(Unit) {
+        withFrameNanos { }
+
+        val authInstance = withContext(Dispatchers.IO) {
+            val ready = runCatching {
+                if (FirebaseApp.getApps(context).isEmpty()) {
+                    FirebaseApp.initializeApp(context)
+                }
+                FirebaseApp.getApps(context).isNotEmpty()
+            }.getOrDefault(false)
+            if (ready) runCatching { Firebase.auth }.getOrNull() else null
+        }
+
+        if (authInstance != null) {
+            launch {
+                delay(500L)
+                if (authInstance.currentUser == null) {
+                    withTimeoutOrNull(4_000L) {
+                        attemptAutoSignIn(context)
                     }
                 }
-            )
-            LaunchedEffect(currentUser?.uid, wasGuestSession) {
-                val signedUser = currentUser
-                if (signedUser != null && wasGuestSession) {
-                    wasGuestSession = false
-                    viewModel.showToast("Signed in with Google (${signedUser.email ?: "synced"}).")
+            }
+
+            var wasGuestSession = authInstance.currentUser == null
+            authInstance.authStateFlow().collect { signedUser ->
+                if (signedUser == null) {
+                    wasGuestSession = true
+                    viewModel.attachCloudSession(
+                        firestore = null,
+                        userId = "local_device",
+                        displayName = "Velto User",
+                        email = "Local Mode (Sign in to sync)",
+                        isSignedIn = false
+                    )
+                } else {
+                    val db = withContext(Dispatchers.IO) {
+                        runCatching {
+                            val dbId = context.getString(R.string.firestore_database_id)
+                            if (dbId.isNotBlank()) FirebaseFirestore.getInstance(dbId)
+                            else FirebaseFirestore.getInstance()
+                        }.getOrNull()
+                    }
+                    viewModel.attachCloudSession(
+                        firestore = db,
+                        userId = signedUser.uid,
+                        displayName = signedUser.displayName
+                            ?: signedUser.email?.substringBefore("@")
+                            ?: "Velto User",
+                        email = signedUser.email ?: "",
+                        isSignedIn = true
+                    )
+                    if (engineState.currentPage is VeltoPage.Auth) {
+                        engineState.navigateToUrl(
+                            url = "velto://start",
+                            customTitle = "Start Page"
+                        )
+                    }
+                    if (wasGuestSession) {
+                        wasGuestSession = false
+                        viewModel.showToast("Signed in with Google (${signedUser.email ?: "synced"}).")
+                    }
                 }
             }
-            AuthenticatedVeltoBrowser(
-                viewModel = viewModel,
-                engineState = engineState
-            )
         }
-
-        VeltoStartupSplashOverlay(
-            visible = showSplash,
-            onFinished = { showSplash = false }
-        )
     }
+
+    AuthenticatedVeltoBrowser(
+        viewModel = viewModel,
+        engineState = engineState
+    )
 }
 
 @Composable
@@ -295,11 +279,10 @@ private fun AuthenticatedVeltoBrowser(
                     activeUrl = activeTab.url,
                     isIncognito = activeTab.isIncognito,
                     tabCount = tabCount,
-                    platformMode = engineState.platformMode,
                     uiState = uiState,
                     onCloseDrawer = onCloseSidebar,
                     onNavigatePage = onNavigatePage,
-                    onSelectPlatform = engineState::updatePlatformMode,
+                    onToggleDesktopSite = viewModel::toggleDesktopSite,
                     onToggleDarkMode = viewModel::toggleDarkMode,
                     onToggleBottomAddressBar = viewModel::toggleBottomAddressBar
                 )
@@ -314,9 +297,11 @@ private fun AuthenticatedVeltoBrowser(
                 LaunchedEffect(isWideScreen) {
                     if (!initializedLayout) {
                         initializedLayout = true
-                        if (isWideScreen) {
-                            engineState.updatePlatformMode(PlatformMode.DESKTOP_UI)
-                        }
+                        engineState.updatePlatformMode(
+                            if (isWideScreen) PlatformMode.DESKTOP_UI else PlatformMode.ANDROID_FULLSCREEN
+                        )
+                    } else if (!isWideScreen && engineState.platformMode == PlatformMode.DESKTOP_UI) {
+                        engineState.updatePlatformMode(PlatformMode.ANDROID_FULLSCREEN)
                     }
                 }
 

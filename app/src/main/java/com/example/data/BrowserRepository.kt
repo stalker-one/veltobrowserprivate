@@ -70,7 +70,10 @@ class BrowserRepository(
     private val userDisplayName: String,
     private val userEmail: String
 ) {
-    private val prefs = context.getSharedPreferences("velto_local_downloads_$userId", Context.MODE_PRIVATE)
+    private val appContext = context.applicationContext
+    private val prefs by lazy {
+        appContext.getSharedPreferences("velto_local_downloads_$userId", Context.MODE_PRIVATE)
+    }
 
     private fun requireDb(): FirebaseFirestore? = firestore
     private val userDocRef get() = firestore?.collection("users")?.document(userId)

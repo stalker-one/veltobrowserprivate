@@ -120,14 +120,19 @@ data class BrowserUiState(
 
 class BrowserViewModel(
     application: Application,
-    firestore: FirebaseFirestore?,
-    private val userId: String,
-    private val userDisplayName: String,
-    private val userEmail: String,
-    private val isSignedIn: Boolean = firestore != null
+    firestore: FirebaseFirestore? = null,
+    userId: String = "local_device",
+    userDisplayName: String = "Velto User",
+    userEmail: String = "Local Mode (Sign in to sync)",
+    isSignedIn: Boolean = firestore != null
 ) : AndroidViewModel(application) {
 
-    private val repository = BrowserRepository(
+    private val uiPrefs by lazy {
+        getApplication<Application>().getSharedPreferences("velto_ui_cache", Context.MODE_PRIVATE)
+    }
+
+    @Volatile
+    private var repository = BrowserRepository(
         context = application,
         firestore = firestore,
         userId = userId,
@@ -135,10 +140,14 @@ class BrowserViewModel(
         userEmail = userEmail
     )
 
-    private val fastDownloader = FastDownloadEngine(application) { snapshot ->
-        onFastDownloadProgress(snapshot)
+    private val fastDownloader by lazy {
+        FastDownloadEngine(application) { snapshot ->
+            onFastDownloadProgress(snapshot)
+        }
     }
 
+    private var cloudObserverJob: Job? = null
+    private var currentSessionSignature = Triple(userId, isSignedIn, firestore != null)
     private var downloadPollJob: Job? = null
     private var toastJob: Job? = null
     private var aiJob: Job? = null
@@ -158,56 +167,163 @@ class BrowserViewModel(
     val uiState: StateFlow<BrowserUiState> = _uiState.asStateFlow()
 
     init {
-        viewModelScope.launch {
-            val savedDownloads = withContext(Dispatchers.IO) { repository.loadDownloads() }
-            if (savedDownloads.isNotEmpty()) {
-                _uiState.update { state ->
-                    if (state.downloads.isEmpty()) state.copy(downloads = savedDownloads) else state
-                }
-            }
-            if (savedDownloads.any { it.status == DownloadStatus.DOWNLOADING && it.systemDownloadId > 0L }) {
-                startDownloadProgressPolling()
-            }
-        }
         viewModelScope.launch(Dispatchers.IO) {
-            repository.ensureUserSeeded().onFailure { e ->
-                Log.w(TAG, "Cloud seeding issue", e)
-            }
-        }
-        viewModelScope.launch {
-            repository.observeProfile().collect { profile ->
+            val cached = loadCachedSettings()
+            if (cached != null && !_uiState.value.isCloudSynced) {
                 _uiState.update { state ->
-                    state.copy(
-                        isCloudSynced = true,
-                        settings = profile.settings,
-                        totalTrackersBlocked = profile.totalTrackersBlocked
-                    )
+                    if (!state.isCloudSynced) state.copy(settings = cached) else state
                 }
             }
         }
-        viewModelScope.launch {
-            repository.observeSpeedDial().collect { items ->
-                if (items.isNotEmpty()) {
-                    _uiState.update { it.copy(speedDial = items) }
+        startSessionObservers(hasFirestore = firestore != null)
+    }
+
+    fun attachCloudSession(
+        firestore: FirebaseFirestore?,
+        userId: String,
+        displayName: String,
+        email: String,
+        isSignedIn: Boolean
+    ) {
+        val nextSignature = Triple(userId, isSignedIn, firestore != null)
+        if (currentSessionSignature == nextSignature) return
+        currentSessionSignature = nextSignature
+
+        cloudObserverJob?.cancel()
+        val currentRepo = BrowserRepository(
+            context = getApplication(),
+            firestore = firestore,
+            userId = userId,
+            userDisplayName = displayName,
+            userEmail = email
+        )
+        repository = currentRepo
+
+        _uiState.update { state ->
+            state.copy(
+                userId = userId,
+                userDisplayName = displayName.ifBlank { "Velto User" },
+                userEmail = email,
+                isSignedIn = isSignedIn,
+                isCloudSynced = false,
+                bookmarks = if (isSignedIn) state.bookmarks else emptyList(),
+                history = if (isSignedIn) state.history else emptyList()
+            )
+        }
+
+        startSessionObservers(hasFirestore = firestore != null)
+    }
+
+    private fun startSessionObservers(hasFirestore: Boolean) {
+        cloudObserverJob?.cancel()
+        val activeRepo = repository
+        cloudObserverJob = viewModelScope.launch {
+            launch {
+                val savedDownloads = withContext(Dispatchers.IO) { activeRepo.loadDownloads() }
+                if (savedDownloads.isNotEmpty()) {
+                    _uiState.update { state ->
+                        if (state.downloads.isEmpty()) state.copy(downloads = savedDownloads) else state
+                    }
+                }
+                if (savedDownloads.any { it.status == DownloadStatus.DOWNLOADING && it.systemDownloadId > 0L }) {
+                    startDownloadProgressPolling()
+                }
+            }
+            if (!hasFirestore) return@launch
+
+            launch(Dispatchers.IO) {
+                activeRepo.ensureUserSeeded().onFailure { e ->
+                    Log.w(TAG, "Cloud seeding issue", e)
+                }
+            }
+            launch {
+                activeRepo.observeProfile().collect { profile ->
+                    _uiState.update { state ->
+                        state.copy(
+                            isCloudSynced = true,
+                            settings = profile.settings,
+                            totalTrackersBlocked = profile.totalTrackersBlocked
+                        )
+                    }
+                    viewModelScope.launch(Dispatchers.IO) {
+                        saveCachedSettings(profile.settings)
+                    }
+                }
+            }
+            launch {
+                activeRepo.observeSpeedDial().collect { items ->
+                    if (items.isNotEmpty()) {
+                        _uiState.update { it.copy(speedDial = items) }
+                    }
+                }
+            }
+            launch {
+                activeRepo.observeBookmarks().collect { items ->
+                    _uiState.update { it.copy(bookmarks = items) }
+                }
+            }
+            launch {
+                activeRepo.observeHistory().collect { items ->
+                    _uiState.update { it.copy(history = items) }
+                }
+            }
+            launch {
+                activeRepo.observeExtensions().collect { items ->
+                    if (items.isNotEmpty()) {
+                        _uiState.update { it.copy(extensions = items) }
+                    }
                 }
             }
         }
-        viewModelScope.launch {
-            repository.observeBookmarks().collect { items ->
-                _uiState.update { it.copy(bookmarks = items) }
-            }
-        }
-        viewModelScope.launch {
-            repository.observeHistory().collect { items ->
-                _uiState.update { it.copy(history = items) }
-            }
-        }
-        viewModelScope.launch {
-            repository.observeExtensions().collect { items ->
-                if (items.isNotEmpty()) {
-                    _uiState.update { it.copy(extensions = items) }
-                }
-            }
+    }
+
+    private fun loadCachedSettings(): BrowserSettings? {
+        return runCatching {
+            if (!uiPrefs.contains("initialized")) return@runCatching null
+            BrowserSettings(
+                isDarkMode = uiPrefs.getBoolean("dark_mode", false),
+                showBookmarksBar = uiPrefs.getBoolean("bookmarks_bar", true),
+                zoomPercent = uiPrefs.getInt("zoom_percent", 100).coerceIn(75, 150),
+                isBottomAddressBar = uiPrefs.getBoolean("bottom_bar", false),
+                isDesktopSite = uiPrefs.getBoolean("desktop_site", false),
+                adBlockerEnabled = uiPrefs.getBoolean("ad_blocker", true),
+                trackerShieldEnabled = uiPrefs.getBoolean("tracker_shield", true),
+                httpsOnlyEnabled = uiPrefs.getBoolean("https_only", true),
+                searchEngine = SearchEngine.entries.firstOrNull {
+                    it.name == uiPrefs.getString("search_engine", SearchEngine.GOOGLE.name)
+                } ?: SearchEngine.GOOGLE,
+                wallpaperIndex = uiPrefs.getInt("wallpaper_index", 0).coerceIn(0, 2),
+                themeStyle = ThemeStyle.entries.firstOrNull {
+                    it.name == uiPrefs.getString("theme_style", ThemeStyle.VELTO_OCEAN.name)
+                } ?: ThemeStyle.VELTO_OCEAN,
+                fontStyle = FontStyle.entries.firstOrNull {
+                    it.name == uiPrefs.getString("font_style", FontStyle.INTER_MODERN.name)
+                } ?: FontStyle.INTER_MODERN,
+                cornerStyle = UiCornerStyle.entries.firstOrNull {
+                    it.name == uiPrefs.getString("corner_style", UiCornerStyle.ROUNDED.name)
+                } ?: UiCornerStyle.ROUNDED
+            )
+        }.getOrNull()
+    }
+
+    private fun saveCachedSettings(settings: BrowserSettings) {
+        runCatching {
+            uiPrefs.edit()
+                .putBoolean("initialized", true)
+                .putBoolean("dark_mode", settings.isDarkMode)
+                .putBoolean("bookmarks_bar", settings.showBookmarksBar)
+                .putInt("zoom_percent", settings.zoomPercent)
+                .putBoolean("bottom_bar", settings.isBottomAddressBar)
+                .putBoolean("desktop_site", settings.isDesktopSite)
+                .putBoolean("ad_blocker", settings.adBlockerEnabled)
+                .putBoolean("tracker_shield", settings.trackerShieldEnabled)
+                .putBoolean("https_only", settings.httpsOnlyEnabled)
+                .putString("search_engine", settings.searchEngine.name)
+                .putInt("wallpaper_index", settings.wallpaperIndex)
+                .putString("theme_style", settings.themeStyle.name)
+                .putString("font_style", settings.fontStyle.name)
+                .putString("corner_style", settings.cornerStyle.name)
+                .apply()
         }
     }
 
@@ -831,7 +947,8 @@ class BrowserViewModel(
     private fun updateSettings(transform: (BrowserSettings) -> BrowserSettings) {
         val updated = transform(_uiState.value.settings)
         _uiState.update { it.copy(settings = updated) }
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
+            saveCachedSettings(updated)
             repository.saveSettings(updated)
         }
     }

@@ -1,10 +1,5 @@
 package com.example.ui.screens
 
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -52,7 +47,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -64,8 +58,6 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
-import kotlinx.coroutines.launch
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -101,37 +93,6 @@ fun StartPageScreen(
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var showAddShortcutDialog by rememberSaveable { mutableStateOf(false) }
     var editShortcutsMode by rememberSaveable { mutableStateOf(false) }
-    var hasPlayedBrandAnim by rememberSaveable { mutableStateOf(false) }
-    val logoScale = remember { Animatable(if (hasPlayedBrandAnim) 1f else 0.84f) }
-    val logoSpin = remember { Animatable(if (hasPlayedBrandAnim) 0f else -24f) }
-    val titleAlpha = remember { Animatable(if (hasPlayedBrandAnim) 1f else 0.72f) }
-
-    LaunchedEffect(Unit) {
-        if (!hasPlayedBrandAnim) {
-            hasPlayedBrandAnim = true
-            launch {
-                logoScale.animateTo(
-                    targetValue = 1f,
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioMediumBouncy,
-                        stiffness = Spring.StiffnessMediumLow
-                    )
-                )
-            }
-            launch {
-                logoSpin.animateTo(
-                    targetValue = 0f,
-                    animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing)
-                )
-            }
-            launch {
-                titleAlpha.animateTo(
-                    targetValue = 1f,
-                    animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing)
-                )
-            }
-        }
-    }
 
     val wallpaperIndex = uiState.settings.wallpaperIndex
     val primaryColor = MaterialTheme.colorScheme.primary
@@ -347,15 +308,7 @@ fun StartPageScreen(
                         .padding(top = 8.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier.graphicsLayer {
-                                scaleX = logoScale.value
-                                scaleY = logoScale.value
-                                rotationZ = logoSpin.value
-                            }
-                        ) {
-                            VeltoCompassLogo(size = 44.dp)
-                        }
+                        VeltoCompassLogo(size = 44.dp)
                         Spacer(Modifier.width(10.dp))
                         Text(
                             text = "Velto-Browser",
@@ -364,12 +317,7 @@ fun StartPageScreen(
                                 fontSize = 30.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 letterSpacing = (-0.5).sp
-                            ),
-                            modifier = Modifier.graphicsLayer {
-                                alpha = titleAlpha.value
-                                scaleX = 0.94f + (0.06f * titleAlpha.value)
-                                scaleY = 0.94f + (0.06f * titleAlpha.value)
-                            }
+                            )
                         )
                     }
                     Spacer(Modifier.height(6.dp))

@@ -1,5 +1,9 @@
 package com.example.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -23,6 +27,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CloudSync
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.Button
@@ -77,6 +82,7 @@ fun AuthScreen(
 
     var isLoading by rememberSaveable { mutableStateOf(false) }
     var errorMessage by rememberSaveable { mutableStateOf<String?>(null) }
+    var errorSha1 by rememberSaveable { mutableStateOf<String?>(null) }
 
     LaunchedEffect(isSignedIn) {
         if (isSignedIn) {
@@ -210,12 +216,38 @@ fun AuthScreen(
                             .fillMaxWidth()
                             .padding(bottom = 12.dp)
                     ) {
-                        Text(
-                            text = errorMessage.orEmpty(),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = DangerRose,
-                            modifier = Modifier.padding(12.dp)
-                        )
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            Text(
+                                text = errorMessage.orEmpty(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = DangerRose
+                            )
+                            val sha1 = errorSha1
+                            if (!sha1.isNullOrBlank()) {
+                                Spacer(Modifier.height(6.dp))
+                                TextButton(
+                                    onClick = {
+                                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                        clipboard?.setPrimaryClip(ClipData.newPlainText("APK SHA-1", sha1))
+                                        Toast.makeText(context, "SHA-1 copied: $sha1", Toast.LENGTH_SHORT).show()
+                                    },
+                                    modifier = Modifier.testTag("copy_sha1_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.ContentCopy,
+                                        contentDescription = "Copy SHA-1",
+                                        tint = DangerRose,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = "Copy SHA-1",
+                                        color = DangerRose,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -224,6 +256,7 @@ fun AuthScreen(
                         if (!isLoading) {
                             isLoading = true
                             errorMessage = null
+                            errorSha1 = null
                             scope.launch {
                                 when (val result = onGoogleSignInClicked(context)) {
                                     is AuthResult.Success -> {
@@ -233,10 +266,12 @@ fun AuthScreen(
                                     is AuthResult.Cancelled -> {
                                         isLoading = false
                                         errorMessage = result.reason
+                                        errorSha1 = null
                                     }
                                     is AuthResult.Error -> {
                                         isLoading = false
                                         errorMessage = result.message
+                                        errorSha1 = result.sha1ToCopy
                                     }
                                 }
                             }

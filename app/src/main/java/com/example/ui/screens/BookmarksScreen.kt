@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -89,9 +90,11 @@ fun BookmarksScreen(
         }
     }
 
-    Row(modifier = Modifier.fillMaxSize()) {
-        // Folder Sidebar in Desktop Mode
-        if (isDesktopMode) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val showSidebar = isDesktopMode && maxWidth >= 680.dp
+        Row(modifier = Modifier.fillMaxSize()) {
+            // Folder Sidebar in Wide Desktop Mode
+            if (showSidebar) {
             Surface(
                 color = MaterialTheme.colorScheme.surface,
                 modifier = Modifier
@@ -202,7 +205,7 @@ fun BookmarksScreen(
                     .testTag("bookmarks_search_input")
             )
 
-            if (!isDesktopMode) {
+            if (!showSidebar) {
                 Spacer(Modifier.height(10.dp))
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -273,6 +276,7 @@ fun BookmarksScreen(
                     }
                 }
             }
+        }
         }
     }
 }

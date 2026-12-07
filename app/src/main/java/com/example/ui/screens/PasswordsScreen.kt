@@ -8,6 +8,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -185,93 +186,155 @@ fun PasswordsScreen(
             }
 
             item(key = "pw_actions") {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Button(
-                            onClick = {
-                                editingItem = null
-                                showAddDialog = true
-                            },
-                            shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = VeltoBlue),
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("passwords_add_button")
-                        ) {
-                            Icon(Icons.Filled.Add, null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Add Password")
-                        }
-
-                        OutlinedButton(
-                            onClick = { showGeneratorDialog = true },
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("passwords_generator_button")
-                        ) {
-                            Icon(Icons.Filled.AutoAwesome, null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Generator")
-                        }
-                    }
-
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        OutlinedButton(
-                            onClick = {
-                                csvImportLauncher.launch(arrayOf("text/*", "text/csv", "text/comma-separated-values", "*/*"))
-                            },
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("passwords_import_csv_button")
-                        ) {
-                            Icon(Icons.Filled.UploadFile, null, modifier = Modifier.size(17.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Import Chrome CSV")
-                        }
-
-                        OutlinedButton(
-                            onClick = {
-                                if (uiState.savedPasswords.isEmpty()) {
-                                    onShowToast("Save a password first before exporting")
-                                } else {
-                                    runCatching {
-                                        val csv = PasswordVaultStore.exportChromePasswordsCsv(uiState.savedPasswords)
-                                        val outFile = File(context.cacheDir, "velto_passwords_export.csv")
-                                        outFile.writeText(csv)
-                                        val uri = FileProvider.getUriForFile(
-                                            context,
-                                            "${context.packageName}.fileprovider",
-                                            outFile
-                                        )
-                                        val share = Intent(Intent.ACTION_SEND).apply {
-                                            type = "text/csv"
-                                            putExtra(Intent.EXTRA_STREAM, uri)
-                                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                        }
-                                        context.startActivity(Intent.createChooser(share, "Export Chrome-compatible Passwords CSV"))
-                                    }.onFailure {
-                                        onShowToast("Failed to export CSV")
-                                    }
+                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                    val isWideActions = maxWidth >= 660.dp
+                    val exportPasswordsCsv: () -> Unit = {
+                        if (uiState.savedPasswords.isEmpty()) {
+                            onShowToast("Save a password first before exporting")
+                        } else {
+                            runCatching {
+                                val csv = PasswordVaultStore.exportChromePasswordsCsv(uiState.savedPasswords)
+                                val outFile = File(context.cacheDir, "velto_passwords_export.csv")
+                                outFile.writeText(csv)
+                                val uri = FileProvider.getUriForFile(
+                                    context,
+                                    "${context.packageName}.fileprovider",
+                                    outFile
+                                )
+                                val share = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/csv"
+                                    putExtra(Intent.EXTRA_STREAM, uri)
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                 }
-                            },
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("passwords_export_csv_button")
-                        ) {
-                            Icon(Icons.Filled.Download, null, modifier = Modifier.size(17.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Export CSV")
+                                context.startActivity(Intent.createChooser(share, "Export Chrome-compatible Passwords CSV"))
+                            }.onFailure {
+                                onShowToast("Failed to export CSV")
+                            }
                         }
                     }
+
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        if (isWideActions) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Button(
+                                    onClick = {
+                                        editingItem = null
+                                        showAddDialog = true
+                                    },
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = VeltoBlue),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("passwords_add_button")
+                                ) {
+                                    Icon(Icons.Filled.Add, null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Add Password", maxLines = 1)
+                                }
+                                OutlinedButton(
+                                    onClick = { showGeneratorDialog = true },
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("passwords_generator_button")
+                                ) {
+                                    Icon(Icons.Filled.AutoAwesome, null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Generator", maxLines = 1)
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        csvImportLauncher.launch(arrayOf("text/*", "text/csv", "text/comma-separated-values", "*/*"))
+                                    },
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("passwords_import_csv_button")
+                                ) {
+                                    Icon(Icons.Filled.UploadFile, null, modifier = Modifier.size(17.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Import CSV", maxLines = 1)
+                                }
+                                OutlinedButton(
+                                    onClick = exportPasswordsCsv,
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("passwords_export_csv_button")
+                                ) {
+                                    Icon(Icons.Filled.Download, null, modifier = Modifier.size(17.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Export CSV", maxLines = 1)
+                                }
+                            }
+                        } else {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Button(
+                                    onClick = {
+                                        editingItem = null
+                                        showAddDialog = true
+                                    },
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = VeltoBlue),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("passwords_add_button")
+                                ) {
+                                    Icon(Icons.Filled.Add, null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Add Password")
+                                }
+
+                                OutlinedButton(
+                                    onClick = { showGeneratorDialog = true },
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("passwords_generator_button")
+                                ) {
+                                    Icon(Icons.Filled.AutoAwesome, null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Generator")
+                                }
+                            }
+
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                OutlinedButton(
+                                    onClick = {
+                                        csvImportLauncher.launch(arrayOf("text/*", "text/csv", "text/comma-separated-values", "*/*"))
+                                    },
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("passwords_import_csv_button")
+                                ) {
+                                    Icon(Icons.Filled.UploadFile, null, modifier = Modifier.size(17.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Import Chrome CSV")
+                                }
+
+                                OutlinedButton(
+                                    onClick = exportPasswordsCsv,
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("passwords_export_csv_button")
+                                ) {
+                                    Icon(Icons.Filled.Download, null, modifier = Modifier.size(17.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Export CSV")
+                                }
+                            }
+                        }
 
                     // Password Health Checkup
                     if (uiState.savedPasswords.isNotEmpty()) {
@@ -318,6 +381,7 @@ fun PasswordsScreen(
                             .fillMaxWidth()
                             .testTag("passwords_search_input")
                     )
+                    }
                 }
             }
 

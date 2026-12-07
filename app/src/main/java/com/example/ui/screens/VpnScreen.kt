@@ -13,6 +13,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -162,12 +163,16 @@ fun VpnScreen(
         label = "vpn_status_color"
     )
 
-    LazyColumn(
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier.fillMaxSize()
-    ) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val isWideGrid = maxWidth >= 720.dp
+        val maxContentWidth = if (isWideGrid) 920.dp else 760.dp
+
+        LazyColumn(
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.fillMaxSize()
+        ) {
         item(key = "vpn_hero_card") {
             Surface(
                 shape = RoundedCornerShape(24.dp),
@@ -257,9 +262,10 @@ fun VpnScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.padding(14.dp)
                         ) {
-                            Text(
-                                text = vpnState.selectedCountry.flagEmoji,
-                                fontSize = 30.sp
+                            CountryCodeBadge(
+                                code = vpnState.selectedCountry.code,
+                                accent = statusColor,
+                                size = 44.dp
                             )
                             Spacer(Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
@@ -537,31 +543,94 @@ fun VpnScreen(
             }
         }
 
-        items(
-            items = VpnManager.availableCountries,
-            key = { it.code }
-        ) { country ->
-            val selected = vpnState.selectedCountry.code == country.code
-            val connectedHere = selected && vpnState.status == VpnConnectionStatus.CONNECTED
-            CountryServerCard(
-                country = country,
-                selected = selected,
-                connectedHere = connectedHere,
-                onClick = {
-                    if (vpnState.status == VpnConnectionStatus.CONNECTED ||
-                        vpnState.status == VpnConnectionStatus.CONNECTING
-                    ) {
-                        VpnManager.selectCountry(country)
-                        VpnManager.startVpn(context, countryOverride = country)
-                    } else {
-                        VpnManager.selectCountry(country)
+        if (isWideGrid) {
+            val rows = VpnManager.availableCountries.chunked(2)
+            items(
+                items = rows,
+                key = { row -> row.joinToString("_") { it.code } }
+            ) { pair ->
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier
+                        .widthIn(max = maxContentWidth)
+                        .fillMaxWidth()
+                ) {
+                    pair.forEach { country ->
+                        val selected = vpnState.selectedCountry.code == country.code
+                        val connectedHere = selected && vpnState.status == VpnConnectionStatus.CONNECTED
+                        CountryServerCard(
+                            country = country,
+                            selected = selected,
+                            connectedHere = connectedHere,
+                            onClick = {
+                                if (vpnState.status == VpnConnectionStatus.CONNECTED ||
+                                    vpnState.status == VpnConnectionStatus.CONNECTING
+                                ) {
+                                    VpnManager.selectCountry(country)
+                                    VpnManager.startVpn(context, countryOverride = country)
+                                } else {
+                                    VpnManager.selectCountry(country)
+                                }
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
                     }
-                },
-                modifier = Modifier
-                    .widthIn(max = 760.dp)
-                    .fillMaxWidth()
-            )
+                    if (pair.size == 1) {
+                        Spacer(Modifier.weight(1f))
+                    }
+                }
+            }
+        } else {
+            items(
+                items = VpnManager.availableCountries,
+                key = { it.code }
+            ) { country ->
+                val selected = vpnState.selectedCountry.code == country.code
+                val connectedHere = selected && vpnState.status == VpnConnectionStatus.CONNECTED
+                CountryServerCard(
+                    country = country,
+                    selected = selected,
+                    connectedHere = connectedHere,
+                    onClick = {
+                        if (vpnState.status == VpnConnectionStatus.CONNECTED ||
+                            vpnState.status == VpnConnectionStatus.CONNECTING
+                        ) {
+                            VpnManager.selectCountry(country)
+                            VpnManager.startVpn(context, countryOverride = country)
+                        } else {
+                            VpnManager.selectCountry(country)
+                        }
+                    },
+                    modifier = Modifier
+                        .widthIn(max = 760.dp)
+                        .fillMaxWidth()
+                )
+            }
         }
+        }
+    }
+}
+
+@Composable
+private fun CountryCodeBadge(
+    code: String,
+    accent: Color,
+    size: androidx.compose.ui.unit.Dp = 40.dp
+) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .size(size)
+            .clip(RoundedCornerShape(12.dp))
+            .background(accent.copy(alpha = 0.14f))
+            .border(1.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+    ) {
+        Text(
+            text = code.uppercase().take(3),
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.ExtraBold,
+            color = accent
+        )
     }
 }
 
@@ -590,7 +659,7 @@ private fun CountryServerCard(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
         ) {
-            Text(text = country.flagEmoji, fontSize = 26.sp)
+            CountryCodeBadge(code = country.code, accent = accent, size = 40.dp)
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(

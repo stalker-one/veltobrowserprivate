@@ -17,59 +17,87 @@ namespace VeltoBrowser.Windows;
 public sealed class PasswordManagerDialog : Form
 {
     private readonly List<SavedPasswordEntry> _passwords;
-    private readonly TextBox _searchBox = new() { PlaceholderText = "Search websites, usernames, or notes...", Width = 340 };
+    private readonly VeltoThemePalette _palette;
+    private readonly TextBox _searchBox = new() { PlaceholderText = "Search websites, usernames, or notes...", Dock = DockStyle.Fill };
     private readonly ListView _listView = new()
     {
         View = View.Details,
         FullRowSelect = true,
-        GridLines = true,
+        GridLines = false,
         Dock = DockStyle.Fill
     };
-    private readonly Label _healthLabel = new() { AutoSize = true, Font = new Font("Segoe UI", 9.5f, FontStyle.Bold) };
-    private bool _revealPasswords = false;
+    private readonly Label _healthLabel = new()
+    {
+        AutoSize = true,
+        Tag = "preserve_color",
+        Font = new Font("Segoe UI", 9.5f, FontStyle.Bold)
+    };
+    private bool _revealPasswords;
 
-    public PasswordManagerDialog(List<SavedPasswordEntry> passwords)
+    public PasswordManagerDialog(List<SavedPasswordEntry> passwords, VeltoThemePalette palette)
     {
         _passwords = passwords;
-        Text = "Velto Password Manager (DPAPI AES Encrypted)";
-        Size = new Size(820, 540);
+        _palette = palette;
+        Text = "Velto Password Manager (DPAPI Encrypted)";
+        Size = new Size(880, 560);
+        MinimumSize = new Size(640, 420);
         StartPosition = FormStartPosition.CenterParent;
+        Padding = new Padding(14);
 
-        var topPanel = new FlowLayoutPanel
-        {
-            Dock = DockStyle.Top,
-            Height = 48,
-            Padding = new Padding(10, 8, 10, 6),
-            AutoSize = false
-        };
-        var addBtn = new Button { Text = "+ Add Password", AutoSize = true };
-        var genBtn = new Button { Text = "Generator", AutoSize = true };
-        var importBtn = new Button { Text = "Import CSV", AutoSize = true };
-        var exportBtn = new Button { Text = "Export CSV", AutoSize = true };
-        var revealChk = new CheckBox { Text = "Show Passwords", AutoSize = true, Margin = new Padding(8, 5, 0, 0) };
+        var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4 };
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // Toolbar
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // Health banner
+        root.RowStyles.Add(new RowStyle(SizeType.Percent, 100f)); // List
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize)); // Bottom actions
 
-        topPanel.Controls.AddRange(new Control[] { _searchBox, addBtn, genBtn, importBtn, exportBtn, revealChk });
+        var topGrid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, AutoSize = true, Margin = new Padding(0, 0, 0, 8) };
+        topGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+        topGrid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
 
-        var healthBar = new Panel { Dock = DockStyle.Top, Height = 30, Padding = new Padding(12, 4, 12, 4) };
+        var searchWrap = new Panel { Dock = DockStyle.Fill, Padding = new Padding(0, 3, 10, 0), Height = 32 };
+        searchWrap.Controls.Add(_searchBox);
+
+        var topButtons = new FlowLayoutPanel { AutoSize = true, WrapContents = true, Margin = Padding.Empty };
+        var addBtn = new Button { Text = "Add Password", AutoSize = true, Height = 30, Tag = "primary" };
+        var genBtn = new Button { Text = "Generator", AutoSize = true, Height = 30 };
+        var importBtn = new Button { Text = "Import CSV", AutoSize = true, Height = 30 };
+        var exportBtn = new Button { Text = "Export CSV", AutoSize = true, Height = 30 };
+        var revealChk = new CheckBox { Text = "Show Passwords", AutoSize = true, Margin = new Padding(8, 6, 0, 0) };
+        topButtons.Controls.AddRange(new Control[] { addBtn, genBtn, importBtn, exportBtn, revealChk });
+
+        topGrid.Controls.Add(searchWrap, 0, 0);
+        topGrid.Controls.Add(topButtons, 1, 0);
+
+        var healthBar = new Panel { Dock = DockStyle.Fill, AutoSize = true, Padding = new Padding(2, 2, 2, 8) };
         healthBar.Controls.Add(_healthLabel);
 
-        _listView.Columns.Add("Website", 170);
-        _listView.Columns.Add("URL", 200);
+        _listView.Columns.Add("Website", 160);
+        _listView.Columns.Add("URL", 210);
         _listView.Columns.Add("Username", 170);
         _listView.Columns.Add("Password", 140);
-        _listView.Columns.Add("Strength", 80);
+        _listView.Columns.Add("Strength", 90);
+        VeltoThemePalette.BindProportionalColumns(_listView, 0.20, 0.28, 0.22, 0.18, 0.12);
 
-        var bottomBar = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 44, Padding = new Padding(10, 6, 10, 6) };
-        var copyUserBtn = new Button { Text = "Copy Username", AutoSize = true };
-        var copyPassBtn = new Button { Text = "Copy Password", AutoSize = true };
-        var editBtn = new Button { Text = "Edit", AutoSize = true };
-        var deleteBtn = new Button { Text = "Delete", AutoSize = true };
+        var bottomBar = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            AutoSize = true,
+            WrapContents = true,
+            Padding = new Padding(0, 10, 0, 0)
+        };
+        var copyUserBtn = new Button { Text = "Copy Username", AutoSize = true, Height = 32 };
+        var copyPassBtn = new Button { Text = "Copy Password", AutoSize = true, Height = 32 };
+        var editBtn = new Button { Text = "Edit", AutoSize = true, Height = 32 };
+        var deleteBtn = new Button { Text = "Delete", AutoSize = true, Height = 32, Tag = "danger" };
         bottomBar.Controls.AddRange(new Control[] { copyUserBtn, copyPassBtn, editBtn, deleteBtn });
 
-        Controls.Add(_listView);
-        Controls.Add(healthBar);
-        Controls.Add(topPanel);
-        Controls.Add(bottomBar);
+        root.Controls.Add(topGrid, 0, 0);
+        root.Controls.Add(healthBar, 0, 1);
+        root.Controls.Add(_listView, 0, 2);
+        root.Controls.Add(bottomBar, 0, 3);
+        Controls.Add(root);
+
+        VeltoThemePalette.StyleDialog(this, _palette);
 
         _searchBox.TextChanged += (_, _) => RefreshList();
         revealChk.CheckedChanged += (_, _) => { _revealPasswords = revealChk.Checked; RefreshList(); };
@@ -90,6 +118,11 @@ public sealed class PasswordManagerDialog : Form
             var item = SelectedEntry();
             if (item != null) ShowAddEditDialog(item);
         };
+        _listView.DoubleClick += (_, _) =>
+        {
+            var item = SelectedEntry();
+            if (item != null) ShowAddEditDialog(item);
+        };
         deleteBtn.Click += (_, _) =>
         {
             var item = SelectedEntry();
@@ -105,11 +138,7 @@ public sealed class PasswordManagerDialog : Form
         RefreshList();
     }
 
-    private SavedPasswordEntry? SelectedEntry()
-    {
-        if (_listView.SelectedItems.Count == 0) return null;
-        return _listView.SelectedItems[0].Tag as SavedPasswordEntry;
-    }
+    private SavedPasswordEntry? SelectedEntry() => _listView.SelectedItems.Count > 0 ? _listView.SelectedItems[0].Tag as SavedPasswordEntry : null;
 
     private void CopySelected(bool copyPass)
     {
@@ -127,7 +156,7 @@ public sealed class PasswordManagerDialog : Form
         _healthLabel.Text = weakCount > 0
             ? $"Security Check: {_passwords.Count} saved logins · {weakCount} weak password(s) detected"
             : $"Security Check: {_passwords.Count} saved logins · All passwords strong or fair";
-        _healthLabel.ForeColor = weakCount > 0 ? Color.DarkOrange : Color.SeaGreen;
+        _healthLabel.ForeColor = weakCount > 0 ? _palette.Amber : _palette.Emerald;
 
         _listView.BeginUpdate();
         _listView.Items.Clear();
@@ -153,33 +182,56 @@ public sealed class PasswordManagerDialog : Form
         using var dlg = new Form
         {
             Text = existing == null ? "Add Saved Password" : "Edit Saved Password",
-            Size = new Size(440, 320),
+            Size = new Size(480, 340),
+            MinimumSize = new Size(400, 310),
             StartPosition = FormStartPosition.CenterParent,
-            FormBorderStyle = FormBorderStyle.FixedDialog,
             MaximizeBox = false,
-            MinimizeBox = false
+            Padding = new Padding(16)
         };
-        var siteTxt = new TextBox { Left = 120, Top = 20, Width = 280, Text = existing?.SiteName ?? "" };
-        var urlTxt = new TextBox { Left = 120, Top = 55, Width = 280, Text = existing?.SiteUrl ?? "" };
-        var userTxt = new TextBox { Left = 120, Top = 90, Width = 280, Text = existing?.Username ?? "" };
-        var passTxt = new TextBox { Left = 120, Top = 125, Width = 195, Text = existing?.Password ?? "" };
-        var genBtn = new Button { Left = 322, Top = 124, Width = 78, Text = "Generate" };
-        var notesTxt = new TextBox { Left = 120, Top = 160, Width = 280, Text = existing?.Notes ?? "" };
-        var saveBtn = new Button { Left = 230, Top = 220, Width = 80, Text = "Save", DialogResult = DialogResult.OK };
-        var cancelBtn = new Button { Left = 320, Top = 220, Width = 80, Text = "Cancel", DialogResult = DialogResult.Cancel };
+
+        var grid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 6 };
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+
+        var siteTxt = new TextBox { Dock = DockStyle.Fill, Text = existing?.SiteName ?? "" };
+        var urlTxt = new TextBox { Dock = DockStyle.Fill, Text = existing?.SiteUrl ?? "" };
+        var userTxt = new TextBox { Dock = DockStyle.Fill, Text = existing?.Username ?? "" };
+        var passTxt = new TextBox { Dock = DockStyle.Fill, Text = existing?.Password ?? "" };
+        var genBtn = new Button { Text = "Generate", AutoSize = true, Height = 26 };
+        var notesTxt = new TextBox { Dock = DockStyle.Fill, Text = existing?.Notes ?? "" };
+
+        grid.Controls.Add(new Label { Text = "Site Name:", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 0);
+        grid.Controls.Add(siteTxt, 1, 0);
+        grid.SetColumnSpan(siteTxt, 2);
+
+        grid.Controls.Add(new Label { Text = "URL:", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 1);
+        grid.Controls.Add(urlTxt, 1, 1);
+        grid.SetColumnSpan(urlTxt, 2);
+
+        grid.Controls.Add(new Label { Text = "Username:", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 2);
+        grid.Controls.Add(userTxt, 1, 2);
+        grid.SetColumnSpan(userTxt, 2);
+
+        grid.Controls.Add(new Label { Text = "Password:", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 3);
+        grid.Controls.Add(passTxt, 1, 3);
+        grid.Controls.Add(genBtn, 2, 3);
+
+        grid.Controls.Add(new Label { Text = "Notes:", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 4);
+        grid.Controls.Add(notesTxt, 1, 4);
+        grid.SetColumnSpan(notesTxt, 2);
+
+        var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, AutoSize = true, Padding = new Padding(0, 12, 0, 0) };
+        var saveBtn = new Button { Text = "Save", AutoSize = true, Height = 32, DialogResult = DialogResult.OK, Tag = "primary" };
+        var cancelBtn = new Button { Text = "Cancel", AutoSize = true, Height = 32, DialogResult = DialogResult.Cancel };
+        actions.Controls.AddRange(new Control[] { cancelBtn, saveBtn });
+        grid.Controls.Add(actions, 0, 5);
+        grid.SetColumnSpan(actions, 3);
 
         genBtn.Click += (_, _) => passTxt.Text = PasswordVaultManager.GenerateStrongPassword(16);
-
-        dlg.Controls.AddRange(new Control[]
-        {
-            new Label { Left = 20, Top = 23, Text = "Site Name:", AutoSize = true }, siteTxt,
-            new Label { Left = 20, Top = 58, Text = "URL:", AutoSize = true }, urlTxt,
-            new Label { Left = 20, Top = 93, Text = "Username:", AutoSize = true }, userTxt,
-            new Label { Left = 20, Top = 128, Text = "Password:", AutoSize = true }, passTxt, genBtn,
-            new Label { Left = 20, Top = 163, Text = "Notes:", AutoSize = true }, notesTxt,
-            saveBtn, cancelBtn
-        });
+        dlg.Controls.Add(grid);
         dlg.AcceptButton = saveBtn;
+        VeltoThemePalette.StyleDialog(dlg, _palette);
 
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         if (string.IsNullOrWhiteSpace(passTxt.Text)) return;
@@ -247,46 +299,59 @@ public sealed class PasswordManagerDialog : Form
 public sealed class ExtensionsManagerDialog : Form
 {
     private readonly List<BrowserExtensionEntry> _extensions;
+    private readonly VeltoThemePalette _palette;
     private readonly Action<string> _openUrl;
     private readonly ListView _listView = new()
     {
         View = View.Details,
         FullRowSelect = true,
         CheckBoxes = true,
-        GridLines = true,
+        GridLines = false,
         Dock = DockStyle.Fill
     };
 
-    public ExtensionsManagerDialog(List<BrowserExtensionEntry> extensions, Action<string> openUrl)
+    public ExtensionsManagerDialog(List<BrowserExtensionEntry> extensions, VeltoThemePalette palette, Action<string> openUrl)
     {
         _extensions = extensions;
+        _palette = palette;
         _openUrl = openUrl;
         Text = "Velto Extensions (Chrome Web Store, .CRX/.ZIP & Custom JS/CSS)";
-        Size = new Size(860, 520);
+        Size = new Size(920, 540);
+        MinimumSize = new Size(660, 400);
         StartPosition = FormStartPosition.CenterParent;
+        Padding = new Padding(14);
 
-        var topPanel = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 46, Padding = new Padding(10, 8, 10, 6) };
-        var chromeUrlBtn = new Button { Text = "+ Add Chrome Ext (URL / ID)", AutoSize = true };
-        var importFileBtn = new Button { Text = "Import .zip / .crx / .user.js", AutoSize = true };
-        var customBtn = new Button { Text = "+ Custom JS / CSS Ext", AutoSize = true };
-        var webStoreBtn = new Button { Text = "Open Chrome Web Store", AutoSize = true };
+        var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3 };
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        root.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
+        var topPanel = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true, Padding = new Padding(0, 0, 0, 10) };
+        var chromeUrlBtn = new Button { Text = "Add Chrome Ext (URL / ID)", AutoSize = true, Height = 32, Tag = "primary" };
+        var importFileBtn = new Button { Text = "Import .zip / .crx / .user.js", AutoSize = true, Height = 32 };
+        var customBtn = new Button { Text = "New Custom JS / CSS Ext", AutoSize = true, Height = 32 };
+        var webStoreBtn = new Button { Text = "Open Chrome Web Store", AutoSize = true, Height = 32 };
         topPanel.Controls.AddRange(new Control[] { chromeUrlBtn, importFileBtn, customBtn, webStoreBtn });
 
-        _listView.Columns.Add("Enabled", 65);
-        _listView.Columns.Add("Extension Name", 230);
-        _listView.Columns.Add("Version", 75);
+        _listView.Columns.Add("On", 48);
+        _listView.Columns.Add("Extension Name", 220);
+        _listView.Columns.Add("Version", 70);
         _listView.Columns.Add("Source", 130);
-        _listView.Columns.Add("URL Match Pattern", 160);
+        _listView.Columns.Add("Match Pattern", 150);
         _listView.Columns.Add("Description", 250);
+        VeltoThemePalette.BindProportionalColumns(_listView, 0.06, 0.25, 0.09, 0.15, 0.16, 0.29);
 
-        var bottomBar = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 44, Padding = new Padding(10, 6, 10, 6) };
-        var editBtn = new Button { Text = "Edit Custom JS / CSS", AutoSize = true };
-        var removeBtn = new Button { Text = "Uninstall Selected", AutoSize = true };
+        var bottomBar = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true, Padding = new Padding(0, 10, 0, 0) };
+        var editBtn = new Button { Text = "Edit Custom JS / CSS", AutoSize = true, Height = 32 };
+        var removeBtn = new Button { Text = "Uninstall Selected", AutoSize = true, Height = 32, Tag = "danger" };
         bottomBar.Controls.AddRange(new Control[] { editBtn, removeBtn });
 
-        Controls.Add(_listView);
-        Controls.Add(topPanel);
-        Controls.Add(bottomBar);
+        root.Controls.Add(topPanel, 0, 0);
+        root.Controls.Add(_listView, 0, 1);
+        root.Controls.Add(bottomBar, 0, 2);
+        Controls.Add(root);
+
+        VeltoThemePalette.StyleDialog(this, _palette);
 
         _listView.ItemChecked += (_, e) =>
         {
@@ -347,25 +412,35 @@ public sealed class ExtensionsManagerDialog : Form
         using var dlg = new Form
         {
             Text = "Add Any Chrome Extension",
-            Size = new Size(500, 175),
+            Size = new Size(520, 190),
+            MinimumSize = new Size(420, 180),
             StartPosition = FormStartPosition.CenterParent,
-            FormBorderStyle = FormBorderStyle.FixedDialog
+            MaximizeBox = false,
+            Padding = new Padding(16)
         };
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3 };
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
+        var lbl = new Label { Text = "Paste Chrome Web Store URL, 32-char Extension ID, or Userscript URL:", AutoSize = true, Margin = new Padding(0, 0, 0, 8) };
         var inputTxt = new TextBox
         {
-            Left = 18,
-            Top = 42,
-            Width = 445,
-            PlaceholderText = "https://chromewebstore.google.com/detail/... or 32-char ID or .user.js URL"
+            Dock = DockStyle.Fill,
+            PlaceholderText = "https://chromewebstore.google.com/detail/... or Extension ID"
         };
-        var okBtn = new Button { Left = 300, Top = 85, Width = 80, Text = "Install", DialogResult = DialogResult.OK };
-        var cancelBtn = new Button { Left = 385, Top = 85, Width = 78, Text = "Cancel", DialogResult = DialogResult.Cancel };
-        dlg.Controls.AddRange(new Control[]
-        {
-            new Label { Left = 18, Top = 16, Text = "Paste Chrome Web Store URL, Extension ID, or Userscript URL:", AutoSize = true },
-            inputTxt, okBtn, cancelBtn
-        });
+        var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, AutoSize = true, Padding = new Padding(0, 14, 0, 0) };
+        var okBtn = new Button { Text = "Install", AutoSize = true, Height = 32, DialogResult = DialogResult.OK, Tag = "primary" };
+        var cancelBtn = new Button { Text = "Cancel", AutoSize = true, Height = 32, DialogResult = DialogResult.Cancel };
+        actions.Controls.AddRange(new Control[] { cancelBtn, okBtn });
+
+        layout.Controls.Add(lbl, 0, 0);
+        layout.Controls.Add(inputTxt, 0, 1);
+        layout.Controls.Add(actions, 0, 2);
+        dlg.Controls.Add(layout);
         dlg.AcceptButton = okBtn;
+        VeltoThemePalette.StyleDialog(dlg, _palette);
+
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
 
         var (ok, ext, err) = await ExtensionsEngine.ImportFromUrlOrChromeIdAsync(inputTxt.Text);
@@ -400,18 +475,30 @@ public sealed class ExtensionsManagerDialog : Form
         using var dlg = new Form
         {
             Text = existing == null ? "Create Custom JS / CSS Extension" : $"Edit {existing.Name}",
-            Size = new Size(560, 480),
-            StartPosition = FormStartPosition.CenterParent
+            Size = new Size(620, 520),
+            MinimumSize = new Size(480, 420),
+            StartPosition = FormStartPosition.CenterParent,
+            Padding = new Padding(16)
         };
-        var nameTxt = new TextBox { Left = 130, Top = 15, Width = 390, Text = existing?.Name ?? "" };
-        var patternTxt = new TextBox { Left = 130, Top = 48, Width = 390, Text = existing?.UrlPattern ?? "*" };
-        var descTxt = new TextBox { Left = 130, Top = 81, Width = 390, Text = existing?.Description ?? "Custom user extension" };
+
+        var grid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 8 };
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+        grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        grid.RowStyles.Add(new RowStyle(SizeType.Percent, 58f));
+        grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        grid.RowStyles.Add(new RowStyle(SizeType.Percent, 42f));
+        grid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
+        var nameTxt = new TextBox { Dock = DockStyle.Fill, Text = existing?.Name ?? "" };
+        var patternTxt = new TextBox { Dock = DockStyle.Fill, Text = existing?.UrlPattern ?? "*" };
+        var descTxt = new TextBox { Dock = DockStyle.Fill, Text = existing?.Description ?? "Custom user extension" };
         var jsTxt = new TextBox
         {
-            Left = 18,
-            Top = 135,
-            Width = 502,
-            Height = 130,
+            Dock = DockStyle.Fill,
             Multiline = true,
             ScrollBars = ScrollBars.Vertical,
             Font = new Font("Consolas", 9.5f),
@@ -419,27 +506,41 @@ public sealed class ExtensionsManagerDialog : Form
         };
         var cssTxt = new TextBox
         {
-            Left = 18,
-            Top = 290,
-            Width = 502,
-            Height = 95,
+            Dock = DockStyle.Fill,
             Multiline = true,
             ScrollBars = ScrollBars.Vertical,
             Font = new Font("Consolas", 9.5f),
             Text = existing?.CustomCss ?? ""
         };
-        var saveBtn = new Button { Left = 350, Top = 400, Width = 85, Text = "Save", DialogResult = DialogResult.OK };
-        var cancelBtn = new Button { Left = 440, Top = 400, Width = 80, Text = "Cancel", DialogResult = DialogResult.Cancel };
 
-        dlg.Controls.AddRange(new Control[]
-        {
-            new Label { Left = 18, Top = 18, Text = "Name:", AutoSize = true }, nameTxt,
-            new Label { Left = 18, Top = 51, Text = "URL Match:", AutoSize = true }, patternTxt,
-            new Label { Left = 18, Top = 84, Text = "Description:", AutoSize = true }, descTxt,
-            new Label { Left = 18, Top = 115, Text = "JavaScript (runs on matching pages):", AutoSize = true }, jsTxt,
-            new Label { Left = 18, Top = 270, Text = "Custom CSS:", AutoSize = true }, cssTxt,
-            saveBtn, cancelBtn
-        });
+        grid.Controls.Add(new Label { Text = "Name:", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 0);
+        grid.Controls.Add(nameTxt, 1, 0);
+        grid.Controls.Add(new Label { Text = "URL Match:", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 1);
+        grid.Controls.Add(patternTxt, 1, 1);
+        grid.Controls.Add(new Label { Text = "Description:", AutoSize = true, Anchor = AnchorStyles.Left }, 0, 2);
+        grid.Controls.Add(descTxt, 1, 2);
+
+        var jsLbl = new Label { Text = "JavaScript (runs on matching pages):", AutoSize = true, Padding = new Padding(0, 8, 0, 4) };
+        grid.Controls.Add(jsLbl, 0, 3);
+        grid.SetColumnSpan(jsLbl, 2);
+        grid.Controls.Add(jsTxt, 0, 4);
+        grid.SetColumnSpan(jsTxt, 2);
+
+        var cssLbl = new Label { Text = "Custom CSS:", AutoSize = true, Padding = new Padding(0, 8, 0, 4) };
+        grid.Controls.Add(cssLbl, 0, 5);
+        grid.SetColumnSpan(cssLbl, 2);
+        grid.Controls.Add(cssTxt, 0, 6);
+        grid.SetColumnSpan(cssTxt, 2);
+
+        var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, AutoSize = true, Padding = new Padding(0, 10, 0, 0) };
+        var saveBtn = new Button { Text = "Save Extension", AutoSize = true, Height = 32, DialogResult = DialogResult.OK, Tag = "primary" };
+        var cancelBtn = new Button { Text = "Cancel", AutoSize = true, Height = 32, DialogResult = DialogResult.Cancel };
+        actions.Controls.AddRange(new Control[] { cancelBtn, saveBtn });
+        grid.Controls.Add(actions, 0, 7);
+        grid.SetColumnSpan(actions, 2);
+
+        dlg.Controls.Add(grid);
+        VeltoThemePalette.StyleDialog(dlg, _palette);
 
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         string cleanName = string.IsNullOrWhiteSpace(nameTxt.Text) ? "Custom Extension" : nameTxt.Text.Trim();
@@ -481,40 +582,59 @@ public sealed class DownloadsManagerDialog : Form
     {
         View = View.Details,
         FullRowSelect = true,
-        GridLines = true,
+        GridLines = false,
         Dock = DockStyle.Fill
     };
     private static readonly Dictionary<string, CancellationTokenSource> ActiveTokens = new();
 
-    public DownloadsManagerDialog(List<DownloadRecord> downloads)
+    public DownloadsManagerDialog(List<DownloadRecord> downloads, VeltoThemePalette palette)
     {
         _downloads = downloads;
         Text = "Velto Turbo Downloads (Pausable & Local File Manager)";
-        Size = new Size(780, 480);
+        Size = new Size(840, 500);
+        MinimumSize = new Size(600, 380);
         StartPosition = FormStartPosition.CenterParent;
+        Padding = new Padding(14);
 
-        var topPanel = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 46, Padding = new Padding(10, 8, 10, 6) };
-        var urlTxt = new TextBox { Width = 470, PlaceholderText = "Paste direct https:// file URL to download..." };
-        var downloadBtn = new Button { Text = "Download", AutoSize = true };
-        var refreshBtn = new Button { Text = "Refresh", AutoSize = true };
-        topPanel.Controls.AddRange(new Control[] { urlTxt, downloadBtn, refreshBtn });
+        var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3 };
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        root.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+        root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
-        _listView.Columns.Add("File Name", 230);
-        _listView.Columns.Add("Progress", 150);
-        _listView.Columns.Add("Status", 110);
-        _listView.Columns.Add("Speed", 110);
+        var topGrid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, AutoSize = true, Margin = new Padding(0, 0, 0, 10) };
+        topGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+        topGrid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        topGrid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+
+        var urlTxt = new TextBox { Dock = DockStyle.Fill, PlaceholderText = "Paste direct https:// file URL to download..." };
+        var urlWrap = new Panel { Dock = DockStyle.Fill, Padding = new Padding(0, 3, 8, 0), Height = 30 };
+        urlWrap.Controls.Add(urlTxt);
+        var downloadBtn = new Button { Text = "Download", AutoSize = true, Height = 30, Tag = "primary" };
+        var refreshBtn = new Button { Text = "Refresh", AutoSize = true, Height = 30 };
+        topGrid.Controls.Add(urlWrap, 0, 0);
+        topGrid.Controls.Add(downloadBtn, 1, 0);
+        topGrid.Controls.Add(refreshBtn, 2, 0);
+
+        _listView.Columns.Add("File Name", 220);
+        _listView.Columns.Add("Progress", 140);
+        _listView.Columns.Add("Status", 100);
+        _listView.Columns.Add("Speed", 100);
         _listView.Columns.Add("Local Path", 220);
+        VeltoThemePalette.BindProportionalColumns(_listView, 0.27, 0.17, 0.13, 0.13, 0.30);
 
-        var bottomBar = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 44, Padding = new Padding(10, 6, 10, 6) };
-        var pauseResumeBtn = new Button { Text = "Pause / Resume", AutoSize = true };
-        var openBtn = new Button { Text = "Open File", AutoSize = true };
-        var folderBtn = new Button { Text = "Open Folder", AutoSize = true };
-        var deleteBtn = new Button { Text = "Delete from PC", AutoSize = true };
+        var bottomBar = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = true, Padding = new Padding(0, 10, 0, 0) };
+        var pauseResumeBtn = new Button { Text = "Pause / Resume", AutoSize = true, Height = 32, Tag = "primary" };
+        var openBtn = new Button { Text = "Open File", AutoSize = true, Height = 32 };
+        var folderBtn = new Button { Text = "Open Folder", AutoSize = true, Height = 32 };
+        var deleteBtn = new Button { Text = "Delete from PC", AutoSize = true, Height = 32, Tag = "danger" };
         bottomBar.Controls.AddRange(new Control[] { pauseResumeBtn, openBtn, folderBtn, deleteBtn });
 
-        Controls.Add(_listView);
-        Controls.Add(topPanel);
-        Controls.Add(bottomBar);
+        root.Controls.Add(topGrid, 0, 0);
+        root.Controls.Add(_listView, 0, 1);
+        root.Controls.Add(bottomBar, 0, 2);
+        Controls.Add(root);
+
+        VeltoThemePalette.StyleDialog(this, palette);
 
         var timer = new System.Windows.Forms.Timer { Interval = 600 };
         timer.Tick += (_, _) => RefreshList();
@@ -579,6 +699,7 @@ public sealed class DownloadsManagerDialog : Form
 
     private void RefreshList()
     {
+        string? selectedId = Selected()?.Id;
         _listView.BeginUpdate();
         _listView.Items.Clear();
         foreach (var d in _downloads)
@@ -591,6 +712,7 @@ public sealed class DownloadsManagerDialog : Form
             item.SubItems.Add(d.Status);
             item.SubItems.Add(d.SpeedLabel);
             item.SubItems.Add(d.LocalPath);
+            if (selectedId == d.Id) item.Selected = true;
             _listView.Items.Add(item);
         }
         _listView.EndUpdate();
@@ -681,35 +803,51 @@ public sealed class DownloadsManagerDialog : Form
 
 public sealed class SpeedTestDialog : Form
 {
-    private readonly Label _statusLabel = new() { AutoSize = true, Font = new Font("Segoe UI", 11f, FontStyle.Bold) };
-    private readonly Label _metricsLabel = new() { AutoSize = true, Font = new Font("Segoe UI", 10f) };
-    private readonly Label _detailsLabel = new() { AutoSize = true, Font = new Font("Consolas", 9f) };
-    private readonly Button _startBtn = new() { Text = "Run Native Speed Test", Width = 180, Height = 36 };
+    private readonly Label _statusLabel = new() { AutoSize = true, Font = new Font("Segoe UI", 11.5f, FontStyle.Bold) };
+    private readonly Label _metricsLabel = new() { AutoSize = true, Font = new Font("Segoe UI", 10.5f, FontStyle.Bold), Tag = "preserve_color" };
+    private readonly Label _detailsLabel = new() { AutoSize = true, Font = new Font("Consolas", 9.5f), Tag = "muted" };
+    private readonly Button _startBtn = new() { Text = "Run Native Speed Test", Width = 190, Height = 36, Tag = "primary" };
+    private readonly VeltoThemePalette _palette;
     private CancellationTokenSource? _cts;
 
-    public SpeedTestDialog()
+    public SpeedTestDialog(VeltoThemePalette palette)
     {
+        _palette = palette;
         Text = "Velto Native Network Speed Test";
-        Size = new Size(540, 420);
+        Size = new Size(580, 420);
+        MinimumSize = new Size(460, 360);
         StartPosition = FormStartPosition.CenterParent;
-        FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
+        Padding = new Padding(18);
 
         var layout = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
-            Padding = new Padding(18),
             RowCount = 4,
             ColumnCount = 1
         };
-        layout.Controls.Add(_statusLabel);
-        layout.Controls.Add(_metricsLabel);
-        layout.Controls.Add(_detailsLabel);
-        layout.Controls.Add(_startBtn);
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
+        var detailsCard = new Panel { Dock = DockStyle.Fill, Padding = new Padding(12), Tag = "card", Margin = new Padding(0, 12, 0, 12) };
+        _detailsLabel.Dock = DockStyle.Fill;
+        detailsCard.Controls.Add(_detailsLabel);
+
+        _metricsLabel.ForeColor = palette.Accent;
+        _metricsLabel.Padding = new Padding(0, 8, 0, 0);
+
+        layout.Controls.Add(_statusLabel, 0, 0);
+        layout.Controls.Add(_metricsLabel, 0, 1);
+        layout.Controls.Add(detailsCard, 0, 2);
+        layout.Controls.Add(_startBtn, 0, 3);
         Controls.Add(layout);
 
+        VeltoThemePalette.StyleDialog(this, palette);
+
         _statusLabel.Text = "Ready to test connection to Cloudflare Edge";
-        _metricsLabel.Text = "Ping: -- ms  |  Download: -- Mbps  |  Upload: -- Mbps";
+        _metricsLabel.Text = "Ping: -- ms   |   Download: -- Mbps   |   Upload: -- Mbps";
         _detailsLabel.Text = GatherLocalNetworkSummary("Detecting...", "Detecting...", "Detecting...");
 
         _startBtn.Click += async (_, _) => await RunSpeedTestAsync();
@@ -758,7 +896,7 @@ public sealed class SpeedTestDialog : Form
             byte[] dlBytes = await http.GetByteArrayAsync("https://speed.cloudflare.com/__down?bytes=15000000", _cts.Token);
             dlSw.Stop();
             double dlMbps = (dlBytes.Length * 8.0 / 1_000_000.0) / Math.Max(0.05, dlSw.Elapsed.TotalSeconds);
-            _metricsLabel.Text = $"Ping: {avgPing:0} ms (Jitter {jitter:0} ms)  |  Download: {dlMbps:0.0} Mbps  |  Upload: ...";
+            _metricsLabel.Text = $"Ping: {avgPing:0} ms (Jitter {jitter:0} ms)   |   Download: {dlMbps:0.0} Mbps   |   Upload: ...";
 
             _statusLabel.Text = "Testing Upload Speed...";
             byte[] payload = new byte[4 * 1024 * 1024];
@@ -769,7 +907,8 @@ public sealed class SpeedTestDialog : Form
             double ulMbps = (payload.Length * 8.0 / 1_000_000.0) / Math.Max(0.05, ulSw.Elapsed.TotalSeconds);
 
             _statusLabel.Text = "Speed Test Complete";
-            _metricsLabel.Text = $"Ping: {avgPing:0} ms  |  Download: {dlMbps:0.0} Mbps  |  Upload: {ulMbps:0.0} Mbps";
+            _metricsLabel.ForeColor = _palette.Emerald;
+            _metricsLabel.Text = $"Ping: {avgPing:0} ms   |   Download: {dlMbps:0.0} Mbps   |   Upload: {ulMbps:0.0} Mbps";
         }
         catch (Exception ex)
         {
@@ -803,38 +942,63 @@ public sealed class SpeedTestDialog : Form
 
 public sealed class SettingsAndUpdaterDialog : Form
 {
-    public SettingsAndUpdaterDialog(BrowserSettingsData settings, Action onApply)
+    public SettingsAndUpdaterDialog(BrowserSettingsData settings, VeltoThemePalette palette, Action onApply)
     {
         Text = "Velto-Browser Settings, Proxy & GitHub Releases";
-        Size = new Size(520, 430);
+        Size = new Size(560, 470);
+        MinimumSize = new Size(460, 420);
         StartPosition = FormStartPosition.CenterParent;
-        FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
+        Padding = new Padding(18);
 
-        var darkChk = new CheckBox { Left = 22, Top = 20, Width = 300, Text = "Dark Mode Chrome", Checked = settings.DarkMode };
-        var bmChk = new CheckBox { Left = 22, Top = 48, Width = 300, Text = "Show Bookmarks Bar", Checked = settings.ShowBookmarksBar };
-        var adChk = new CheckBox { Left = 22, Top = 76, Width = 300, Text = "Enable Velto Ad & Tracker Blocker", Checked = settings.AdBlockerEnabled };
-        var ytChk = new CheckBox { Left = 22, Top = 104, Width = 320, Text = "Enable YouTube Ad & Sponsor Skipper", Checked = settings.YouTubeAdBlockEnabled };
-        var httpsChk = new CheckBox { Left = 22, Top = 132, Width = 300, Text = "HTTPS-Only Mode", Checked = settings.HttpsOnlyEnabled };
+        var grid = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 10 };
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
 
-        var engineBox = new ComboBox { Left = 150, Top = 168, Width = 220, DropDownStyle = ComboBoxStyle.DropDownList };
+        var darkChk = new CheckBox { Text = "Dark Mode Chrome", Checked = settings.DarkMode, AutoSize = true, Margin = new Padding(0, 4, 0, 4) };
+        var bmChk = new CheckBox { Text = "Show Bookmarks Bar", Checked = settings.ShowBookmarksBar, AutoSize = true, Margin = new Padding(0, 4, 0, 4) };
+        var adChk = new CheckBox { Text = "Enable Velto Ad & Tracker Blocker", Checked = settings.AdBlockerEnabled, AutoSize = true, Margin = new Padding(0, 4, 0, 4) };
+        var ytChk = new CheckBox { Text = "Enable YouTube Ad & Sponsor Skipper", Checked = settings.YouTubeAdBlockEnabled, AutoSize = true, Margin = new Padding(0, 4, 0, 4) };
+        var httpsChk = new CheckBox { Text = "HTTPS-Only Mode", Checked = settings.HttpsOnlyEnabled, AutoSize = true, Margin = new Padding(0, 4, 0, 8) };
+
+        var engineBox = new ComboBox { Dock = DockStyle.Fill, DropDownStyle = ComboBoxStyle.DropDownList };
         engineBox.Items.AddRange(Enum.GetNames(typeof(SearchEngineKind)));
         engineBox.SelectedItem = settings.SearchEngine.ToString();
 
         var proxyTxt = new TextBox
         {
-            Left = 150,
-            Top = 205,
-            Width = 310,
+            Dock = DockStyle.Fill,
             PlaceholderText = "http://host:port (optional)",
             Text = settings.CustomProxyAddress
         };
 
-        var checkUpdateBtn = new Button { Left = 22, Top = 255, Width = 220, Height = 34, Text = "Check GitHub Releases (.exe)" };
-        var updateInfoLbl = new Label { Left = 22, Top = 298, Width = 450, Height = 36, Text = "Repo: stalker-one/veltobrowserprivate" };
+        var checkUpdateBtn = new Button { Text = "Check GitHub Releases (.exe)", AutoSize = true, Height = 34, Margin = new Padding(0, 12, 0, 4) };
+        var updateInfoLbl = new Label { Text = "Repo: stalker-one/veltobrowserprivate", AutoSize = true, Tag = "muted", Margin = new Padding(0, 4, 0, 10) };
 
-        var saveBtn = new Button { Left = 290, Top = 345, Width = 85, Text = "Save", DialogResult = DialogResult.OK };
-        var cancelBtn = new Button { Left = 385, Top = 345, Width = 85, Text = "Cancel", DialogResult = DialogResult.Cancel };
+        grid.Controls.Add(darkChk, 0, 0); grid.SetColumnSpan(darkChk, 2);
+        grid.Controls.Add(bmChk, 0, 1); grid.SetColumnSpan(bmChk, 2);
+        grid.Controls.Add(adChk, 0, 2); grid.SetColumnSpan(adChk, 2);
+        grid.Controls.Add(ytChk, 0, 3); grid.SetColumnSpan(ytChk, 2);
+        grid.Controls.Add(httpsChk, 0, 4); grid.SetColumnSpan(httpsChk, 2);
+
+        grid.Controls.Add(new Label { Text = "Search Engine:", AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(0, 6, 12, 6) }, 0, 5);
+        grid.Controls.Add(engineBox, 1, 5);
+
+        grid.Controls.Add(new Label { Text = "HTTP Proxy:", AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(0, 6, 12, 6) }, 0, 6);
+        grid.Controls.Add(proxyTxt, 1, 6);
+
+        grid.Controls.Add(checkUpdateBtn, 0, 7); grid.SetColumnSpan(checkUpdateBtn, 2);
+        grid.Controls.Add(updateInfoLbl, 0, 8); grid.SetColumnSpan(updateInfoLbl, 2);
+
+        var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, AutoSize = true, Padding = new Padding(0, 10, 0, 0) };
+        var saveBtn = new Button { Text = "Save Settings", AutoSize = true, Height = 34, DialogResult = DialogResult.OK, Tag = "primary" };
+        var cancelBtn = new Button { Text = "Cancel", AutoSize = true, Height = 34, DialogResult = DialogResult.Cancel };
+        actions.Controls.AddRange(new Control[] { cancelBtn, saveBtn });
+        grid.Controls.Add(actions, 0, 9);
+        grid.SetColumnSpan(actions, 2);
+
+        Controls.Add(grid);
+        VeltoThemePalette.StyleDialog(this, palette);
 
         checkUpdateBtn.Click += async (_, _) =>
         {
@@ -875,15 +1039,6 @@ public sealed class SettingsAndUpdaterDialog : Form
                 checkUpdateBtn.Enabled = true;
             }
         };
-
-        Controls.AddRange(new Control[]
-        {
-            darkChk, bmChk, adChk, ytChk, httpsChk,
-            new Label { Left = 22, Top = 171, Text = "Search Engine:", AutoSize = true }, engineBox,
-            new Label { Left = 22, Top = 208, Text = "HTTP Proxy:", AutoSize = true }, proxyTxt,
-            checkUpdateBtn, updateInfoLbl,
-            saveBtn, cancelBtn
-        });
 
         saveBtn.Click += (_, _) =>
         {

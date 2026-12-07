@@ -362,6 +362,7 @@ private fun AuthenticatedVeltoBrowser(
                             onHome = onGoHome,
                             onToggleBookmark = onToggleActiveBookmark,
                             onToggleTheme = viewModel::toggleDarkMode,
+                            onToggleDesktopSite = viewModel::toggleDesktopSite,
                             onToggleDesktopMenu = engineState::setDesktopMenuVisible,
                             onAdjustZoom = viewModel::adjustZoom,
                             onResetZoom = viewModel::resetZoom,

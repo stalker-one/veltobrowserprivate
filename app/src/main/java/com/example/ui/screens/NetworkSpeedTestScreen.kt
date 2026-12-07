@@ -9,6 +9,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -543,57 +544,105 @@ private fun SpeedometerHeroCard(
 
 @Composable
 private fun SpeedMetricsRow(state: NetworkSpeedTestState) {
-    Column(
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+    BoxWithConstraints(
         modifier = Modifier
             .widthIn(max = 820.dp)
             .fillMaxWidth()
     ) {
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            MetricTile(
-                icon = Icons.Filled.ArrowDownward,
-                label = "Download",
-                value = NetworkSpeedTestEngine.formatMbps(state.downloadMbps),
-                unit = "Mbps",
-                tint = ShieldEmerald,
-                active = state.phase == SpeedTestPhase.DOWNLOAD,
-                modifier = Modifier.weight(1f)
-            )
-            MetricTile(
-                icon = Icons.Filled.ArrowUpward,
-                label = "Upload",
-                value = NetworkSpeedTestEngine.formatMbps(state.uploadMbps),
-                unit = "Mbps",
-                tint = VeltoIndigo,
-                active = state.phase == SpeedTestPhase.UPLOAD,
-                modifier = Modifier.weight(1f)
-            )
-        }
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            MetricTile(
-                icon = Icons.Filled.NetworkPing,
-                label = "Ping",
-                value = state.pingMs?.toString() ?: "—",
-                unit = "ms",
-                tint = WarningAmber,
-                active = state.phase == SpeedTestPhase.PING,
-                modifier = Modifier.weight(1f)
-            )
-            MetricTile(
-                icon = Icons.Filled.GraphicEq,
-                label = "Jitter",
-                value = state.jitterMs?.toString() ?: "—",
-                unit = "ms · ${state.packetLossPercent}% loss",
-                tint = VeltoCyan,
-                active = false,
-                modifier = Modifier.weight(1f)
-            )
+        if (maxWidth >= 680.dp) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                MetricTile(
+                    icon = Icons.Filled.ArrowDownward,
+                    label = "Download",
+                    value = NetworkSpeedTestEngine.formatMbps(state.downloadMbps),
+                    unit = "Mbps",
+                    tint = ShieldEmerald,
+                    active = state.phase == SpeedTestPhase.DOWNLOAD,
+                    modifier = Modifier.weight(1f)
+                )
+                MetricTile(
+                    icon = Icons.Filled.ArrowUpward,
+                    label = "Upload",
+                    value = NetworkSpeedTestEngine.formatMbps(state.uploadMbps),
+                    unit = "Mbps",
+                    tint = VeltoIndigo,
+                    active = state.phase == SpeedTestPhase.UPLOAD,
+                    modifier = Modifier.weight(1f)
+                )
+                MetricTile(
+                    icon = Icons.Filled.NetworkPing,
+                    label = "Ping",
+                    value = state.pingMs?.toString() ?: "—",
+                    unit = "ms",
+                    tint = WarningAmber,
+                    active = state.phase == SpeedTestPhase.PING,
+                    modifier = Modifier.weight(1f)
+                )
+                MetricTile(
+                    icon = Icons.Filled.GraphicEq,
+                    label = "Jitter",
+                    value = state.jitterMs?.toString() ?: "—",
+                    unit = "ms · ${state.packetLossPercent}% loss",
+                    tint = VeltoCyan,
+                    active = false,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        } else {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    MetricTile(
+                        icon = Icons.Filled.ArrowDownward,
+                        label = "Download",
+                        value = NetworkSpeedTestEngine.formatMbps(state.downloadMbps),
+                        unit = "Mbps",
+                        tint = ShieldEmerald,
+                        active = state.phase == SpeedTestPhase.DOWNLOAD,
+                        modifier = Modifier.weight(1f)
+                    )
+                    MetricTile(
+                        icon = Icons.Filled.ArrowUpward,
+                        label = "Upload",
+                        value = NetworkSpeedTestEngine.formatMbps(state.uploadMbps),
+                        unit = "Mbps",
+                        tint = VeltoIndigo,
+                        active = state.phase == SpeedTestPhase.UPLOAD,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    MetricTile(
+                        icon = Icons.Filled.NetworkPing,
+                        label = "Ping",
+                        value = state.pingMs?.toString() ?: "—",
+                        unit = "ms",
+                        tint = WarningAmber,
+                        active = state.phase == SpeedTestPhase.PING,
+                        modifier = Modifier.weight(1f)
+                    )
+                    MetricTile(
+                        icon = Icons.Filled.GraphicEq,
+                        label = "Jitter",
+                        value = state.jitterMs?.toString() ?: "—",
+                        unit = "ms · ${state.packetLossPercent}% loss",
+                        tint = VeltoCyan,
+                        active = false,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
         }
     }
 }
@@ -907,19 +956,40 @@ private fun SpeedTestHistoryCard(entry: SpeedTestHistoryEntry) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(
-                    text = "↓ ${NetworkSpeedTestEngine.formatMbps(entry.downloadMbps)}",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = ShieldEmerald,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = "↑ ${NetworkSpeedTestEngine.formatMbps(entry.uploadMbps)}",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = VeltoIndigo,
-                    fontWeight = FontWeight.Bold
-                )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Filled.ArrowDownward,
+                        contentDescription = "Download",
+                        tint = ShieldEmerald,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(Modifier.width(2.dp))
+                    Text(
+                        text = NetworkSpeedTestEngine.formatMbps(entry.downloadMbps),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = ShieldEmerald,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Filled.ArrowUpward,
+                        contentDescription = "Upload",
+                        tint = VeltoIndigo,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(Modifier.width(2.dp))
+                    Text(
+                        text = NetworkSpeedTestEngine.formatMbps(entry.uploadMbps),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = VeltoIndigo,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
             }
         }
     }

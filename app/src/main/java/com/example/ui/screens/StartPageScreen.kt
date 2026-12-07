@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -27,9 +28,13 @@ import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Extension
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.VpnLock
 import androidx.compose.material.icons.filled.Wallpaper
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -187,7 +192,7 @@ fun StartPageScreen(
                                 Spacer(Modifier.width(5.dp))
                                 Text(
                                     text = if (isVpnOn) {
-                                        "${vpnState.selectedCountry.flagEmoji} VPN ON"
+                                        "VPN ON · ${vpnState.selectedCountry.code}"
                                     } else {
                                         "VPN Off"
                                     },
@@ -417,68 +422,117 @@ fun StartPageScreen(
                             .fillMaxWidth()
                             .testTag("start_search_input")
                     )
+                    if (isDesktopMode) {
+                        Spacer(Modifier.height(14.dp))
+                        @OptIn(ExperimentalLayoutApi::class)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            listOf(
+                                Triple("Passwords", Icons.Filled.Key, "velto://passwords"),
+                                Triple("Extensions", Icons.Filled.Extension, "velto://extensions"),
+                                Triple("Downloads", Icons.Filled.Download, "velto://downloads"),
+                                Triple("Speed Test", Icons.Filled.Speed, "velto://speedtest")
+                            ).forEach { (label, icon, targetUrl) ->
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                                    border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable { onOpenUrl(targetUrl, label) }
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = icon,
+                                            contentDescription = label,
+                                            tint = primaryColor,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(Modifier.width(7.dp))
+                                        Text(
+                                            text = label,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
             item(key = "start_speed_dial", contentType = "speed_dial") {
-                Column(
+                BoxWithConstraints(
                     modifier = Modifier
-                        .widthIn(max = 820.dp)
+                        .widthIn(max = 880.dp)
                         .fillMaxWidth()
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 10.dp)
-                    ) {
-                        Text(
-                            text = "Speed Dial & Favorites",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (uiState.speedDial.isNotEmpty()) {
-                                TextButton(
-                                    onClick = { editShortcutsMode = !editShortcutsMode },
-                                    modifier = Modifier.testTag("speed_dial_edit_toggle")
-                                ) {
-                                    Text(if (editShortcutsMode) "Done" else "Edit")
+                    val columns = when {
+                        maxWidth >= 800.dp -> 6
+                        maxWidth >= 560.dp -> 5
+                        else -> 4
+                    }
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 10.dp)
+                        ) {
+                            Text(
+                                text = "Speed Dial & Favorites",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (uiState.speedDial.isNotEmpty()) {
+                                    TextButton(
+                                        onClick = { editShortcutsMode = !editShortcutsMode },
+                                        modifier = Modifier.testTag("speed_dial_edit_toggle")
+                                    ) {
+                                        Text(if (editShortcutsMode) "Done" else "Edit")
+                                    }
                                 }
-                            }
-                            TextButton(
-                                onClick = { showAddShortcutDialog = true },
-                                modifier = Modifier.testTag("speed_dial_add_button")
-                            ) {
-                                Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Add Shortcut")
+                                TextButton(
+                                    onClick = { showAddShortcutDialog = true },
+                                    modifier = Modifier.testTag("speed_dial_add_button")
+                                ) {
+                                    Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Add Shortcut")
+                                }
                             }
                         }
-                    }
 
-                    val columns = if (isDesktopMode) 6 else 4
-                    val rows = remember(uiState.speedDial, columns) {
-                        uiState.speedDial.chunked(columns)
-                    }
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        rows.forEach { rowItems ->
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                rowItems.forEach { tile ->
-                                    SpeedDialTileCard(
-                                        item = tile,
-                                        showRemove = editShortcutsMode,
-                                        onClick = { onOpenUrl(tile.url, tile.title) },
-                                        onRemove = { onRemoveSpeedDial(tile.id) },
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
-                                repeat(columns - rowItems.size) {
-                                    Spacer(Modifier.weight(1f))
+                        val rows = remember(uiState.speedDial, columns) {
+                            uiState.speedDial.chunked(columns)
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            rows.forEach { rowItems ->
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    rowItems.forEach { tile ->
+                                        SpeedDialTileCard(
+                                            item = tile,
+                                            showRemove = editShortcutsMode,
+                                            onClick = { onOpenUrl(tile.url, tile.title) },
+                                            onRemove = { onRemoveSpeedDial(tile.id) },
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                    repeat(columns - rowItems.size) {
+                                        Spacer(Modifier.weight(1f))
+                                    }
                                 }
                             }
                         }

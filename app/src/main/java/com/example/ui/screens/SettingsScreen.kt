@@ -8,6 +8,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -124,8 +125,10 @@ fun SettingsScreen(
         }
     }
 
-    Row(modifier = Modifier.fillMaxSize()) {
-        if (isDesktopMode) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val showSidebar = isDesktopMode && maxWidth >= 680.dp
+        Row(modifier = Modifier.fillMaxSize()) {
+            if (showSidebar) {
             Surface(
                 color = MaterialTheme.colorScheme.surface,
                 modifier = Modifier
@@ -192,7 +195,7 @@ fun SettingsScreen(
                 .weight(1f)
                 .fillMaxHeight()
         ) {
-            val showAll = !isDesktopMode
+            val showAll = !showSidebar
 
             if (showAll || selectedSection == SettingsSection.APPEARANCE) {
                 item(key = "settings_appearance") {
@@ -820,6 +823,7 @@ fun SettingsScreen(
                     }
                 }
             }
+        }
         }
     }
 }

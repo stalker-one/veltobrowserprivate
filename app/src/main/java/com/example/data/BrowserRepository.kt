@@ -763,6 +763,100 @@ class BrowserRepository(
         }
     }
 
+    suspend fun installCustomExtension(item: ExtensionItem): Result<Unit> {
+        val col = extensionsCol ?: return Result.success(Unit)
+        val safeId = item.id.replace(Regex("[^a-zA-Z0-9_.-]"), "").take(100)
+        val path = "users/$userId/extensions/$safeId"
+        return try {
+            val docRef = col.document(safeId)
+            val existing = docRef.get().await()
+            if (existing.exists()) {
+                docRef.update(
+                    mapOf(
+                        "enabled" to item.isEnabled,
+                        "version" to item.version.take(32),
+                        "description" to item.description.take(600),
+                        "capabilitySummary" to item.capabilitySummary.take(200),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                docRef.set(
+                    mapOf(
+                        "name" to item.name.take(120),
+                        "version" to item.version.take(32),
+                        "description" to item.description.take(600),
+                        "capabilitySummary" to item.capabilitySummary.take(200),
+                        "category" to item.category.take(64),
+                        "accentIndex" to item.accentIndex,
+                        "enabled" to item.isEnabled,
+                        "builtIn" to false,
+                        "scriptKey" to item.scriptKey.take(64),
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    fun loadCustomExtensions(): List<ExtensionItem> {
+        val raw = prefs.getString("custom_extensions_json", null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).map { idx ->
+                val o = arr.getJSONObject(idx)
+                ExtensionItem(
+                    id = o.getString("id"),
+                    name = o.getString("name"),
+                    version = o.optString("version", "1.0.0"),
+                    description = o.optString("description", ""),
+                    capabilitySummary = o.optString("capabilitySummary", "Custom JS / CSS"),
+                    category = o.optString("category", "Custom Script"),
+                    isEnabled = o.optBoolean("isEnabled", true),
+                    accentIndex = o.optInt("accentIndex", idx % 8),
+                    isBuiltIn = false,
+                    scriptKey = o.optString("scriptKey", "custom_inline"),
+                    urlPattern = o.optString("urlPattern", "*"),
+                    customJs = o.optString("customJs", ""),
+                    customCss = o.optString("customCss", ""),
+                    sourceLabel = o.optString("sourceLabel", "Custom Extension")
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveCustomExtensions(items: List<ExtensionItem>) {
+        val customOnly = items.filter {
+            !it.isBuiltIn && (it.customJs.isNotBlank() || it.customCss.isNotBlank() || it.sourceLabel != "Velto Built-in")
+        }
+        val arr = JSONArray()
+        customOnly.forEach { ext ->
+            arr.put(JSONObject().apply {
+                put("id", ext.id)
+                put("name", ext.name)
+                put("version", ext.version)
+                put("description", ext.description)
+                put("capabilitySummary", ext.capabilitySummary)
+                put("category", ext.category)
+                put("isEnabled", ext.isEnabled)
+                put("accentIndex", ext.accentIndex)
+                put("scriptKey", ext.scriptKey)
+                put("urlPattern", ext.urlPattern)
+                put("customJs", ext.customJs)
+                put("customCss", ext.customCss)
+                put("sourceLabel", ext.sourceLabel)
+            })
+        }
+        prefs.edit().putString("custom_extensions_json", arr.toString()).apply()
+    }
+
     // --- Device-local DownloadManager history ---
 
     fun loadDownloads(): List<DownloadItem> {

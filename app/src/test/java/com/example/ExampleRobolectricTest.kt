@@ -183,4 +183,77 @@ class ExampleRobolectricTest {
       com.example.browser.InAppFileReader.classifyFileKind("bundle.zip")
     )
   }
+
+  @Test
+  fun `password vault store generates strong passwords imports chrome csv and matches domains`() {
+    val generated = com.example.data.PasswordVaultStore.generateStrongPassword(length = 16)
+    assertEquals(16, generated.length)
+    assertEquals("Strong", com.example.data.PasswordVaultStore.passwordStrengthLabel(generated))
+    assertEquals("Weak", com.example.data.PasswordVaultStore.passwordStrengthLabel("1234"))
+
+    val csv = """
+      name,url,username,password,note
+      GitHub,https://github.com/login,octocat,S3cur3#Pass2026!,Work account
+      Google,https://accounts.google.com,user@gmail.com,AnotherStrong!1,Personal
+    """.trimIndent()
+    val parsed = com.example.data.PasswordVaultStore.parseChromePasswordsCsv(csv)
+    assertEquals(2, parsed.size)
+    assertEquals("octocat", parsed[0].username)
+
+    val exported = com.example.data.PasswordVaultStore.exportChromePasswordsCsv(parsed)
+    assertTrue(exported.contains("name,url,username,password,note"))
+    assertTrue(exported.contains("https://github.com/login"))
+
+    val matches = com.example.data.PasswordVaultStore.findMatchingCredentials(parsed, "https://gist.github.com/settings")
+    assertEquals(1, matches.size)
+    assertEquals("octocat", matches.first().username)
+    assertEquals(VeltoPage.Passwords, VeltoPage.fromUrl("velto://passwords"))
+  }
+
+  @Test
+  fun `chrome extension importer extracts chrome ids matches url patterns and parses userscripts`() {
+    val idFromUrl = com.example.browser.ChromeExtensionImporter.extractChromeExtensionId(
+      "https://chromewebstore.google.com/detail/dark-reader/eimadpbcbfnmbkopoojfekhnkhdbieeh"
+    )
+    assertEquals("eimadpbcbfnmbkopoojfekhnkhdbieeh", idFromUrl)
+
+    assertTrue(
+      com.example.browser.ChromeExtensionImporter.matchesUrlPattern(
+        "https://www.youtube.com/watch?v=123",
+        "*youtube.com*"
+      )
+    )
+    assertFalse(
+      com.example.browser.ChromeExtensionImporter.matchesUrlPattern(
+        "https://github.com",
+        "*youtube.com*"
+      )
+    )
+
+    val userScript = """
+      // ==UserScript==
+      // @name Smooth Dark Scroll
+      // @version 1.4.0
+      // @description Enhances dark mode scrolling
+      // @match *://*.github.com/*
+      // ==/UserScript==
+      console.log('velto');
+    """.trimIndent()
+    val ext = com.example.browser.ChromeExtensionImporter.parseUserScriptExtension(userScript, "smooth.user.js")
+    assertEquals("Smooth Dark Scroll", ext.name)
+    assertEquals("1.4.0", ext.version)
+    assertTrue(ext.urlPattern.contains("github.com"))
+    assertTrue(ext.customJs.contains("console.log('velto')"))
+  }
+
+  @Test
+  fun `reopen closed tab restores recently closed webpage tab`() {
+    val engineState = BrowserEngineState()
+    engineState.createNewTab(url = "https://github.com", isIncognito = false)
+    val closingId = engineState.activeTab.id
+    engineState.closeTab(closingId)
+    assertTrue(engineState.canReopenClosedTab)
+    assertTrue(engineState.reopenLastClosedTab())
+    assertEquals("https://github.com", engineState.activeTab.url)
+  }
 }

@@ -1,7 +1,10 @@
 package com.example.ui.screens
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,17 +22,24 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.UploadFile
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -43,6 +53,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -56,6 +67,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.model.ExtensionItem
@@ -63,6 +75,7 @@ import com.example.model.OnlineExtensionCatalogItem
 import com.example.ui.theme.DangerRose
 import com.example.ui.theme.ShieldEmerald
 import com.example.ui.theme.TileColors
+import com.example.ui.theme.VeltoBlue
 import com.example.ui.theme.WarningAmber
 import com.example.viewmodel.BrowserUiState
 
@@ -74,10 +87,27 @@ fun ExtensionsScreen(
     onInstallOnlineExtension: (OnlineExtensionCatalogItem) -> Unit,
     onUninstallExtension: (String) -> Unit,
     onSuggestOnlineExtensions: (String) -> Unit,
+    onAddChromeExtensionByUrl: (String) -> Unit,
+    onImportChromeExtensionFile: (Uri) -> Unit,
+    onSaveCustomExtension: (id: String?, name: String, version: String, description: String, urlPattern: String, customJs: String, customCss: String) -> Unit,
+    onOpenChromeWebStore: () -> Unit,
     onLaunchAiSummarizer: () -> Unit
 ) {
     var selectedTab by rememberSaveable { mutableIntStateOf(0) } // 0 = Online Store, 1 = Installed
     var searchQuery by rememberSaveable { mutableStateOf("") }
+    var showChromeImportDialog by rememberSaveable { mutableStateOf(false) }
+    var chromeInputUrl by rememberSaveable { mutableStateOf("") }
+    var showCustomBuilderDialog by remember { mutableStateOf(false) }
+    var editingExtension by remember { mutableStateOf<ExtensionItem?>(null) }
+
+    val extensionPackagePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            onImportChromeExtensionFile(uri)
+            selectedTab = 1
+        }
+    }
 
     val filteredInstalled = remember(uiState.extensions, searchQuery) {
         uiState.extensions.filter { ext ->
@@ -130,14 +160,14 @@ fun ExtensionsScreen(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Velto Extensions & Online Store",
+                                text = "Chrome & Custom Extensions",
                                 style = MaterialTheme.typography.headlineSmall,
                                 color = Color.White,
                                 fontWeight = FontWeight.Bold
                             )
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                text = "${uiState.enabledExtensionCount} active · YouTube Ad/Sponsor Block, Themes, Fonts & AI Tools",
+                                text = "${uiState.enabledExtensionCount} active · Install Chrome Web Store links, .zip/.crx packages, or custom JS/CSS scripts",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = Color.White.copy(alpha = 0.92f)
                             )
@@ -152,6 +182,41 @@ fun ExtensionsScreen(
                 }
             }
 
+            item(key = "ext_chrome_custom_actions") {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Button(
+                        onClick = { showChromeImportDialog = true },
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = VeltoBlue),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("extensions_add_chrome_button")
+                    ) {
+                        Icon(Icons.Filled.Public, null, modifier = Modifier.size(17.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Add Chrome Ext")
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            editingExtension = null
+                            showCustomBuilderDialog = true
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("extensions_add_custom_button")
+                    ) {
+                        Icon(Icons.Filled.Code, null, modifier = Modifier.size(17.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Custom JS / CSS")
+                    }
+                }
+            }
+
             item(key = "ext_tabs_and_search", contentType = "controls") {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -159,7 +224,7 @@ fun ExtensionsScreen(
                             selected = selectedTab == 0,
                             onClick = { selectedTab = 0 },
                             label = {
-                                Text("Online Store (${uiState.onlineCatalog.size + uiState.aiSuggestedExtensions.size})")
+                                Text("Store (${uiState.onlineCatalog.size + uiState.aiSuggestedExtensions.size})")
                             },
                             modifier = Modifier.testTag("extensions_tab_store")
                         )
@@ -174,7 +239,7 @@ fun ExtensionsScreen(
                     OutlinedTextField(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
-                        placeholder = { Text("Search extensions (e.g. youtube block ads, sponsor, fonts, theme)...") },
+                        placeholder = { Text("Search extensions (e.g. youtube ads, chrome, dark mode, fonts)...") },
                         singleLine = true,
                         shape = MaterialTheme.shapes.medium,
                         leadingIcon = { Icon(Icons.Filled.Search, null) },
@@ -215,6 +280,11 @@ fun ExtensionsScreen(
                                 )
                             },
                             modifier = Modifier.testTag("extensions_ai_suggest_button")
+                        )
+                        AssistChip(
+                            onClick = onOpenChromeWebStore,
+                            leadingIcon = { Icon(Icons.Filled.Public, null, modifier = Modifier.size(15.dp)) },
+                            label = { Text("Browse Chrome Web Store", style = MaterialTheme.typography.labelSmall) }
                         )
                     }
                 }
@@ -283,6 +353,12 @@ fun ExtensionsScreen(
                         item = ext,
                         totalTrackersBlocked = uiState.totalTrackersBlocked,
                         onToggle = { onToggleExtension(ext.id) },
+                        onEditCustom = if (!ext.isBuiltIn) {
+                            {
+                                editingExtension = ext
+                                showCustomBuilderDialog = true
+                            }
+                        } else null,
                         onUninstall = if (!ext.isBuiltIn) ({ onUninstallExtension(ext.id) }) else null,
                         onLaunchSummarizer = if (ext.id == "ext_ai_summarizer") onLaunchAiSummarizer else null
                     )
@@ -290,6 +366,189 @@ fun ExtensionsScreen(
             }
         }
     }
+
+    if (showChromeImportDialog) {
+        AlertDialog(
+            onDismissRequest = { showChromeImportDialog = false },
+            title = { Text("Add Any Chrome Extension") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Paste a Chrome Web Store link, 32-character Extension ID, or .user.js URL — or import a Chrome .zip / .crx package from your device.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = chromeInputUrl,
+                        onValueChange = { chromeInputUrl = it },
+                        label = { Text("Chrome Store URL / ID / .user.js") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("chrome_ext_url_input")
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            showChromeImportDialog = false
+                            extensionPackagePicker.launch(
+                                arrayOf(
+                                    "application/zip",
+                                    "application/x-chrome-extension",
+                                    "application/javascript",
+                                    "text/javascript",
+                                    "*/*"
+                                )
+                            )
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Filled.UploadFile, null, modifier = Modifier.size(17.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Import Local .zip / .crx / .user.js")
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onAddChromeExtensionByUrl(chromeInputUrl)
+                        chromeInputUrl = ""
+                        showChromeImportDialog = false
+                        selectedTab = 1
+                    },
+                    enabled = chromeInputUrl.isNotBlank()
+                ) {
+                    Text("Add Extension")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showChromeImportDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    if (showCustomBuilderDialog) {
+        CustomExtensionBuilderDialog(
+            initial = editingExtension,
+            onDismiss = {
+                showCustomBuilderDialog = false
+                editingExtension = null
+            },
+            onSave = { name, version, desc, urlPattern, jsCode, cssCode ->
+                onSaveCustomExtension(
+                    editingExtension?.id,
+                    name,
+                    version,
+                    desc,
+                    urlPattern,
+                    jsCode,
+                    cssCode
+                )
+                showCustomBuilderDialog = false
+                editingExtension = null
+                selectedTab = 1
+            }
+        )
+    }
+}
+
+@Composable
+private fun CustomExtensionBuilderDialog(
+    initial: ExtensionItem?,
+    onDismiss: () -> Unit,
+    onSave: (name: String, version: String, desc: String, urlPattern: String, jsCode: String, cssCode: String) -> Unit
+) {
+    var name by rememberSaveable(initial?.id) { mutableStateOf(initial?.name ?: "") }
+    var version by rememberSaveable(initial?.id) { mutableStateOf(initial?.version ?: "1.0.0") }
+    var desc by rememberSaveable(initial?.id) { mutableStateOf(initial?.description ?: "") }
+    var urlPattern by rememberSaveable(initial?.id) { mutableStateOf(initial?.urlPattern ?: "*") }
+    var jsCode by rememberSaveable(initial?.id) { mutableStateOf(initial?.customJs ?: "") }
+    var cssCode by rememberSaveable(initial?.id) { mutableStateOf(initial?.customCss ?: "") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (initial == null) "Create Custom Extension" else "Edit Extension Scripts") },
+        text = {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.verticalScroll(rememberScrollState())
+            ) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Extension Name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = version,
+                        onValueChange = { version = it },
+                        label = { Text("Version") },
+                        singleLine = true,
+                        modifier = Modifier.weight(0.38f)
+                    )
+                    OutlinedTextField(
+                        value = urlPattern,
+                        onValueChange = { urlPattern = it },
+                        label = { Text("Sites (* or domain)") },
+                        singleLine = true,
+                        modifier = Modifier.weight(0.62f)
+                    )
+                }
+                OutlinedTextField(
+                    value = desc,
+                    onValueChange = { desc = it },
+                    label = { Text("Description") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = jsCode,
+                    onValueChange = { jsCode = it },
+                    label = { Text("Custom JavaScript (runs on matching pages)") },
+                    textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    minLines = 3,
+                    maxLines = 6,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = cssCode,
+                    onValueChange = { cssCode = it },
+                    label = { Text("Custom CSS Styles (injected into <head>)") },
+                    textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    minLines = 2,
+                    maxLines = 5,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    onSave(
+                        name.trim().ifBlank { "Custom Extension" },
+                        version.trim().ifBlank { "1.0.0" },
+                        desc.trim().ifBlank { "Custom user extension running live JS/CSS." },
+                        urlPattern.trim().ifBlank { "*" },
+                        jsCode,
+                        cssCode
+                    )
+                },
+                enabled = name.isNotBlank() && (jsCode.isNotBlank() || cssCode.isNotBlank())
+            ) {
+                Text("Save & Enable")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
+    )
 }
 
 @Composable
@@ -304,7 +563,7 @@ private fun OnlineExtensionCard(
     Surface(
         shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surface,
-        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("online_ext_${item.id}")
@@ -404,6 +663,7 @@ private fun ExtensionCard(
     item: ExtensionItem,
     totalTrackersBlocked: Int,
     onToggle: () -> Unit,
+    onEditCustom: (() -> Unit)?,
     onUninstall: (() -> Unit)?,
     onLaunchSummarizer: (() -> Unit)?
 ) {
@@ -413,7 +673,7 @@ private fun ExtensionCard(
     Surface(
         shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surface,
-        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("extension_card_${item.id}")
@@ -432,6 +692,7 @@ private fun ExtensionCard(
                             item.id == "ext_ai_summarizer" -> Icons.Filled.AutoAwesome
                             item.id == "ext_adblock" -> Icons.Filled.Shield
                             item.scriptKey.contains("youtube") -> Icons.Filled.PlayCircle
+                            item.customJs.isNotBlank() || item.customCss.isNotBlank() -> Icons.Filled.Code
                             else -> Icons.Filled.Extension
                         },
                         contentDescription = item.name,
@@ -476,6 +737,16 @@ private fun ExtensionCard(
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(statusColor.copy(alpha = 0.12f))
                                 .padding(horizontal = 7.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+
+                if (onEditCustom != null) {
+                    IconButton(onClick = onEditCustom) {
+                        Icon(
+                            Icons.Filled.Edit,
+                            contentDescription = "Edit ${item.name}",
+                            tint = VeltoBlue
                         )
                     }
                 }
@@ -528,6 +799,8 @@ private fun ExtensionCard(
                     Spacer(Modifier.width(6.dp))
                     val summaryText = if (item.id == "ext_adblock" || item.scriptKey == "youtube_total_adblock") {
                         "${item.capabilitySummary} · $totalTrackersBlocked blocked"
+                    } else if (item.urlPattern != "*" && item.urlPattern.isNotBlank()) {
+                        "${item.capabilitySummary} · Sites: ${item.urlPattern}"
                     } else {
                         item.capabilitySummary
                     }

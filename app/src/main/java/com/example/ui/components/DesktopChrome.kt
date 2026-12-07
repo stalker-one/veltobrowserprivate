@@ -36,15 +36,20 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.DarkMode
+import androidx.compose.material.icons.outlined.FindInPage
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.Settings
@@ -96,10 +101,12 @@ fun DesktopBrowserShell(
     uiState: BrowserUiState,
     canGoBack: Boolean,
     canGoForward: Boolean,
+    canReopenClosedTab: Boolean,
     onOpenSidebar: () -> Unit,
     onSelectTab: (String) -> Unit,
     onCloseTab: (String) -> Unit,
     onNewTab: (Boolean) -> Unit,
+    onReopenClosedTab: () -> Unit,
     onNavigateUrl: (String) -> Unit,
     onNavigateInput: (String) -> Unit,
     onBack: () -> Unit,
@@ -112,6 +119,8 @@ fun DesktopBrowserShell(
     onAdjustZoom: (Int) -> Unit,
     onResetZoom: () -> Unit,
     onToggleBookmarksBar: () -> Unit,
+    onFindInPage: () -> Unit,
+    onPrintOrPdf: () -> Unit,
     onSummarizeAi: () -> Unit,
     content: @Composable () -> Unit
 ) {
@@ -377,6 +386,16 @@ fun DesktopBrowserShell(
                             leadingIcon = { Icon(Icons.Outlined.VisibilityOff, null) },
                             onClick = { onNewTab(true) }
                         )
+                        if (canReopenClosedTab) {
+                            DropdownMenuItem(
+                                text = { Text("Reopen Closed Tab") },
+                                leadingIcon = { Icon(Icons.Filled.Restore, null) },
+                                onClick = {
+                                    onReopenClosedTab()
+                                    onToggleDesktopMenu(false)
+                                }
+                            )
+                        }
                         HorizontalDivider()
                         // Zoom Controls Row
                         Row(
@@ -411,12 +430,34 @@ fun DesktopBrowserShell(
                         }
                         HorizontalDivider()
                         DropdownMenuItem(
+                            text = { Text("Find in Page") },
+                            leadingIcon = { Icon(Icons.Outlined.FindInPage, null) },
+                            onClick = {
+                                onFindInPage()
+                                onToggleDesktopMenu(false)
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Print / Save PDF") },
+                            leadingIcon = { Icon(Icons.Filled.Print, null) },
+                            onClick = {
+                                onPrintOrPdf()
+                                onToggleDesktopMenu(false)
+                            }
+                        )
+                        DropdownMenuItem(
                             text = { Text(if (uiState.settings.showBookmarksBar) "Hide Bookmarks Bar" else "Show Bookmarks Bar") },
                             leadingIcon = { Icon(Icons.Filled.Bookmark, null) },
                             onClick = {
                                 onToggleBookmarksBar()
                                 onToggleDesktopMenu(false)
                             }
+                        )
+                        HorizontalDivider()
+                        DropdownMenuItem(
+                            text = { Text("Password Manager") },
+                            leadingIcon = { Icon(Icons.Filled.Key, null) },
+                            onClick = { onNavigateUrl("velto://passwords") }
                         )
                         DropdownMenuItem(
                             text = { Text("Bookmarks Manager") },
@@ -437,6 +478,11 @@ fun DesktopBrowserShell(
                             text = { Text("Extensions") },
                             leadingIcon = { Icon(Icons.Filled.Extension, null) },
                             onClick = { onNavigateUrl("velto://extensions") }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Network Speed Test") },
+                            leadingIcon = { Icon(Icons.Filled.Speed, null) },
+                            onClick = { onNavigateUrl("velto://speedtest") }
                         )
                         DropdownMenuItem(
                             text = { Text("Settings") },

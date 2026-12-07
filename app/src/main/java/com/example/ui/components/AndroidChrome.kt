@@ -36,11 +36,14 @@ import androidx.compose.material.icons.filled.DesktopWindows
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
@@ -106,6 +109,7 @@ fun AndroidBrowserShell(
     uiState: BrowserUiState,
     canGoBack: Boolean,
     canGoForward: Boolean,
+    canReopenClosedTab: Boolean,
     onOpenSidebar: () -> Unit,
     onNavigateUrl: (String) -> Unit,
     onNavigateInput: (String) -> Unit,
@@ -118,6 +122,9 @@ fun AndroidBrowserShell(
     onOpenBottomMenu: (Boolean) -> Unit,
     onOpenQrScanner: () -> Unit,
     onNewTab: (Boolean) -> Unit,
+    onReopenClosedTab: () -> Unit,
+    onFindInPage: () -> Unit,
+    onPrintOrPdf: () -> Unit,
     onToggleNightMode: () -> Unit,
     onToggleDesktopSite: () -> Unit,
     onToggleBottomAddressBar: () -> Unit,
@@ -246,9 +253,15 @@ fun AndroidBrowserShell(
     if (showBottomMenuSheet) {
         AndroidBottomSheetMenu(
             uiState = uiState,
+            canReopenClosedTab = canReopenClosedTab,
+            isWebPage = activeTab.url.startsWith("http", ignoreCase = true),
             onDismiss = { onOpenBottomMenu(false) },
             onNewTab = { onNewTab(false) },
             onNewIncognito = { onNewTab(true) },
+            onReopenClosedTab = {
+                onOpenBottomMenu(false)
+                onReopenClosedTab()
+            },
             onNavigateUrl = onNavigateUrl,
             onReload = {
                 onOpenBottomMenu(false)
@@ -259,8 +272,15 @@ fun AndroidBrowserShell(
             onToggleBottomAddressBar = onToggleBottomAddressBar,
             onFindInPage = {
                 onOpenBottomMenu(false)
-                onOpenSearchOverlay(true)
-                onShowToast("Type keyword to search page or web")
+                if (activeTab.url.startsWith("http", ignoreCase = true)) {
+                    onFindInPage()
+                } else {
+                    onOpenSearchOverlay(true)
+                }
+            },
+            onPrintOrPdf = {
+                onOpenBottomMenu(false)
+                onPrintOrPdf()
             },
             onSummarizeAi = {
                 onOpenBottomMenu(false)
@@ -841,15 +861,19 @@ private fun TapToSearchOverlay(
 @Composable
 private fun AndroidBottomSheetMenu(
     uiState: BrowserUiState,
+    canReopenClosedTab: Boolean,
+    isWebPage: Boolean,
     onDismiss: () -> Unit,
     onNewTab: () -> Unit,
     onNewIncognito: () -> Unit,
+    onReopenClosedTab: () -> Unit,
     onNavigateUrl: (String) -> Unit,
     onReload: () -> Unit,
     onToggleNightMode: () -> Unit,
     onToggleDesktopSite: () -> Unit,
     onToggleBottomAddressBar: () -> Unit,
     onFindInPage: () -> Unit,
+    onPrintOrPdf: () -> Unit,
     onSummarizeAi: () -> Unit,
     onShare: () -> Unit
 ) {
@@ -875,8 +899,8 @@ private fun AndroidBottomSheetMenu(
                 MenuGridTile(Icons.Filled.Bookmark, "Bookmarks", Modifier.weight(1f)) {
                     onNavigateUrl("velto://bookmarks")
                 }
-                MenuGridTile(Icons.Outlined.History, "History", Modifier.weight(1f)) {
-                    onNavigateUrl("velto://history")
+                MenuGridTile(Icons.Filled.Key, "Passwords", Modifier.weight(1f)) {
+                    onNavigateUrl("velto://passwords")
                 }
             }
 
@@ -892,8 +916,8 @@ private fun AndroidBottomSheetMenu(
                 MenuGridTile(Icons.Filled.Extension, "Extensions", Modifier.weight(1f)) {
                     onNavigateUrl("velto://extensions")
                 }
-                MenuGridTile(Icons.Filled.VpnLock, "Velto VPN", Modifier.weight(1f)) {
-                    onNavigateUrl("velto://vpn")
+                MenuGridTile(Icons.Outlined.History, "History", Modifier.weight(1f)) {
+                    onNavigateUrl("velto://history")
                 }
                 MenuGridTile(Icons.Filled.Settings, "Settings", Modifier.weight(1f)) {
                     onNavigateUrl("velto://settings")
@@ -902,44 +926,21 @@ private fun AndroidBottomSheetMenu(
 
             Spacer(Modifier.height(10.dp))
 
-            Surface(
-                shape = MaterialTheme.shapes.medium,
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(MaterialTheme.shapes.medium)
-                    .clickable { onNavigateUrl("velto://speedtest") }
-                    .testTag("bottom_menu_network_speed_test")
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Speed,
-                        contentDescription = "Network Speed Test",
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(21.dp)
-                    )
-                    Spacer(Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Network Speed Test",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = "Measure Ping, Download & Upload natively",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Text(
-                        text = "Open",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.Bold
-                    )
+                MenuGridTile(Icons.Filled.VpnLock, "Velto VPN", Modifier.weight(1f)) {
+                    onNavigateUrl("velto://vpn")
+                }
+                MenuGridTile(Icons.Filled.Speed, "Speed Test", Modifier.weight(1f)) {
+                    onNavigateUrl("velto://speedtest")
+                }
+                if (canReopenClosedTab) {
+                    MenuGridTile(Icons.Filled.Restore, "Reopen Tab", Modifier.weight(1f), onReopenClosedTab)
+                }
+                if (isWebPage) {
+                    MenuGridTile(Icons.Filled.Print, "Print / PDF", Modifier.weight(1f), onPrintOrPdf)
                 }
             }
 

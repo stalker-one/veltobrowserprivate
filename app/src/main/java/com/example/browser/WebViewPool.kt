@@ -15,6 +15,10 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.print.PrintAttributes
+import android.print.PrintManager
+import android.webkit.JavascriptInterface
+import com.example.model.ExtensionItem
 import com.example.vpn.VpnManager
 import java.io.ByteArrayInputStream
 import java.io.FilterInputStream
@@ -23,6 +27,7 @@ import java.net.Proxy
 import java.net.URL
 import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
+import org.json.JSONObject
 
 data class WebExtensionFlags(
     val adBlockEnabled: Boolean = true,
@@ -32,7 +37,8 @@ data class WebExtensionFlags(
     val cookieHiderEnabled: Boolean = false,
     val amoledWebEnabled: Boolean = false,
     val readerFocusEnabled: Boolean = false,
-    val videoBoostEnabled: Boolean = false
+    val videoBoostEnabled: Boolean = false,
+    val customExtensions: List<ExtensionItem> = emptyList()
 )
 
 object WebViewPool {
@@ -270,6 +276,31 @@ object WebViewPool {
         })();
     """
 
+    private const val PASSWORD_CAPTURE_JS = """
+        (function() {
+            if (window.__veltoPwHooked) return;
+            window.__veltoPwHooked = true;
+            function captureFromContainer(root) {
+                try {
+                    var passInput = root.querySelector('input[type="password"]');
+                    if (!passInput || !passInput.value) return;
+                    var userInput = root.querySelector('input[type="email"], input[type="text"], input[name*="user" i], input[name*="email" i], input[name*="login" i], input[autocomplete="username"]');
+                    var userVal = userInput ? (userInput.value || '') : '';
+                    if (window.VeltoBridge && typeof window.VeltoBridge.onLoginSubmitted === 'function') {
+                        window.VeltoBridge.onLoginSubmitted(userVal, passInput.value, location.href);
+                    }
+                } catch (e) {}
+            }
+            document.addEventListener('submit', function(ev) {
+                if (ev && ev.target) captureFromContainer(ev.target);
+            }, true);
+            document.addEventListener('click', function(ev) {
+                var el = ev.target && ev.target.closest ? ev.target.closest('button, input[type="submit"]') : null;
+                if (el && el.form) captureFromContainer(el.form);
+            }, true);
+        })();
+    """
+
     @SuppressLint("SetJavaScriptEnabled")
     fun getOrCreate(
         context: Context,
@@ -282,7 +313,8 @@ object WebViewPool {
         extensionFlagsProvider: () -> WebExtensionFlags,
         onMetadataUpdate: (title: String?, isLoading: Boolean, currentUrl: String?, progress: Int) -> Unit,
         onTrackerBlocked: () -> Unit,
-        onStartDownload: (url: String, fileName: String, mimeType: String) -> Unit
+        onStartDownload: (url: String, fileName: String, mimeType: String) -> Unit,
+        onCredentialsCaptured: (url: String, username: String, password: String) -> Unit = { _, _, _ -> }
     ): WebView {
         val existing = pool[tabId]
         if (existing != null) {
@@ -328,6 +360,25 @@ object WebViewPool {
                     ?: WebSettings.getDefaultUserAgent(appContext)
             }
 
+            if (!isIncognito) {
+                addJavascriptInterface(
+                    object {
+                        @JavascriptInterface
+                        fun onLoginSubmitted(username: String?, password: String?, pageUrl: String?) {
+                            val pw = password.orEmpty()
+                            if (pw.isNotEmpty()) {
+                                onCredentialsCaptured(
+                                    pageUrl.orEmpty(),
+                                    username.orEmpty(),
+                                    pw
+                                )
+                            }
+                        }
+                    },
+                    "VeltoBridge"
+                )
+            }
+
             webViewClient = object : WebViewClient() {
                 override fun shouldInterceptRequest(
                     view: WebView?,
@@ -371,7 +422,7 @@ object WebViewPool {
 
                 override fun onPageFinished(view: WebView?, url: String?) {
                     if (view != null) {
-                        injectAllActiveScripts(view, extensionFlagsProvider())
+                        injectAllActiveScripts(view, url.orEmpty(), isIncognito, extensionFlagsProvider())
                     }
                     onMetadataUpdate(view?.title, false, url, 100)
                 }
@@ -400,7 +451,15 @@ object WebViewPool {
         return webView
     }
 
-    private fun injectAllActiveScripts(webView: WebView, flags: WebExtensionFlags) {
+    private fun injectAllActiveScripts(
+        webView: WebView,
+        pageUrl: String,
+        isIncognito: Boolean,
+        flags: WebExtensionFlags
+    ) {
+        if (!isIncognito) {
+            webView.evaluateJavascript(PASSWORD_CAPTURE_JS, null)
+        }
         if (flags.youtubeAdBlockEnabled || flags.sponsorBlockEnabled) {
             webView.evaluateJavascript(YOUTUBE_AD_SPONSOR_JS, null)
         }
@@ -418,6 +477,40 @@ object WebViewPool {
         }
         if (flags.videoBoostEnabled) {
             webView.evaluateJavascript(VIDEO_BOOST_JS, null)
+        }
+        injectCustomExtensions(webView, pageUrl, flags.customExtensions)
+    }
+
+    private fun injectCustomExtensions(
+        webView: WebView,
+        pageUrl: String,
+        customExtensions: List<ExtensionItem>
+    ) {
+        customExtensions.forEach { ext ->
+            if (ext.isEnabled && ChromeExtensionImporter.matchesUrlPattern(pageUrl, ext.urlPattern)) {
+                if (ext.customCss.isNotBlank()) {
+                    val cssJson = JSONObject.quote(ext.customCss)
+                    val idJson = JSONObject.quote("velto-custom-css-${ext.id}")
+                    webView.evaluateJavascript(
+                        """
+                        (function() {
+                            var sid = $idJson;
+                            var el = document.getElementById(sid);
+                            if (!el) {
+                                el = document.createElement('style');
+                                el.id = sid;
+                                (document.head || document.documentElement).appendChild(el);
+                            }
+                            el.textContent = $cssJson;
+                        })();
+                        """.trimIndent(),
+                        null
+                    )
+                }
+                if (ext.customJs.isNotBlank()) {
+                    webView.evaluateJavascript("try { ${ext.customJs} } catch (e) { console.warn('Velto ext error:', e); }", null)
+                }
+            }
         }
     }
 
@@ -471,11 +564,74 @@ object WebViewPool {
             ) {
                 webView.evaluateJavascript(YOUTUBE_AD_SPONSOR_JS, null)
             }
+            if (prevConfig.extensions.customExtensions != extensions.customExtensions) {
+                injectCustomExtensions(webView, webView.url.orEmpty(), extensions.customExtensions)
+            }
         }
 
         synchronized(appliedConfigs) {
             appliedConfigs[webView] = nextConfig
         }
+    }
+
+    fun findInPage(
+        tabId: String,
+        query: String,
+        onMatchResult: (activeMatchOrdinal: Int, totalMatches: Int) -> Unit
+    ) {
+        val wv = pool[tabId] ?: return
+        wv.setFindListener { activeOrdinal, numberOfMatches, isDoneCounting ->
+            if (isDoneCounting) {
+                onMatchResult(if (numberOfMatches > 0) activeOrdinal + 1 else 0, numberOfMatches)
+            }
+        }
+        if (query.isBlank()) {
+            wv.clearMatches()
+            onMatchResult(0, 0)
+        } else {
+            wv.findAllAsync(query)
+        }
+    }
+
+    fun findNext(tabId: String, forward: Boolean) {
+        pool[tabId]?.findNext(forward)
+    }
+
+    fun clearFindMatches(tabId: String) {
+        pool[tabId]?.clearMatches()
+    }
+
+    fun autofillCredentials(tabId: String, username: String, password: String): Boolean {
+        val wv = pool[tabId] ?: return false
+        val userJson = JSONObject.quote(username)
+        val passJson = JSONObject.quote(password)
+        val js = """
+            (function() {
+                function setNativeValue(el, val) {
+                    if (!el) return false;
+                    var setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+                    if (setter) setter.call(el, val); else el.value = val;
+                    el.dispatchEvent(new Event('input', { bubbles: true }));
+                    el.dispatchEvent(new Event('change', { bubbles: true }));
+                    return true;
+                }
+                var u = document.querySelector('input[type="email"], input[autocomplete="username"], input[name*="user" i], input[name*="email" i], input[name*="login" i], input[type="text"]');
+                var p = document.querySelector('input[type="password"]');
+                setNativeValue(u, $userJson);
+                setNativeValue(p, $passJson);
+            })();
+        """.trimIndent()
+        wv.evaluateJavascript(js, null)
+        return true
+    }
+
+    fun printOrSavePdf(tabId: String, context: Context, title: String): Boolean {
+        val wv = pool[tabId] ?: return false
+        val printManager = context.getSystemService(Context.PRINT_SERVICE) as? PrintManager ?: return false
+        val jobName = title.ifBlank { "Velto Page" }
+        val adapter = wv.createPrintDocumentAdapter(jobName)
+        printManager.print(jobName, adapter, PrintAttributes.Builder().build())
+        return true
     }
 
     fun saveTabState(tabId: String): Bundle? {

@@ -34,9 +34,11 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.R
 import com.example.browser.BrowserEngineState
 import com.example.browser.WebExtensionFlags
+import com.example.browser.WebViewPool
 import com.example.browser.rememberBrowserEngineState
 import com.example.firebase.attemptAutoSignIn
 import com.example.firebase.authStateFlow
+import com.example.firebase.ensureFirebaseAndAppCheckInitialized
 import com.example.model.PlatformMode
 import com.example.model.VeltoPage
 import com.example.ui.components.AddBookmarkDialog
@@ -54,6 +56,7 @@ import com.example.ui.screens.ExtensionsScreen
 import com.example.ui.screens.HistoryScreen
 import com.example.ui.screens.IncognitoScreen
 import com.example.ui.screens.NetworkSpeedTestScreen
+import com.example.ui.screens.PasswordsScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.StartPageScreen
 import com.example.ui.screens.TabSwitcherScreen
@@ -63,7 +66,6 @@ import com.example.ui.theme.VeltoBrowserTheme
 import com.example.viewmodel.BrowserUiState
 import com.example.viewmodel.BrowserViewModel
 import com.google.firebase.Firebase
-import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.Dispatchers
@@ -73,7 +75,9 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 @Composable
-fun VeltoBrowserApp() {
+fun VeltoBrowserApp(
+    appCheckDebugToken: String? = null
+) {
     val context = LocalContext.current
     val engineState = rememberBrowserEngineState()
     val viewModel: BrowserViewModel = viewModel(
@@ -84,19 +88,15 @@ fun VeltoBrowserApp() {
         }
     )
 
-    // Render Frame 1 (StartPageScreen) immediately; lazy-load caches, Firebase Auth, Firestore & auto sign-in after first frame.
+    // Render Frame 1 (StartPageScreen) immediately; lazy-load caches, WebView UA, Firebase, AppCheck & auto sign-in after first frame.
     LaunchedEffect(Unit) {
         withFrameNanos { }
 
         viewModel.loadLocalCachesAsync()
 
         val authInstance = withContext(Dispatchers.IO) {
-            val ready = runCatching {
-                if (FirebaseApp.getApps(context).isEmpty()) {
-                    FirebaseApp.initializeApp(context)
-                }
-                FirebaseApp.getApps(context).isNotEmpty()
-            }.getOrDefault(false)
+            WebViewPool.warmUp(context)
+            val ready = ensureFirebaseAndAppCheckInitialized(context, appCheckDebugToken)
             if (ready) runCatching { Firebase.auth }.getOrNull() else null
         }
 
@@ -246,10 +246,39 @@ private fun AuthenticatedVeltoBrowser(
     val onSignOutAction = remember(viewModel, context) {
         { viewModel.signOut(context) }
     }
+    val onReopenClosedTab = remember(engineState, viewModel) {
+        {
+            if (!engineState.reopenLastClosedTab()) {
+                viewModel.showToast("No recently closed tabs")
+            }
+        }
+    }
+    val onOpenFindInPage = remember(engineState, viewModel) {
+        {
+            if (engineState.currentPage is VeltoPage.Web) {
+                engineState.setFindInPageVisible(true)
+            } else {
+                viewModel.showToast("Open any webpage to Find in Page")
+            }
+        }
+    }
+    val onPrintOrPdf = remember(engineState, viewModel, context) {
+        {
+            val cur = engineState.activeTab
+            if (engineState.currentPage is VeltoPage.Web) {
+                if (!WebViewPool.printOrSavePdf(cur.id, context, cur.title)) {
+                    viewModel.showToast("Print service unavailable on this device")
+                }
+            } else {
+                viewModel.showToast("Open any webpage to Print or Save as PDF")
+            }
+        }
+    }
 
     val backHandlerEnabled by remember(drawerState, engineState, uiState.showAiSheet) {
         derivedStateOf {
             drawerState.isOpen ||
+                engineState.showFindInPage ||
                 engineState.showSearchOverlay ||
                 uiState.showAiSheet ||
                 engineState.showBottomMenuSheet ||
@@ -260,6 +289,7 @@ private fun AuthenticatedVeltoBrowser(
     BackHandler(enabled = backHandlerEnabled) {
         when {
             drawerState.isOpen -> scope.launch { drawerState.close() }
+            engineState.showFindInPage -> engineState.setFindInPageVisible(false)
             engineState.showSearchOverlay -> engineState.setSearchOverlayVisible(false)
             uiState.showAiSheet -> viewModel.dismissAiSheet()
             engineState.showBottomMenuSheet -> engineState.setBottomMenuVisible(false)
@@ -318,10 +348,12 @@ private fun AuthenticatedVeltoBrowser(
                             uiState = uiState,
                             canGoBack = canGoBack,
                             canGoForward = canGoForward,
+                            canReopenClosedTab = engineState.canReopenClosedTab,
                             onOpenSidebar = onOpenSidebar,
                             onSelectTab = engineState::selectTab,
                             onCloseTab = engineState::closeTab,
                             onNewTab = onNewTab,
+                            onReopenClosedTab = onReopenClosedTab,
                             onNavigateUrl = onNavigatePage,
                             onNavigateInput = navigateInput,
                             onBack = onGoBack,
@@ -334,6 +366,8 @@ private fun AuthenticatedVeltoBrowser(
                             onAdjustZoom = viewModel::adjustZoom,
                             onResetZoom = viewModel::resetZoom,
                             onToggleBookmarksBar = viewModel::toggleBookmarksBar,
+                            onFindInPage = onOpenFindInPage,
+                            onPrintOrPdf = onPrintOrPdf,
                             onSummarizeAi = onSummarizeActivePage
                         ) {
                             VeltoPageViewport(
@@ -357,6 +391,7 @@ private fun AuthenticatedVeltoBrowser(
                             uiState = uiState,
                             canGoBack = canGoBack,
                             canGoForward = canGoForward,
+                            canReopenClosedTab = engineState.canReopenClosedTab,
                             onOpenSidebar = onOpenSidebar,
                             onNavigateUrl = onNavigatePage,
                             onNavigateInput = navigateInput,
@@ -371,6 +406,9 @@ private fun AuthenticatedVeltoBrowser(
                                 { engineState.setQrScannerDialogVisible(true) }
                             },
                             onNewTab = onNewTab,
+                            onReopenClosedTab = onReopenClosedTab,
+                            onFindInPage = onOpenFindInPage,
+                            onPrintOrPdf = onPrintOrPdf,
                             onToggleNightMode = viewModel::toggleDarkMode,
                             onToggleDesktopSite = viewModel::toggleDesktopSite,
                             onToggleBottomAddressBar = viewModel::toggleBottomAddressBar,
@@ -461,6 +499,9 @@ private fun VeltoPageViewport(
 
     if (currentPage is VeltoPage.Web) {
         val savedBundle = remember(activeTab.id) { engineState.consumeWebBundle(activeTab.id) }
+        val matchingPasswords by remember(uiState.savedPasswords, currentPage.webUrl) {
+            derivedStateOf { uiState.matchingPasswordsFor(currentPage.webUrl) }
+        }
         val extensionFlags = remember(
             uiState.settings.adBlockerEnabled,
             uiState.settings.trackerShieldEnabled,
@@ -470,7 +511,8 @@ private fun VeltoPageViewport(
             uiState.cookieHiderEnabled,
             uiState.amoledWebEnabled,
             uiState.readerFocusEnabled,
-            uiState.videoBoostEnabled
+            uiState.videoBoostEnabled,
+            uiState.customExtensions
         ) {
             WebExtensionFlags(
                 adBlockEnabled = uiState.settings.adBlockerEnabled && uiState.settings.trackerShieldEnabled,
@@ -480,7 +522,8 @@ private fun VeltoPageViewport(
                 cookieHiderEnabled = uiState.cookieHiderEnabled,
                 amoledWebEnabled = uiState.amoledWebEnabled,
                 readerFocusEnabled = uiState.readerFocusEnabled,
-                videoBoostEnabled = uiState.videoBoostEnabled
+                videoBoostEnabled = uiState.videoBoostEnabled,
+                customExtensions = uiState.customExtensions
             )
         }
         WebPageScreen(
@@ -494,6 +537,15 @@ private fun VeltoPageViewport(
                 { engineState.progressForTab(activeTab.id) }
             },
             extensionFlags = extensionFlags,
+            showFindInPage = engineState.showFindInPage,
+            findQuery = engineState.findQuery,
+            findActiveOrdinal = engineState.findActiveOrdinal,
+            findTotalMatches = engineState.findTotalMatches,
+            onFindQueryChange = engineState::updateFindQuery,
+            onFindStep = engineState::stepFindMatch,
+            onCloseFindInPage = { engineState.setFindInPageVisible(false) },
+            matchingPasswords = matchingPasswords,
+            pendingPasswordSavePrompt = uiState.pendingPasswordSavePrompt,
             onSaveWebBundle = remember(engineState, activeTab.id) {
                 { bundle -> engineState.saveWebBundle(activeTab.id, bundle) }
             },
@@ -515,6 +567,12 @@ private fun VeltoPageViewport(
                 }
             },
             onStartDownload = viewModel::enqueueRealDownload,
+            onCredentialsCaptured = viewModel::onLoginCredentialsCaptured,
+            onAutofillCredentials = remember(viewModel, activeTab.id) {
+                { item -> viewModel.autofillTabCredentials(activeTab.id, item) }
+            },
+            onConfirmSavePassword = viewModel::confirmSavePendingPassword,
+            onDismissSavePassword = viewModel::dismissPendingPasswordPrompt,
             onSummarizePage = remember(viewModel, activeTab.title, activeTab.url) {
                 { viewModel.summarizePage(activeTab.title, activeTab.url) }
             }
@@ -612,7 +670,23 @@ private fun VeltoPageViewport(
                     onInstallOnlineExtension = viewModel::installOnlineExtension,
                     onUninstallExtension = viewModel::uninstallExtension,
                     onSuggestOnlineExtensions = viewModel::suggestOnlineExtensionsWithAi,
+                    onAddChromeExtensionByUrl = viewModel::addChromeExtensionByUrl,
+                    onImportChromeExtensionFile = viewModel::importChromeExtensionPackage,
+                    onSaveCustomExtension = viewModel::saveCustomExtension,
+                    onOpenChromeWebStore = {
+                        navigateUrl("https://chromewebstore.google.com", "Chrome Web Store")
+                    },
                     onLaunchAiSummarizer = { viewModel.summarizePage(activeTab.title, activeTab.url) }
+                )
+            }
+            is VeltoPage.Passwords -> {
+                PasswordsScreen(
+                    uiState = uiState,
+                    onAddOrUpdatePassword = viewModel::addOrUpdatePassword,
+                    onDeletePassword = viewModel::deletePassword,
+                    onImportPasswordsCsv = viewModel::importPasswordsCsv,
+                    onOpenWebsite = navigateUrl,
+                    onShowToast = viewModel::showToast
                 )
             }
             is VeltoPage.Vpn -> {

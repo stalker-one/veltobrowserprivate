@@ -4,32 +4,66 @@ import android.os.Bundle
 import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.TextView
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SmallFloatingActionButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.browser.WebExtensionFlags
 import com.example.browser.WebViewPool
+import com.example.model.PendingPasswordSavePrompt
+import com.example.model.SavedPasswordItem
 
 @Composable
 fun WebPageScreen(
@@ -41,17 +75,32 @@ fun WebPageScreen(
     savedBundle: Bundle?,
     progressProvider: () -> Int,
     extensionFlags: WebExtensionFlags,
+    showFindInPage: Boolean,
+    findQuery: String,
+    findActiveOrdinal: Int,
+    findTotalMatches: Int,
+    onFindQueryChange: (String) -> Unit,
+    onFindStep: (Boolean) -> Unit,
+    onCloseFindInPage: () -> Unit,
+    matchingPasswords: List<SavedPasswordItem>,
+    pendingPasswordSavePrompt: PendingPasswordSavePrompt?,
     onSaveWebBundle: (Bundle) -> Unit,
     onMetadataUpdate: (title: String?, isLoading: Boolean, currentUrl: String?, progress: Int) -> Unit,
     onTrackerBlocked: () -> Unit,
     onStartDownload: (url: String, fileName: String, mimeType: String) -> Unit,
+    onCredentialsCaptured: (url: String, username: String, password: String) -> Unit,
+    onAutofillCredentials: (SavedPasswordItem) -> Unit,
+    onConfirmSavePassword: () -> Unit,
+    onDismissSavePassword: () -> Unit,
     onSummarizePage: () -> Unit
 ) {
     val latestFlags by rememberUpdatedState(extensionFlags)
     val latestMetadataCallback by rememberUpdatedState(onMetadataUpdate)
     val latestTrackerCallback by rememberUpdatedState(onTrackerBlocked)
     val latestDownloadCallback by rememberUpdatedState(onStartDownload)
+    val latestCredentialsCallback by rememberUpdatedState(onCredentialsCaptured)
     val latestSaveBundle by rememberUpdatedState(onSaveWebBundle)
+    var showAutofillMenu by remember { mutableStateOf(false) }
 
     DisposableEffect(tabId) {
         onDispose {
@@ -64,6 +113,28 @@ fun WebPageScreen(
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
             WebLoadProgressBar(progressProvider = progressProvider)
+
+            AnimatedVisibility(visible = showFindInPage, enter = fadeIn(), exit = fadeOut()) {
+                FindInPageBar(
+                    query = findQuery,
+                    activeOrdinal = findActiveOrdinal,
+                    totalMatches = findTotalMatches,
+                    onQueryChange = onFindQueryChange,
+                    onPrevious = { onFindStep(false) },
+                    onNext = { onFindStep(true) },
+                    onClose = onCloseFindInPage
+                )
+            }
+
+            AnimatedVisibility(visible = pendingPasswordSavePrompt != null && !isIncognito) {
+                pendingPasswordSavePrompt?.let { prompt ->
+                    SavePasswordPromptBanner(
+                        prompt = prompt,
+                        onSave = onConfirmSavePassword,
+                        onDismiss = onDismissSavePassword
+                    )
+                }
+            }
 
             key(tabId) {
                 AndroidView(
@@ -84,6 +155,9 @@ fun WebPageScreen(
                                 onTrackerBlocked = { latestTrackerCallback() },
                                 onStartDownload = { dlUrl, fileName, mimeType ->
                                     latestDownloadCallback(dlUrl, fileName, mimeType)
+                                },
+                                onCredentialsCaptured = { pageUrl, username, password ->
+                                    latestCredentialsCallback(pageUrl, username, password)
                                 }
                             )
                             (webView.parent as? ViewGroup)?.removeView(webView)
@@ -115,6 +189,60 @@ fun WebPageScreen(
             }
         }
 
+        if (!isIncognito && matchingPasswords.isNotEmpty()) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(16.dp)
+            ) {
+                SmallFloatingActionButton(
+                    onClick = {
+                        if (matchingPasswords.size == 1) {
+                            onAutofillCredentials(matchingPasswords.first())
+                        } else {
+                            showAutofillMenu = true
+                        }
+                    },
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.testTag("web_autofill_fab")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 12.dp)
+                    ) {
+                        Icon(Icons.Filled.Key, contentDescription = "Autofill Password", modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = if (matchingPasswords.size == 1) {
+                                "Fill ${matchingPasswords.first().username.ifBlank { "Login" }}"
+                            } else {
+                                "Autofill (${matchingPasswords.size})"
+                            },
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                DropdownMenu(
+                    expanded = showAutofillMenu,
+                    onDismissRequest = { showAutofillMenu = false }
+                ) {
+                    matchingPasswords.forEach { entry ->
+                        DropdownMenuItem(
+                            text = { Text("${entry.username.ifBlank { "(no username)" }} · ${entry.siteName}") },
+                            leadingIcon = { Icon(Icons.Filled.Key, null, modifier = Modifier.size(16.dp)) },
+                            onClick = {
+                                showAutofillMenu = false
+                                onAutofillCredentials(entry)
+                            }
+                        )
+                    }
+                }
+            }
+        }
+
         ExtendedFloatingActionButton(
             onClick = onSummarizePage,
             containerColor = MaterialTheme.colorScheme.primary,
@@ -126,6 +254,139 @@ fun WebPageScreen(
                 .padding(16.dp)
                 .testTag("web_ai_summarize_fab")
         )
+    }
+}
+
+@Composable
+private fun FindInPageBar(
+    query: String,
+    activeOrdinal: Int,
+    totalMatches: Int,
+    onQueryChange: (String) -> Unit,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
+    onClose: () -> Unit
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 4.dp,
+        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("find_in_page_bar")
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 6.dp)
+        ) {
+            Icon(
+                Icons.Filled.Search,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(Modifier.width(8.dp))
+            BasicTextField(
+                value = query,
+                onValueChange = onQueryChange,
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodyMedium.copy(
+                    color = MaterialTheme.colorScheme.onSurface
+                ),
+                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { onNext() }),
+                decorationBox = { inner ->
+                    if (query.isEmpty()) {
+                        Text(
+                            "Find in page...",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    inner()
+                },
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("find_in_page_input")
+            )
+            if (query.isNotBlank()) {
+                Text(
+                    text = "$activeOrdinal/$totalMatches",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 6.dp)
+                )
+            }
+            IconButton(onClick = onPrevious, modifier = Modifier.size(34.dp)) {
+                Icon(Icons.Filled.KeyboardArrowUp, contentDescription = "Previous match", modifier = Modifier.size(20.dp))
+            }
+            IconButton(onClick = onNext, modifier = Modifier.size(34.dp)) {
+                Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Next match", modifier = Modifier.size(20.dp))
+            }
+            IconButton(onClick = onClose, modifier = Modifier.size(34.dp).testTag("find_in_page_close")) {
+                Icon(Icons.Filled.Close, contentDescription = "Close find bar", modifier = Modifier.size(18.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun SavePasswordPromptBanner(
+    prompt: PendingPasswordSavePrompt,
+    onSave: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.primaryContainer,
+        shape = RoundedCornerShape(0.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("save_password_prompt_banner")
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp)
+        ) {
+            Icon(
+                Icons.Filled.Key,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp)
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Save password for ${prompt.domain}?",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (prompt.username.isNotBlank()) {
+                    Text(
+                        text = prompt.username,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            TextButton(onClick = onDismiss) {
+                Text("Never")
+            }
+            Button(
+                onClick = onSave,
+                modifier = Modifier.testTag("confirm_save_password_button")
+            ) {
+                Text("Save")
+            }
+        }
     }
 }
 

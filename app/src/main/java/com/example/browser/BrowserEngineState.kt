@@ -79,6 +79,21 @@ class BrowserEngineState(
     var showQrScannerDialog by mutableStateOf(initialShowQrScannerDialog)
         private set
 
+    var showFindInPage by mutableStateOf(false)
+        private set
+
+    var findQuery by mutableStateOf("")
+        private set
+
+    var findActiveOrdinal by mutableIntStateOf(0)
+        private set
+
+    var findTotalMatches by mutableIntStateOf(0)
+        private set
+
+    var recentlyClosedTabs by mutableStateOf<List<BrowserTab>>(emptyList())
+        private set
+
     var refreshNonce by mutableIntStateOf(0)
         private set
 
@@ -107,6 +122,8 @@ class BrowserEngineState(
     val isStartPage: Boolean by derivedStateOf { currentPage is VeltoPage.Start }
 
     val isTabsPage: Boolean by derivedStateOf { currentPage is VeltoPage.Tabs }
+
+    val canReopenClosedTab: Boolean by derivedStateOf { recentlyClosedTabs.isNotEmpty() }
 
     val canGoBack: Boolean by derivedStateOf {
         @Suppress("UNUSED_EXPRESSION")
@@ -157,9 +174,24 @@ class BrowserEngineState(
     }
 
     fun closeTab(tabId: String) {
+        val closingTab = tabs.firstOrNull { it.id == tabId }
+        if (closingTab != null &&
+            !closingTab.isIncognito &&
+            !closingTab.url.equals("velto://start", ignoreCase = true) &&
+            !closingTab.url.equals("velto://tabs", ignoreCase = true)
+        ) {
+            recentlyClosedTabs = (listOf(closingTab) + recentlyClosedTabs).take(10)
+        }
+
         WebViewPool.destroyTab(tabId)
         _tabLoadProgress.remove(tabId)
         _savedWebBundles.remove(tabId)
+        if (activeTabId == tabId) {
+            showFindInPage = false
+            findQuery = ""
+            findActiveOrdinal = 0
+            findTotalMatches = 0
+        }
 
         val remaining = tabs.filterNot { it.id == tabId }
         if (remaining.isEmpty()) {
@@ -175,6 +207,24 @@ class BrowserEngineState(
             tabs = remaining
             activeTabId = nextActive
         }
+    }
+
+    fun reopenLastClosedTab(): Boolean {
+        val last = recentlyClosedTabs.firstOrNull() ?: return false
+        recentlyClosedTabs = recentlyClosedTabs.drop(1)
+        val restored = last.copy(
+            id = "tab_${UUID.randomUUID().toString().take(8)}",
+            isLoading = last.url.startsWith("http", ignoreCase = true)
+        )
+        tabs = tabs + restored
+        activeTabId = restored.id
+        showBottomMenuSheet = false
+        showDesktopMenu = false
+        if (restored.url.startsWith("http", ignoreCase = true)) {
+            _tabLoadProgress[restored.id] = 10
+            WebViewPool.loadUrl(restored.id, restored.url)
+        }
+        return true
     }
 
     fun navigateToInput(
@@ -399,6 +449,32 @@ class BrowserEngineState(
 
     fun setQrScannerDialogVisible(visible: Boolean) {
         showQrScannerDialog = visible
+    }
+
+    fun setFindInPageVisible(visible: Boolean) {
+        showFindInPage = visible
+        showBottomMenuSheet = false
+        showDesktopMenu = false
+        if (!visible) {
+            findQuery = ""
+            findActiveOrdinal = 0
+            findTotalMatches = 0
+            WebViewPool.clearFindMatches(activeTabId)
+        }
+    }
+
+    fun updateFindQuery(query: String) {
+        findQuery = query
+        WebViewPool.findInPage(activeTabId, query) { activeOrdinal, totalMatches ->
+            findActiveOrdinal = activeOrdinal
+            findTotalMatches = totalMatches
+        }
+    }
+
+    fun stepFindMatch(forward: Boolean) {
+        if (findQuery.isNotBlank()) {
+            WebViewPool.findNext(activeTabId, forward)
+        }
     }
 
     fun selectBookmarkFolder(folder: String) {

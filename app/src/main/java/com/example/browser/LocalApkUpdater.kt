@@ -77,18 +77,27 @@ object LocalApkUpdater {
             var apkUrl: String? = null
             var apkName = "Velto-Browser-$tagName.apk"
             var apkSizeMb: Float? = null
+            var exeUrl: String? = null
+            var exeName = "Velto-Browser-Windows.exe"
+            var exeSizeMb: Float? = null
 
             for (i in 0 until assets.length()) {
                 val asset = assets.optJSONObject(i) ?: continue
                 val assetName = asset.optString("name", "")
-                if (assetName.endsWith(".apk", ignoreCase = true)) {
-                    apkUrl = asset.optString("browser_download_url", "").takeIf { it.isNotBlank() }
+                val downloadUrl = asset.optString("browser_download_url", "").takeIf { it.isNotBlank() }
+                val bytes = asset.optLong("size", 0L)
+                if (apkUrl == null && assetName.endsWith(".apk", ignoreCase = true)) {
+                    apkUrl = downloadUrl
                     apkName = assetName
-                    val bytes = asset.optLong("size", 0L)
                     if (bytes > 0L) {
                         apkSizeMb = bytes / (1024f * 1024f)
                     }
-                    break
+                } else if (exeUrl == null && assetName.endsWith(".exe", ignoreCase = true)) {
+                    exeUrl = downloadUrl
+                    exeName = assetName
+                    if (bytes > 0L) {
+                        exeSizeMb = bytes / (1024f * 1024f)
+                    }
                 }
             }
 
@@ -108,7 +117,10 @@ object LocalApkUpdater {
                     apkDownloadUrl = apkUrl,
                     apkFileName = apkName,
                     apkSizeMb = apkSizeMb,
-                    isUpdateAvailable = isNewer
+                    isUpdateAvailable = isNewer,
+                    windowsExeDownloadUrl = exeUrl,
+                    windowsExeFileName = exeName,
+                    windowsExeSizeMb = exeSizeMb
                 )
             )
         } catch (e: Exception) {

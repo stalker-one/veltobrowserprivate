@@ -10,11 +10,15 @@ import android.webkit.URLUtil
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.browser.ChromeExtensionImporter
 import com.example.browser.DownloadProgressSnapshot
 import com.example.browser.FastDownloadEngine
 import com.example.browser.LocalApkUpdater
+import com.example.browser.WebViewPool
 import com.example.data.BrowserRepository
 import com.example.data.OnlineExtensionCatalog
+import com.example.data.PasswordVaultStore
+import com.example.firebase.ensureFirebaseAndAppCheckInitialized
 import com.example.firebase.signOutGoogle
 import com.example.model.AiUiState
 import com.example.model.AppUpdateState
@@ -28,6 +32,8 @@ import com.example.model.HistoryGroup
 import com.example.model.HistoryItem
 import com.example.model.LocalApkInspection
 import com.example.model.OnlineExtensionCatalogItem
+import com.example.model.PendingPasswordSavePrompt
+import com.example.model.SavedPasswordItem
 import com.example.model.SearchEngine
 import com.example.model.SpeedDialItem
 import com.example.model.ThemeStyle
@@ -66,6 +72,8 @@ data class BrowserUiState(
     val history: List<HistoryItem> = emptyList(),
     val downloads: List<DownloadItem> = emptyList(),
     val extensions: List<ExtensionItem> = emptyList(),
+    val savedPasswords: List<SavedPasswordItem> = emptyList(),
+    val pendingPasswordSavePrompt: PendingPasswordSavePrompt? = null,
     val onlineCatalog: List<OnlineExtensionCatalogItem> = OnlineExtensionCatalog.defaultCatalog,
     val aiSuggestedExtensions: List<OnlineExtensionCatalogItem> = emptyList(),
     val isSearchingOnlineExtensions: Boolean = false,
@@ -110,6 +118,14 @@ data class BrowserUiState(
 
     val utmStripperEnabled: Boolean
         get() = extensions.any { it.scriptKey == "utm_stripper" && it.isEnabled }
+
+    val customExtensions: List<ExtensionItem>
+        get() = extensions.filter {
+            !it.isBuiltIn && (it.customJs.isNotBlank() || it.customCss.isNotBlank() || it.sourceLabel != "Velto Built-in")
+        }
+
+    fun matchingPasswordsFor(url: String): List<SavedPasswordItem> =
+        PasswordVaultStore.findMatchingCredentials(savedPasswords, url)
 
     fun isBookmarked(url: String): Boolean =
         bookmarks.any { it.url.equals(url, ignoreCase = true) }
@@ -193,6 +209,18 @@ class BrowserViewModel(
             if (savedDownloads.any { it.status == DownloadStatus.DOWNLOADING && it.systemDownloadId > 0L }) {
                 startDownloadProgressPolling()
             }
+            val localCustomExts = repository.loadCustomExtensions()
+            if (localCustomExts.isNotEmpty()) {
+                _uiState.update { state ->
+                    state.copy(extensions = mergeExtensionsWithLocalCustom(state.extensions, localCustomExts))
+                }
+            }
+            val loadedVault = PasswordVaultStore.loadPasswords(getApplication(), _uiState.value.userId)
+            if (loadedVault.isNotEmpty()) {
+                _uiState.update { state ->
+                    if (state.savedPasswords.isEmpty()) state.copy(savedPasswords = loadedVault) else state
+                }
+            }
         }
     }
 
@@ -235,6 +263,7 @@ class BrowserViewModel(
     private fun startSessionObservers(hasFirestore: Boolean) {
         cloudObserverJob?.cancel()
         val activeRepo = repository
+        val scopeUserId = _uiState.value.userId
         cloudObserverJob = viewModelScope.launch {
             launch {
                 val savedDownloads = withContext(Dispatchers.IO) { activeRepo.loadDownloads() }
@@ -245,6 +274,20 @@ class BrowserViewModel(
                 }
                 if (savedDownloads.any { it.status == DownloadStatus.DOWNLOADING && it.systemDownloadId > 0L }) {
                     startDownloadProgressPolling()
+                }
+                val vault = withContext(Dispatchers.IO) {
+                    val userVault = PasswordVaultStore.loadPasswords(getApplication(), scopeUserId)
+                    if (userVault.isNotEmpty()) userVault
+                    else PasswordVaultStore.loadPasswords(getApplication(), "local_device")
+                }
+                if (vault.isNotEmpty()) {
+                    _uiState.update { it.copy(savedPasswords = vault) }
+                }
+                val localCustom = withContext(Dispatchers.IO) { activeRepo.loadCustomExtensions() }
+                if (localCustom.isNotEmpty()) {
+                    _uiState.update { state ->
+                        state.copy(extensions = mergeExtensionsWithLocalCustom(state.extensions, localCustom))
+                    }
                 }
             }
             if (!hasFirestore) return@launch
@@ -288,11 +331,35 @@ class BrowserViewModel(
             launch {
                 activeRepo.observeExtensions().collect { items ->
                     if (items.isNotEmpty()) {
-                        _uiState.update { it.copy(extensions = items) }
+                        val localCustom = withContext(Dispatchers.IO) { activeRepo.loadCustomExtensions() }
+                        _uiState.update { state ->
+                            state.copy(extensions = mergeExtensionsWithLocalCustom(items, localCustom))
+                        }
                     }
                 }
             }
         }
+    }
+
+    private fun mergeExtensionsWithLocalCustom(
+        baseItems: List<ExtensionItem>,
+        localCustom: List<ExtensionItem>
+    ): List<ExtensionItem> {
+        if (localCustom.isEmpty()) return baseItems
+        val customById = localCustom.associateBy { it.id }
+        val mergedBase = baseItems.map { item ->
+            val local = customById[item.id]
+            if (local != null) {
+                item.copy(
+                    urlPattern = local.urlPattern,
+                    customJs = local.customJs,
+                    customCss = local.customCss,
+                    sourceLabel = local.sourceLabel
+                )
+            } else item
+        }
+        val existingIds = mergedBase.mapTo(hashSetOf()) { it.id }
+        return mergedBase + localCustom.filterNot { it.id in existingIds }
     }
 
     private fun loadCachedSettings(): BrowserSettings? {
@@ -788,11 +855,11 @@ class BrowserViewModel(
         }
 
         _uiState.update { state ->
-            state.copy(
-                extensions = state.extensions.map { ext ->
-                    if (ext.id == id) ext.copy(isEnabled = nextEnabled) else ext
-                }
-            )
+            val updated = state.extensions.map { ext ->
+                if (ext.id == id) ext.copy(isEnabled = nextEnabled) else ext
+            }
+            repository.saveCustomExtensions(updated)
+            state.copy(extensions = updated)
         }
         viewModelScope.launch {
             repository.setExtensionEnabled(id, nextEnabled)
@@ -811,7 +878,8 @@ class BrowserViewModel(
             isEnabled = true,
             accentIndex = item.accentIndex,
             isBuiltIn = false,
-            scriptKey = item.scriptKey
+            scriptKey = item.scriptKey,
+            sourceLabel = "Velto Web Store"
         )
         _uiState.update { state ->
             val withoutOld = state.extensions.filterNot { it.id == newExt.id }
@@ -825,6 +893,88 @@ class BrowserViewModel(
         showToast("Installed & enabled \"${item.name}\"")
     }
 
+    fun addChromeExtensionByUrl(rawInput: String) {
+        viewModelScope.launch {
+            showToast("Fetching Chrome extension...")
+            ChromeExtensionImporter.importFromUrlOrChromeId(rawInput).fold(
+                onSuccess = { ext ->
+                    _uiState.update { state ->
+                        val updated = state.extensions.filterNot { it.id == ext.id } + ext
+                        repository.saveCustomExtensions(updated)
+                        state.copy(extensions = updated)
+                    }
+                    repository.installCustomExtension(ext)
+                    showToast("Added \"${ext.name}\" (${ext.sourceLabel})")
+                },
+                onFailure = { err ->
+                    showToast(err.localizedMessage ?: "Failed to import Chrome extension")
+                }
+            )
+        }
+    }
+
+    fun importChromeExtensionPackage(uri: Uri) {
+        viewModelScope.launch {
+            ChromeExtensionImporter.importFromLocalUri(getApplication(), uri).fold(
+                onSuccess = { ext ->
+                    _uiState.update { state ->
+                        val updated = state.extensions.filterNot { it.id == ext.id } + ext
+                        repository.saveCustomExtensions(updated)
+                        state.copy(extensions = updated)
+                    }
+                    repository.installCustomExtension(ext)
+                    showToast("Imported \"${ext.name}\" (${ext.sourceLabel})")
+                },
+                onFailure = { err ->
+                    showToast(err.localizedMessage ?: "Could not parse extension package")
+                }
+            )
+        }
+    }
+
+    fun saveCustomExtension(
+        id: String?,
+        name: String,
+        version: String,
+        description: String,
+        urlPattern: String,
+        customJs: String,
+        customCss: String
+    ) {
+        val cleanName = name.trim().ifBlank { "Custom Script" }
+        val targetId = id ?: "ext_custom_${UUID.randomUUID().toString().take(8)}"
+        val existing = _uiState.value.extensions.firstOrNull { it.id == targetId }
+        val ext = ExtensionItem(
+            id = targetId,
+            name = cleanName,
+            version = version.trim().ifBlank { "1.0.0" },
+            description = description.trim().ifBlank { "Custom user-authored JS/CSS extension." },
+            capabilitySummary = buildString {
+                if (customJs.isNotBlank()) append("JS ")
+                if (customCss.isNotBlank()) append("CSS ")
+                append("· ${urlPattern.trim().ifBlank { "*" }}")
+            }.trim(),
+            category = existing?.category ?: "Custom Script",
+            isEnabled = existing?.isEnabled ?: true,
+            accentIndex = existing?.accentIndex ?: (_uiState.value.extensions.size % 8),
+            isBuiltIn = false,
+            scriptKey = existing?.scriptKey ?: "custom_inline",
+            urlPattern = urlPattern.trim().ifBlank { "*" },
+            customJs = customJs,
+            customCss = customCss,
+            sourceLabel = existing?.sourceLabel ?: "Custom Extension"
+        )
+        _uiState.update { state ->
+            val updated = state.extensions.filterNot { it.id == ext.id } + ext
+            repository.saveCustomExtensions(updated)
+            state.copy(extensions = updated)
+        }
+        viewModelScope.launch {
+            repository.installCustomExtension(ext)
+        }
+        showToast("Saved custom extension \"$cleanName\"")
+    }
+
     fun uninstallExtension(id: String) {
         val target = _uiState.value.extensions.firstOrNull { it.id == id } ?: return
         if (target.isBuiltIn) {
@@ -832,7 +982,9 @@ class BrowserViewModel(
             return
         }
         _uiState.update { state ->
-            state.copy(extensions = state.extensions.filterNot { it.id == id })
+            val updated = state.extensions.filterNot { it.id == id }
+            repository.saveCustomExtensions(updated)
+            state.copy(extensions = updated)
         }
         viewModelScope.launch {
             repository.uninstallExtension(id)
@@ -846,6 +998,9 @@ class BrowserViewModel(
             it.copy(isSearchingOnlineExtensions = true, onlineExtensionError = null)
         }
         onlineSearchJob = viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                ensureFirebaseAndAppCheckInitialized(getApplication(), null)
+            }
             repository.suggestOnlineExtensions(query).fold(
                 onSuccess = { suggestions ->
                     _uiState.update {
@@ -865,6 +1020,130 @@ class BrowserViewModel(
                     }
                 }
             )
+        }
+    }
+
+    // --- Saved Passwords Vault & Autofill ---
+
+    fun addOrUpdatePassword(
+        id: String?,
+        siteName: String,
+        siteUrl: String,
+        username: String,
+        password: String,
+        notes: String
+    ) {
+        val cleanUrl = siteUrl.trim().let {
+            if (it.startsWith("http://", true) || it.startsWith("https://", true)) it
+            else "https://${it.ifBlank { siteName.trim() }}"
+        }
+        val domain = PasswordVaultStore.normalizeDomain(cleanUrl).ifBlank { siteName.trim() }
+        val cleanSite = siteName.trim().ifBlank { domain }
+        val nowLabel = SimpleDateFormat("MMM d, yyyy", Locale.getDefault()).format(Date())
+        val targetId = id ?: "pw_${UUID.randomUUID().toString().take(8)}"
+        val entry = SavedPasswordItem(
+            id = targetId,
+            siteName = cleanSite,
+            siteUrl = cleanUrl,
+            username = username.trim(),
+            password = password,
+            notes = notes.trim(),
+            updatedAtLabel = nowLabel
+        )
+        _uiState.update { state ->
+            val updated = listOf(entry) + state.savedPasswords.filterNot { it.id == targetId }
+            PasswordVaultStore.savePasswords(getApplication(), state.userId, updated)
+            state.copy(savedPasswords = updated)
+        }
+        showToast(if (id == null) "Saved password for $cleanSite" else "Updated password for $cleanSite")
+    }
+
+    fun deletePassword(id: String) {
+        val target = _uiState.value.savedPasswords.firstOrNull { it.id == id } ?: return
+        _uiState.update { state ->
+            val updated = state.savedPasswords.filterNot { it.id == id }
+            PasswordVaultStore.savePasswords(getApplication(), state.userId, updated)
+            state.copy(savedPasswords = updated)
+        }
+        showToast("Removed saved login for ${target.siteName}")
+    }
+
+    fun importPasswordsCsv(csvText: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val imported = PasswordVaultStore.parseChromePasswordsCsv(csvText)
+            if (imported.isEmpty()) {
+                withContext(Dispatchers.Main) {
+                    showToast("No valid Chrome CSV entries found")
+                }
+                return@launch
+            }
+            var addedCount = 0
+            _uiState.update { state ->
+                val existingKeys = state.savedPasswords.mapTo(hashSetOf()) {
+                    "${PasswordVaultStore.normalizeDomain(it.siteUrl)}|${it.username.lowercase()}"
+                }
+                val newOnes = imported.filter { item ->
+                    val key = "${PasswordVaultStore.normalizeDomain(item.siteUrl)}|${item.username.lowercase()}"
+                    existingKeys.add(key)
+                }
+                addedCount = newOnes.size
+                val merged = newOnes + state.savedPasswords
+                PasswordVaultStore.savePasswords(getApplication(), state.userId, merged)
+                state.copy(savedPasswords = merged)
+            }
+            withContext(Dispatchers.Main) {
+                showToast("Imported $addedCount passwords from CSV")
+            }
+        }
+    }
+
+    fun onLoginCredentialsCaptured(url: String, username: String, password: String) {
+        if (password.isBlank() || url.isBlank()) return
+        val domain = PasswordVaultStore.normalizeDomain(url)
+        if (domain.isBlank()) return
+        val cleanUser = username.trim()
+        val alreadySaved = _uiState.value.savedPasswords.any { item ->
+            PasswordVaultStore.normalizeDomain(item.siteUrl) == domain &&
+                item.username.equals(cleanUser, ignoreCase = true) &&
+                item.password == password
+        }
+        if (alreadySaved) return
+        _uiState.update {
+            it.copy(
+                pendingPasswordSavePrompt = PendingPasswordSavePrompt(
+                    siteUrl = url,
+                    domain = domain,
+                    username = cleanUser,
+                    password = password
+                )
+            )
+        }
+    }
+
+    fun confirmSavePendingPassword() {
+        val prompt = _uiState.value.pendingPasswordSavePrompt ?: return
+        val existing = _uiState.value.savedPasswords.firstOrNull {
+            PasswordVaultStore.normalizeDomain(it.siteUrl) == prompt.domain &&
+                it.username.equals(prompt.username, ignoreCase = true)
+        }
+        addOrUpdatePassword(
+            id = existing?.id,
+            siteName = prompt.domain.replaceFirstChar { it.uppercase() },
+            siteUrl = prompt.siteUrl,
+            username = prompt.username,
+            password = prompt.password,
+            notes = existing?.notes.orEmpty()
+        )
+        _uiState.update { it.copy(pendingPasswordSavePrompt = null) }
+    }
+
+    fun dismissPendingPasswordPrompt() {
+        _uiState.update { it.copy(pendingPasswordSavePrompt = null) }
+    }
+
+    fun autofillTabCredentials(tabId: String, item: SavedPasswordItem) {
+        if (WebViewPool.autofillCredentials(tabId, item.username, item.password)) {
+            showToast("Autofilled ${item.username.ifBlank { item.siteName }}")
         }
     }
 
@@ -1051,6 +1330,9 @@ class BrowserViewModel(
         }
 
         aiJob = viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                ensureFirebaseAndAppCheckInitialized(getApplication(), null)
+            }
             val accumulated = StringBuilder()
             try {
                 withTimeout(60_000L) {

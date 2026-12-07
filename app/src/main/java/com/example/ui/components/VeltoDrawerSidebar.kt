@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.DesktopWindows
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Speed
@@ -87,12 +88,13 @@ fun VeltoSidebarDrawerContent(
 ) {
     val vpnState by VpnManager.state.collectAsStateWithLifecycle()
     val bookmarkCount = uiState.bookmarks.size
+    val passwordCount = uiState.savedPasswords.size
     val activeDownloadCount = uiState.activeDownloadCount
     val enabledExtensionCount = uiState.enabledExtensionCount
     val vpnBadge = if (vpnState.status == VpnConnectionStatus.CONNECTED) {
         "ON · ${vpnState.selectedCountry.code}"
     } else null
-    val pages by remember(tabCount, bookmarkCount, activeDownloadCount, enabledExtensionCount, vpnBadge) {
+    val pages by remember(tabCount, bookmarkCount, passwordCount, activeDownloadCount, enabledExtensionCount, vpnBadge) {
         derivedStateOf {
             listOf(
                 DrawerPageEntry("Start Page", "velto://start", Icons.Filled.Home),
@@ -101,6 +103,12 @@ fun VeltoSidebarDrawerContent(
                 DrawerPageEntry("Tabs Switcher", "velto://tabs", Icons.Filled.Tab, "$tabCount"),
                 DrawerPageEntry("Incognito Mode", "velto://incognito", Icons.Outlined.VisibilityOff),
                 DrawerPageEntry("Bookmarks", "velto://bookmarks", Icons.Filled.Bookmark, "$bookmarkCount"),
+                DrawerPageEntry(
+                    "Password Manager",
+                    "velto://passwords",
+                    Icons.Filled.Key,
+                    if (passwordCount > 0) "$passwordCount" else null
+                ),
                 DrawerPageEntry("History", "velto://history", Icons.Outlined.History),
                 DrawerPageEntry(
                     "Downloads",

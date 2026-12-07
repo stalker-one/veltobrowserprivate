@@ -561,7 +561,7 @@ fun SettingsScreen(
                                                 ) {
                                                     Icon(Icons.Filled.CloudDownload, null, modifier = Modifier.size(17.dp))
                                                     Spacer(Modifier.width(6.dp))
-                                                    Text(if (info.isUpdateAvailable) "Download Update" else "Re-download APK")
+                                                    Text(if (info.isUpdateAvailable) "Download APK" else "Re-download APK")
                                                 }
                                             }
                                             OutlinedButton(
@@ -572,6 +572,29 @@ fun SettingsScreen(
                                                 Icon(Icons.Filled.OpenInBrowser, null, modifier = Modifier.size(17.dp))
                                                 Spacer(Modifier.width(6.dp))
                                                 Text("Open Release")
+                                            }
+                                        }
+
+                                        if (info.windowsExeDownloadUrl != null) {
+                                            val exeSizeLabel = info.windowsExeSizeMb?.let {
+                                                String.format(Locale.US, " · %.1f MB", it)
+                                            }.orEmpty()
+                                            Spacer(Modifier.height(8.dp))
+                                            OutlinedButton(
+                                                onClick = {
+                                                    onDownloadUpdateApk(
+                                                        info.windowsExeDownloadUrl,
+                                                        info.windowsExeFileName
+                                                    )
+                                                },
+                                                shape = MaterialTheme.shapes.small,
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .testTag("settings_download_windows_exe_button")
+                                            ) {
+                                                Icon(Icons.Filled.CloudDownload, null, modifier = Modifier.size(17.dp))
+                                                Spacer(Modifier.width(6.dp))
+                                                Text("Windows Desktop (.exe)$exeSizeLabel")
                                             }
                                         }
                                     }

@@ -1,4 +1,4 @@
-name: Build and Release Velto-Browser APK
+name: Build and Release Velto-Browser (Android APK & Windows EXE)
 
 on:
   push:
@@ -11,8 +11,13 @@ permissions:
   contents: write
 
 jobs:
-  build-release-apk:
+  build-android:
     runs-on: ubuntu-latest
+    outputs:
+      sha1: ${{ steps.apk_info.outputs.sha1 }}
+      sha256: ${{ steps.apk_info.outputs.sha256 }}
+      sha1_matched: ${{ steps.apk_info.outputs.sha1_matched }}
+      google_services_ok: ${{ steps.gs_check.outputs.google_services_ok }}
 
     steps:
       - name: Checkout repository
@@ -116,12 +121,12 @@ jobs:
               echo "Verified active APK SHA-1 ($ACTIVE_SHA1) is registered in app/google-services.json."
             else
               echo "sha1_matched=false" >> "$GITHUB_OUTPUT"
-              echo "::warning::Active APK signing SHA-1 ($ACTIVE_SHA1) is NOT listed in app/google-services.json. Add it in Firebase Console -> Project Settings -> Android app (com.aistudio.veltobrowser.k7m2px) so Google Sign-In works."
+              echo "::warning::Active APK signing SHA-1 ($ACTIVE_SHA1) is NOT listed in app/google-services.json."
             fi
           else
             echo "google_services_ok=false" >> "$GITHUB_OUTPUT"
             echo "sha1_matched=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::app/google-services.json is missing or lacks client_type 3 in this CI build. Add GOOGLE_SERVICES_JSON to GitHub Repository Secrets (or commit app/google-services.json) so Firebase and Google Sign-In work in the APK."
+            echo "::warning::app/google-services.json is missing or lacks client_type 3 in this CI build."
           fi
 
       - name: Build Velto-Browser APK
@@ -149,6 +154,65 @@ jobs:
           echo "sha256=$FINAL_SHA256" >> "$GITHUB_OUTPUT"
           echo "sha1_matched=$APK_SHA1_MATCHED" >> "$GITHUB_OUTPUT"
 
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: velto-android-apk
+          path: release-artifacts/Velto-Browser.apk
+          if-no-files-found: error
+
+  build-windows:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Restore & Publish Velto-Browser Windows (.exe)
+        shell: pwsh
+        run: |
+          dotnet restore windows/VeltoBrowser.Windows/VeltoBrowser.Windows.csproj
+          dotnet publish windows/VeltoBrowser.Windows/VeltoBrowser.Windows.csproj `
+            -c Release `
+            -r win-x64 `
+            --self-contained true `
+            -p:Version=1.1.${{ github.run_number }} `
+            -p:PublishSingleFile=true `
+            -p:IncludeNativeLibrariesForSelfExtract=true `
+            -p:EnableCompressionInSingleFile=true `
+            -o publish-win
+          New-Item -ItemType Directory -Force -Path release-windows | Out-Null
+          Copy-Item publish-win/Velto-Browser-Windows.exe release-windows/Velto-Browser-Windows.exe -Force
+
+      - name: Upload Windows EXE artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: velto-windows-exe
+          path: release-windows/Velto-Browser-Windows.exe
+          if-no-files-found: error
+
+  publish-release:
+    runs-on: ubuntu-latest
+    needs: [build-android, build-windows]
+
+    steps:
+      - name: Download APK & Windows EXE artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+          merge-multiple: true
+
+      - name: Verify staged release files
+        run: |
+          ls -lh release-artifacts/
+          test -f release-artifacts/Velto-Browser.apk
+          test -f release-artifacts/Velto-Browser-Windows.exe
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
@@ -156,12 +220,15 @@ jobs:
           tag_name: v1.1.${{ github.run_number }}
           name: Velto-Browser v1.1.${{ github.run_number }}
           body: |
-            Automated Android APK build for **Velto-Browser**.
-            - Firebase & Google Sign-In configured: `${{ steps.gs_check.outputs.google_services_ok }}`
-            - APK SHA-1 matched in `google-services.json`: `${{ steps.apk_info.outputs.sha1_matched }}`
-            - Signing SHA-1: `${{ steps.apk_info.outputs.sha1 }}`
-            - Signing SHA-256: `${{ steps.apk_info.outputs.sha256 }}`
-            Download `Velto-Browser.apk` below to install or update on your Android device.
-          files: release-artifacts/Velto-Browser.apk
+            Automated Multi-Platform Release for **Velto-Browser** (Android & Windows Desktop):
+            - **Android APK (`Velto-Browser.apk`)**: Instant lazy startup, Encrypted Password Manager + Autofill, Chrome & Custom JS/CSS Extensions, Pausable Turbo Downloads, Native Speed Test & Velto AI.
+            - **Windows Desktop (`Velto-Browser-Windows.exe`)**: Chromium WebView2 multi-tab desktop browser with DPAPI Password Vault + Chrome CSV Import/Export, Chrome Extension (`.crx`/`.zip`/`.user.js`/Web Store) & Custom JS/CSS support, Ad/YouTube Blocker, Downloads & Speed Test.
+            - Firebase & Google Sign-In configured: `${{ needs.build-android.outputs.google_services_ok }}`
+            - APK SHA-1 matched in `google-services.json`: `${{ needs.build-android.outputs.sha1_matched }}`
+            - Signing SHA-1: `${{ needs.build-android.outputs.sha1 }}`
+            - Signing SHA-256: `${{ needs.build-android.outputs.sha256 }}`
+          files: |
+            release-artifacts/Velto-Browser.apk
+            release-artifacts/Velto-Browser-Windows.exe
           fail_on_unmatched_files: true
           make_latest: true

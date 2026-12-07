@@ -18,6 +18,10 @@ private const val RECAPTCHA_SITE_KEY_RES = "recaptcha_site_key"
 
 @Volatile
 private var appCheckConfigured = false
+private val appCheckInitLock = Any()
+
+fun extractAppCheckDebugToken(intent: Intent?): String? =
+    intent?.getStringExtra(DEBUG_TOKEN_EXTRA)?.takeIf { it.isNotEmpty() }
 
 private fun isLikelyEmulator(): Boolean {
     val fingerprint = Build.FINGERPRINT.lowercase()
@@ -55,60 +59,70 @@ private fun resolveRecaptchaSiteKey(context: Context): String? {
     }.getOrNull()
 }
 
-fun configureAppCheck(context: Context, intent: Intent?) {
-    try {
-        val appContext = context.applicationContext
-        if (FirebaseApp.getApps(appContext).isEmpty()) {
-            FirebaseApp.initializeApp(appContext)
-        }
-        if (FirebaseApp.getApps(appContext).isEmpty()) {
-            Log.w(TAG, "FirebaseApp unavailable (missing google-services.json); skipping App Check init.")
-            return
-        }
-
-        val debugToken = intent?.getStringExtra(DEBUG_TOKEN_EXTRA)
-        if (appCheckConfigured && debugToken.isNullOrEmpty()) {
-            return
-        }
-
-        if (!debugToken.isNullOrEmpty()) {
-            val persistenceKey = FirebaseApp.getInstance().persistenceKey
-            val prefs = appContext.getSharedPreferences(
-                "$DEBUG_STORE_PREFIX$persistenceKey",
-                Context.MODE_PRIVATE
-            )
-            // Synchronous commit() is required before installing DebugAppCheckProviderFactory
-            prefs.edit()
-                .putString(DEBUG_SECRET_KEY, debugToken)
-                .commit()
-            FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
-                DebugAppCheckProviderFactory.getInstance()
-            )
-            appCheckConfigured = true
-            Log.d(TAG, "App Check debug secret configured from Intent extra.")
-            return
-        }
-
-        val recaptchaSiteKey = resolveRecaptchaSiteKey(appContext)
-        val useRecaptchaOnRealDevice = !BuildConfig.DEBUG || (!isLikelyEmulator() && !recaptchaSiteKey.isNullOrBlank())
-
-        if (useRecaptchaOnRealDevice && !recaptchaSiteKey.isNullOrBlank()) {
-            FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
-                RecaptchaAppCheckProviderFactory.getInstance(recaptchaSiteKey)
-            )
-            appCheckConfigured = true
-            Log.d(TAG, "RecaptchaAppCheckProviderFactory installed.")
-        } else if (BuildConfig.DEBUG) {
-            Log.w(TAG, "No debug token found in Intent extra; using DebugAppCheckProviderFactory.")
-            FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
-                DebugAppCheckProviderFactory.getInstance()
-            )
-            appCheckConfigured = true
-            Log.d(TAG, "DebugAppCheckProviderFactory installed.")
-        } else {
-            Log.e(TAG, "recaptcha_site_key string resource not found or blank in release build.")
-        }
-    } catch (e: Exception) {
-        Log.e(TAG, "Failed to initialize Firebase App Check", e)
+fun ensureFirebaseAndAppCheckInitialized(context: Context, debugToken: String? = null): Boolean {
+    if (appCheckConfigured && debugToken.isNullOrEmpty() && FirebaseApp.getApps(context.applicationContext).isNotEmpty()) {
+        return true
     }
+    synchronized(appCheckInitLock) {
+        try {
+            val appContext = context.applicationContext
+            if (FirebaseApp.getApps(appContext).isEmpty()) {
+                FirebaseApp.initializeApp(appContext)
+            }
+            if (FirebaseApp.getApps(appContext).isEmpty()) {
+                Log.w(TAG, "FirebaseApp unavailable (missing google-services.json); skipping App Check init.")
+                return false
+            }
+
+            if (appCheckConfigured && debugToken.isNullOrEmpty()) {
+                return true
+            }
+
+            if (!debugToken.isNullOrEmpty()) {
+                val persistenceKey = FirebaseApp.getInstance().persistenceKey
+                val prefs = appContext.getSharedPreferences(
+                    "$DEBUG_STORE_PREFIX$persistenceKey",
+                    Context.MODE_PRIVATE
+                )
+                prefs.edit()
+                    .putString(DEBUG_SECRET_KEY, debugToken)
+                    .commit()
+                FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
+                    DebugAppCheckProviderFactory.getInstance()
+                )
+                appCheckConfigured = true
+                Log.d(TAG, "App Check debug secret configured lazily.")
+                return true
+            }
+
+            val recaptchaSiteKey = resolveRecaptchaSiteKey(appContext)
+            val useRecaptchaOnRealDevice = !BuildConfig.DEBUG || (!isLikelyEmulator() && !recaptchaSiteKey.isNullOrBlank())
+
+            if (useRecaptchaOnRealDevice && !recaptchaSiteKey.isNullOrBlank()) {
+                FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
+                    RecaptchaAppCheckProviderFactory.getInstance(recaptchaSiteKey)
+                )
+                appCheckConfigured = true
+                Log.d(TAG, "RecaptchaAppCheckProviderFactory installed lazily.")
+                return true
+            } else if (BuildConfig.DEBUG) {
+                FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
+                    DebugAppCheckProviderFactory.getInstance()
+                )
+                appCheckConfigured = true
+                Log.d(TAG, "DebugAppCheckProviderFactory installed lazily.")
+                return true
+            } else {
+                Log.e(TAG, "recaptcha_site_key string resource not found or blank in release build.")
+                return true
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to lazily initialize Firebase App Check", e)
+            return false
+        }
+    }
+}
+
+fun configureAppCheck(context: Context, intent: Intent?) {
+    ensureFirebaseAndAppCheckInitialized(context, extractAppCheckDebugToken(intent))
 }

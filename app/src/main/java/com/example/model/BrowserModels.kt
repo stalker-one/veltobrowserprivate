@@ -53,6 +53,7 @@ sealed class VeltoPage(val url: String, val title: String) {
     data object Extensions : VeltoPage("velto://extensions", "Extensions")
     data object Vpn : VeltoPage("velto://vpn", "Velto VPN & IP")
     data object SpeedTest : VeltoPage("velto://speedtest", "Network Speed Test")
+    data object Passwords : VeltoPage("velto://passwords", "Passwords")
     data object Settings : VeltoPage("velto://settings", "Settings")
     data object Auth : VeltoPage("velto://auth", "Account Sign In")
     data class Web(val webUrl: String, val pageTitle: String = webUrl) : VeltoPage(webUrl, pageTitle)
@@ -69,6 +70,7 @@ sealed class VeltoPage(val url: String, val title: String) {
                 "velto://extensions" -> Extensions
                 "velto://vpn" -> Vpn
                 "velto://speedtest" -> SpeedTest
+                "velto://passwords" -> Passwords
                 "velto://settings" -> Settings
                 "velto://auth" -> Auth
                 else -> Web(url, fallbackTitle)
@@ -164,7 +166,11 @@ data class ExtensionItem(
     val isEnabled: Boolean,
     val accentIndex: Int,
     val isBuiltIn: Boolean = true,
-    val scriptKey: String = id
+    val scriptKey: String = id,
+    val urlPattern: String = "*",
+    val customJs: String = "",
+    val customCss: String = "",
+    val sourceLabel: String = "Velto Built-in"
 )
 
 @Immutable
@@ -181,6 +187,25 @@ data class OnlineExtensionCatalogItem(
     val scriptKey: String,
     val accentIndex: Int,
     val tags: List<String> = emptyList()
+)
+
+@Immutable
+data class SavedPasswordItem(
+    val id: String,
+    val siteName: String,
+    val siteUrl: String,
+    val username: String,
+    val password: String,
+    val notes: String = "",
+    val updatedAtLabel: String = ""
+)
+
+@Immutable
+data class PendingPasswordSavePrompt(
+    val siteUrl: String,
+    val domain: String,
+    val username: String,
+    val password: String
 )
 
 enum class SettingsSection(val label: String) {
@@ -237,7 +262,10 @@ data class AppUpdateInfo(
     val apkDownloadUrl: String?,
     val apkFileName: String,
     val apkSizeMb: Float?,
-    val isUpdateAvailable: Boolean
+    val isUpdateAvailable: Boolean,
+    val windowsExeDownloadUrl: String? = null,
+    val windowsExeFileName: String = "Velto-Browser-Windows.exe",
+    val windowsExeSizeMb: Float? = null
 )
 
 sealed interface AppUpdateState {

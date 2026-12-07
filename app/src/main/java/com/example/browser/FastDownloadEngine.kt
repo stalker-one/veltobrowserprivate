@@ -430,6 +430,7 @@ class FastDownloadEngine(
                 }
                 val source = File(sourcePath)
                 if (!source.exists()) return false
+                if (source.canonicalPath == destFile.canonicalPath) return true
                 source.inputStream().use { input ->
                     FileOutputStream(destFile).use { output ->
                         input.copyTo(output, IO_BUFFER_SIZE)

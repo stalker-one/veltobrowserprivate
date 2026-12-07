@@ -34,7 +34,11 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -45,6 +49,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -80,12 +85,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
+import com.example.BuildConfig
 import com.example.model.AiUiState
+import com.example.model.AppUpdateState
+import com.example.model.UpdateDownloadUiState
 import com.example.ui.theme.DangerRose
 import com.example.ui.theme.IncognitoAccent
 import com.example.ui.theme.ShieldEmerald
 import com.example.ui.theme.VeltoBlue
 import com.example.ui.theme.VeltoCyan
+import com.example.ui.theme.WarningAmber
+import java.util.Locale
 
 @Composable
 fun SpeedDialBrandIcon(
@@ -896,3 +906,326 @@ fun VeltoAiSheet(
         }
     }
 }
+
+@Composable
+fun VeltoUpdateModalDialog(
+    appUpdateState: AppUpdateState,
+    downloadState: UpdateDownloadUiState,
+    onDismiss: () -> Unit,
+    onCheckAgain: () -> Unit,
+    onDownloadUpdate: (apkUrl: String, fileName: String) -> Unit,
+    onCancelDownload: () -> Unit,
+    onInstallUpdate: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = {
+            if (downloadState !is UpdateDownloadUiState.Downloading) {
+                onDismiss()
+            }
+        },
+        modifier = Modifier.testTag("velto_update_modal"),
+        icon = {
+            VeltoCompassLogo(size = 42.dp)
+        },
+        title = {
+            Text(
+                text = when {
+                    downloadState is UpdateDownloadUiState.Ready -> "Update Ready to Install"
+                    downloadState is UpdateDownloadUiState.Downloading -> "Downloading Velto Update"
+                    appUpdateState is AppUpdateState.Ready && appUpdateState.info.isUpdateAvailable ->
+                        "Update Available · ${appUpdateState.info.tagName}"
+                    appUpdateState is AppUpdateState.Ready ->
+                        "Velto-Browser is Up to Date"
+                    appUpdateState is AppUpdateState.Error ->
+                        "Update Check Failed"
+                    else -> "Checking for Updates"
+                },
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        Text(
+                            text = "Installed: v${BuildConfig.VERSION_NAME}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (appUpdateState is AppUpdateState.Ready) {
+                            Text(
+                                text = "Latest: ${appUpdateState.info.tagName}",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = if (appUpdateState.info.isUpdateAvailable) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    ShieldEmerald
+                                }
+                            )
+                        }
+                    }
+                }
+
+                when (appUpdateState) {
+                    is AppUpdateState.Idle, is AppUpdateState.Checking -> {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(vertical = 8.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(22.dp),
+                                strokeWidth = 2.5.dp
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Text(
+                                text = "Checking latest Velto-Browser release in-app...",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    is AppUpdateState.Ready -> {
+                        val info = appUpdateState.info
+                        val sizeText = info.apkSizeMb?.let {
+                            String.format(Locale.US, "%.1f MB", it)
+                        } ?: "APK Package"
+                        Text(
+                            text = "${info.apkFileName} · $sizeText${if (info.publishedDate.isNotBlank()) " · ${info.publishedDate}" else ""}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
+                        if (info.releaseNotes.isNotBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 170.dp)
+                            ) {
+                                Text(
+                                    text = info.releaseNotes,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier
+                                        .padding(12.dp)
+                                        .verticalScroll(rememberScrollState())
+                                )
+                            }
+                        }
+                    }
+                    is AppUpdateState.Error -> {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = WarningAmber.copy(alpha = 0.12f),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, WarningAmber.copy(alpha = 0.4f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.Top,
+                                modifier = Modifier.padding(12.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Warning,
+                                    contentDescription = null,
+                                    tint = WarningAmber,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = appUpdateState.message,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+
+                when (downloadState) {
+                    is UpdateDownloadUiState.Idle -> Unit
+                    is UpdateDownloadUiState.Downloading -> {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (downloadState.totalMb > 0f) {
+                                LinearProgressIndicator(
+                                    progress = { downloadState.progress },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(7.dp)
+                                        .clip(RoundedCornerShape(4.dp))
+                                )
+                            } else {
+                                LinearProgressIndicator(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(7.dp)
+                                        .clip(RoundedCornerShape(4.dp))
+                                )
+                            }
+                            Row(
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                val mbText = if (downloadState.totalMb > 0f) {
+                                    String.format(
+                                        Locale.US,
+                                        "%.1f / %.1f MB (%d%%)",
+                                        downloadState.downloadedMb,
+                                        downloadState.totalMb,
+                                        (downloadState.progress * 100).toInt()
+                                    )
+                                } else {
+                                    String.format(Locale.US, "%.1f MB downloaded", downloadState.downloadedMb)
+                                }
+                                Text(
+                                    text = mbText,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = downloadState.speedLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+                    is UpdateDownloadUiState.Ready -> {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = ShieldEmerald.copy(alpha = 0.14f),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, ShieldEmerald.copy(alpha = 0.4f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(12.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.CheckCircle,
+                                    contentDescription = null,
+                                    tint = ShieldEmerald,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "${downloadState.fileName} downloaded inside Velto-Browser. Tap Install Update to finish.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+                    is UpdateDownloadUiState.Error -> {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = DangerRose.copy(alpha = 0.12f),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, DangerRose.copy(alpha = 0.4f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.Top,
+                                modifier = Modifier.padding(12.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Warning,
+                                    contentDescription = null,
+                                    tint = DangerRose,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = downloadState.message,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = DangerRose
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            when {
+                downloadState is UpdateDownloadUiState.Ready -> {
+                    Button(
+                        onClick = onInstallUpdate,
+                        modifier = Modifier.testTag("update_modal_install_button")
+                    ) {
+                        Icon(Icons.Filled.SystemUpdate, null, modifier = Modifier.size(17.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Install Update")
+                    }
+                }
+                downloadState is UpdateDownloadUiState.Downloading -> {
+                    OutlinedButton(
+                        onClick = onCancelDownload,
+                        modifier = Modifier.testTag("update_modal_cancel_download_button")
+                    ) {
+                        Text("Cancel Download")
+                    }
+                }
+                appUpdateState is AppUpdateState.Ready && appUpdateState.info.apkDownloadUrl != null -> {
+                    val info = appUpdateState.info
+                    Button(
+                        onClick = { onDownloadUpdate(info.apkDownloadUrl, info.apkFileName) },
+                        modifier = Modifier.testTag("update_modal_download_button")
+                    ) {
+                        Icon(Icons.Filled.Download, null, modifier = Modifier.size(17.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (info.isUpdateAvailable) "Download Update" else "Re-download Update")
+                    }
+                }
+                appUpdateState is AppUpdateState.Error -> {
+                    Button(
+                        onClick = onCheckAgain,
+                        modifier = Modifier.testTag("update_modal_retry_button")
+                    ) {
+                        Icon(Icons.Filled.Refresh, null, modifier = Modifier.size(17.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Retry Check")
+                    }
+                }
+                else -> {
+                    TextButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.testTag("update_modal_close_button")
+                    ) {
+                        Text("OK")
+                    }
+                }
+            }
+        },
+        dismissButton = {
+            if (downloadState !is UpdateDownloadUiState.Downloading) {
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.testTag("update_modal_dismiss_button")
+                ) {
+                    Text(
+                        if (appUpdateState is AppUpdateState.Ready && appUpdateState.info.isUpdateAvailable) {
+                            "Later"
+                        } else {
+                            "Close"
+                        }
+                    )
+                }
+            }
+        }
+    )
+}
+

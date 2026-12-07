@@ -25,6 +25,8 @@ public sealed class MainBrowserForm : Form
         public int TrackersBlocked { get; set; }
         public bool Initialized { get; set; }
         public bool IsLoading { get; set; }
+        public Stack<string> BackHistory { get; } = new();
+        public Stack<string> ForwardHistory { get; } = new();
 
         public BrowserTabSession(bool isIncognito)
         {
@@ -67,35 +69,39 @@ public sealed class MainBrowserForm : Form
     private SpeedTestSnapshot _speedTest = new("Ready to test connection to Cloudflare Edge", 0, 0, 0, 0, 0, false, false, null);
     private CancellationTokenSource? _speedTestCts;
     private ReleaseCheckResult? _releaseInfo;
+    private bool _showUpdateModal;
+    private bool _isCheckingUpdate;
+    private UpdateDownloadSnapshot _updateDownload = new("Idle", 0, 0, 0, null, null);
+    private CancellationTokenSource? _updateDownloadCts;
 
     // Top chrome controls
     private readonly BufferedContainerPanel _tabStripRow = new() { Dock = DockStyle.Top, Height = 42 };
     private readonly VeltoChromeTabStrip _tabStrip = new() { Dock = DockStyle.Fill };
-    private readonly FlowLayoutPanel _tabRightActions = new() { Dock = DockStyle.Right, Width = 78, Padding = new Padding(4, 6, 8, 4), WrapContents = false };
-    private readonly VeltoIconButton _incognitoQuickBtn = new() { IconKind = VeltoIconKind.Incognito, Size = new Size(30, 30), IconSize = 15 };
-    private readonly VeltoIconButton _themeQuickBtn = new() { IconKind = VeltoIconKind.Moon, Size = new Size(30, 30), IconSize = 15 };
+    private readonly FlowLayoutPanel _tabRightActions = new() { Dock = DockStyle.Right, Width = 82, Padding = new Padding(4, 6, 8, 4), WrapContents = false };
+    private readonly VeltoIconButton _incognitoQuickBtn = new() { IconKind = VeltoIconKind.Incognito, Size = new Size(32, 30), IconSize = 16 };
+    private readonly VeltoIconButton _themeQuickBtn = new() { IconKind = VeltoIconKind.Moon, Size = new Size(32, 30), IconSize = 16 };
 
     private readonly BufferedContainerPanel _toolbarRow = new() { Dock = DockStyle.Top, Height = 48, Padding = new Padding(10, 6, 10, 6) };
     private readonly VeltoLoadingBar _loadingBar = new();
     private readonly BufferedContainerPanel _omniboxPill = new() { Dock = DockStyle.Fill, Margin = new Padding(6, 1, 8, 1), Padding = new Padding(10, 4, 8, 4) };
     private readonly TextBox _omnibox = new() { BorderStyle = BorderStyle.None, Dock = DockStyle.Fill, Font = new Font("Segoe UI", 10f) };
 
-    private readonly VeltoIconButton _backBtn = new() { IconKind = VeltoIconKind.Back, Size = new Size(34, 34), IconSize = 15 };
-    private readonly VeltoIconButton _fwdBtn = new() { IconKind = VeltoIconKind.Forward, Size = new Size(34, 34), IconSize = 15 };
-    private readonly VeltoIconButton _reloadBtn = new() { IconKind = VeltoIconKind.Reload, Size = new Size(34, 34), IconSize = 15 };
-    private readonly VeltoIconButton _homeBtn = new() { IconKind = VeltoIconKind.Home, Size = new Size(34, 34), IconSize = 15 };
-    private readonly VeltoIconButton _securityBtn = new() { IconKind = VeltoIconKind.Lock, Size = new Size(24, 24), IconSize = 13 };
-    private readonly VeltoIconButton _shieldBtn = new() { IconKind = VeltoIconKind.Shield, PillText = "0", Size = new Size(50, 24), IconSize = 13 };
+    private readonly VeltoIconButton _backBtn = new() { IconKind = VeltoIconKind.Back, Size = new Size(34, 34), IconSize = 17 };
+    private readonly VeltoIconButton _fwdBtn = new() { IconKind = VeltoIconKind.Forward, Size = new Size(34, 34), IconSize = 17 };
+    private readonly VeltoIconButton _reloadBtn = new() { IconKind = VeltoIconKind.Reload, Size = new Size(34, 34), IconSize = 17 };
+    private readonly VeltoIconButton _homeBtn = new() { IconKind = VeltoIconKind.Home, Size = new Size(34, 34), IconSize = 17 };
+    private readonly VeltoIconButton _securityBtn = new() { IconKind = VeltoIconKind.Lock, Size = new Size(26, 26), IconSize = 16 };
+    private readonly VeltoIconButton _shieldBtn = new() { IconKind = VeltoIconKind.Shield, PillText = "0", Size = new Size(50, 24), IconSize = 14 };
     private readonly VeltoIconButton _autofillBtn = new() { IconKind = VeltoIconKind.Key, PillText = "Fill", Size = new Size(58, 24), IconSize = 13, Visible = false };
-    private readonly VeltoIconButton _bookmarkBtn = new() { IconKind = VeltoIconKind.Star, Size = new Size(26, 26), IconSize = 14 };
+    private readonly VeltoIconButton _bookmarkBtn = new() { IconKind = VeltoIconKind.Star, Size = new Size(28, 26), IconSize = 15 };
 
-    private readonly VeltoIconButton _passwordsBtn = new() { IconKind = VeltoIconKind.Key, Size = new Size(34, 34), IconSize = 15 };
-    private readonly VeltoIconButton _downloadsBtn = new() { IconKind = VeltoIconKind.Download, Size = new Size(34, 34), IconSize = 15 };
-    private readonly VeltoIconButton _extBtn = new() { IconKind = VeltoIconKind.Extension, Size = new Size(34, 34), IconSize = 15 };
-    private readonly VeltoIconButton _speedTestBtn = new() { IconKind = VeltoIconKind.SpeedTest, Size = new Size(34, 34), IconSize = 15 };
-    private readonly VeltoIconButton _menuBtn = new() { IconKind = VeltoIconKind.MoreDots, Size = new Size(34, 34), IconSize = 16 };
+    private readonly VeltoIconButton _passwordsBtn = new() { IconKind = VeltoIconKind.Key, Size = new Size(34, 34), IconSize = 17 };
+    private readonly VeltoIconButton _downloadsBtn = new() { IconKind = VeltoIconKind.Download, Size = new Size(34, 34), IconSize = 17 };
+    private readonly VeltoIconButton _extBtn = new() { IconKind = VeltoIconKind.Extension, Size = new Size(34, 34), IconSize = 17 };
+    private readonly VeltoIconButton _speedTestBtn = new() { IconKind = VeltoIconKind.SpeedTest, Size = new Size(34, 34), IconSize = 17 };
+    private readonly VeltoIconButton _menuBtn = new() { IconKind = VeltoIconKind.MoreDots, Size = new Size(34, 34), IconSize = 17 };
 
-    private readonly FlowLayoutPanel _bookmarksBar = new() { Dock = DockStyle.Top, Height = 32, Padding = new Padding(10, 3, 10, 3), AutoScroll = false, WrapContents = false };
+    private readonly FlowLayoutPanel _bookmarksBar = new() { Dock = DockStyle.Top, Height = 34, Padding = new Padding(12, 4, 12, 4), AutoScroll = false, WrapContents = false };
     private readonly BufferedContainerPanel _findBar = new() { Dock = DockStyle.Top, Height = 40, Visible = false, Padding = new Padding(12, 5, 12, 5) };
     private readonly BufferedContainerPanel _savePasswordBar = new() { Dock = DockStyle.Top, Height = 42, Visible = false, Padding = new Padding(12, 6, 12, 6) };
     private readonly BufferedContainerPanel _contentHost = new() { Dock = DockStyle.Fill };
@@ -135,12 +141,17 @@ public sealed class MainBrowserForm : Form
 
         Resize += (_, _) => UpdateResponsiveToolbarVisibility();
         KeyDown += OnFormKeyDown;
-        FormClosed += (_, _) => _speedTestCts?.Cancel();
+        FormClosed += (_, _) =>
+        {
+            _speedTestCts?.Cancel();
+            _updateDownloadCts?.Cancel();
+        };
         Shown += async (_, _) =>
         {
             VeltoThemePalette.ApplyWindowTitleBarTheme(this, _palette.IsDark);
             UpdateResponsiveToolbarVisibility();
             await CreateTabAsync(initialUrl ?? "velto://start");
+            _ = RunStartupUpdateCheckAsync();
         };
     }
 
@@ -302,14 +313,8 @@ public sealed class MainBrowserForm : Form
         _incognitoQuickBtn.Click += async (_, _) => await CreateTabAsync("velto://incognito", incognito: true);
         _themeQuickBtn.Click += (_, _) => ToggleDarkMode();
 
-        _backBtn.Click += (_, _) =>
-        {
-            if (_activeTab?.WebView.CoreWebView2?.CanGoBack == true) _activeTab.WebView.CoreWebView2.GoBack();
-        };
-        _fwdBtn.Click += (_, _) =>
-        {
-            if (_activeTab?.WebView.CoreWebView2?.CanGoForward == true) _activeTab.WebView.CoreWebView2.GoForward();
-        };
+        _backBtn.Click += async (_, _) => await GoBackActiveTabAsync();
+        _fwdBtn.Click += async (_, _) => await GoForwardActiveTabAsync();
         _reloadBtn.Click += (_, _) =>
         {
             if (_activeTab == null) return;
@@ -494,6 +499,15 @@ public sealed class MainBrowserForm : Form
         {
             if (e.Uri.StartsWith("http", StringComparison.OrdinalIgnoreCase))
             {
+                if (!string.Equals(tab.CurrentUrl, e.Uri, StringComparison.OrdinalIgnoreCase))
+                {
+                    if (!tab.CurrentUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+                    {
+                        tab.BackHistory.Push(tab.CurrentUrl);
+                        tab.ForwardHistory.Clear();
+                    }
+                    tab.TrackersBlocked = 0;
+                }
                 tab.CurrentUrl = e.Uri;
                 tab.IsLoading = true;
                 if (ReferenceEquals(_activeTab, tab))
@@ -932,10 +946,54 @@ public sealed class MainBrowserForm : Form
                 await PushStateToOpenInternalTabsAsync();
                 break;
             }
+            case "velto_pc_install":
+            {
+                var (ok, msg) = VeltoPcInstaller.InstallToPc();
+                await PushStateToOpenInternalTabsAsync();
+                await ShowWebToastAsync(tab, msg);
+                break;
+            }
+            case "velto_open_update_modal":
+            {
+                await OpenAndCheckUpdateModalAsync();
+                break;
+            }
+            case "velto_update_download":
+            {
+                StartUpdateDownload();
+                break;
+            }
+            case "velto_update_cancel":
+            {
+                _updateDownloadCts?.Cancel();
+                break;
+            }
+            case "velto_update_apply":
+            {
+                string? staged = _updateDownload.StagedExePath;
+                if (!string.IsNullOrEmpty(staged))
+                {
+                    var (ok, err) = VeltoUpdaterService.LaunchSelfUpdateAndRestart(staged);
+                    if (ok)
+                    {
+                        Application.Exit();
+                    }
+                    else
+                    {
+                        await ShowWebToastAsync(tab, "Update install failed: " + err);
+                    }
+                }
+                break;
+            }
+            case "velto_update_dismiss":
+            {
+                _showUpdateModal = false;
+                await SyncUpdateModalToInternalTabsAsync();
+                break;
+            }
             case "velto_check_update":
             {
-                _releaseInfo = await VeltoUpdaterService.CheckLatestGitHubReleaseAsync();
-                await PushStateToOpenInternalTabsAsync();
+                await OpenAndCheckUpdateModalAsync();
                 break;
             }
         }
@@ -1035,6 +1093,13 @@ public sealed class MainBrowserForm : Form
         HttpsOnlyEnabled = _settings.HttpsOnlyEnabled,
         ZoomPercent = _settings.ZoomPercent,
         CustomProxyAddress = _settings.CustomProxyAddress,
+        CurrentVersion = VeltoUpdaterService.GetCurrentVersionLabel(),
+        PcInstalled = VeltoPcInstaller.IsInstalled(),
+        RunningFromInstallDir = VeltoPcInstaller.IsRunningFromInstallDir(),
+        InstalledExePath = VeltoPcInstaller.InstalledExePath,
+        ShowUpdateModal = _showUpdateModal,
+        IsCheckingUpdate = _isCheckingUpdate,
+        UpdateDownload = _updateDownload,
         Bookmarks = _bookmarks,
         History = _history,
         Passwords = _passwords,
@@ -1062,8 +1127,134 @@ public sealed class MainBrowserForm : Form
         }
     }
 
-    private async Task NavigateTabAsync(BrowserTabSession tab, string url)
+    private async Task SyncUpdateModalToInternalTabsAsync()
     {
+        string relJson = InternalPagesRenderer.SerializeForScript(_releaseInfo);
+        string dlJson = InternalPagesRenderer.SerializeForScript(_updateDownload);
+        string showJs = _showUpdateModal ? "true" : "false";
+        string chkJs = _isCheckingUpdate ? "true" : "false";
+        foreach (var t in _tabs.Where(x => x.Initialized && x.CurrentUrl.StartsWith("velto://", StringComparison.OrdinalIgnoreCase)).ToList())
+        {
+            if (t.WebView.CoreWebView2 != null)
+            {
+                await t.WebView.CoreWebView2.ExecuteScriptAsync(
+                    $"if(window.veltoSyncUpdateModal) window.veltoSyncUpdateModal({showJs}, {chkJs}, {relJson}, {dlJson});");
+            }
+        }
+    }
+
+    private async Task RunStartupUpdateCheckAsync()
+    {
+        try
+        {
+            await Task.Delay(1500);
+            if (IsDisposed) return;
+            var res = await VeltoUpdaterService.CheckLatestGitHubReleaseAsync();
+            if (IsDisposed) return;
+            _releaseInfo = res;
+            if (res.IsUpdateAvailable)
+            {
+                _showUpdateModal = true;
+                BeginInvoke(() =>
+                {
+                    _menuBtn.BadgeDotColor = _palette.Accent;
+                    _menuBtn.Invalidate();
+                    _ = SyncUpdateModalToInternalTabsAsync();
+                });
+            }
+        }
+        catch
+        {
+            // Ignore silent background update check failure
+        }
+    }
+
+    private async Task OpenAndCheckUpdateModalAsync()
+    {
+        _showUpdateModal = true;
+        _isCheckingUpdate = true;
+        if (_activeTab == null || !_activeTab.CurrentUrl.StartsWith("velto://", StringComparison.OrdinalIgnoreCase))
+        {
+            await OpenOrFocusInternalTabAsync("velto://settings");
+        }
+        else
+        {
+            await SyncUpdateModalToInternalTabsAsync();
+        }
+        _releaseInfo = await VeltoUpdaterService.CheckLatestGitHubReleaseAsync();
+        _isCheckingUpdate = false;
+        _menuBtn.BadgeDotColor = _releaseInfo.IsUpdateAvailable ? _palette.Accent : null;
+        _menuBtn.Invalidate();
+        await SyncUpdateModalToInternalTabsAsync();
+    }
+
+    private void StartUpdateDownload()
+    {
+        string? exeUrl = _releaseInfo?.ExeUrl;
+        if (string.IsNullOrEmpty(exeUrl)) return;
+        _updateDownloadCts?.Cancel();
+        _updateDownloadCts?.Dispose();
+        _updateDownloadCts = new CancellationTokenSource();
+        var token = _updateDownloadCts.Token;
+
+        _ = Task.Run(async () =>
+        {
+            await VeltoUpdaterService.DownloadExeWithProgressAsync(exeUrl, token, snap =>
+            {
+                _updateDownload = snap;
+                if (IsDisposed) return;
+                BeginInvoke(() => _ = SyncUpdateModalToInternalTabsAsync());
+            });
+        });
+    }
+
+    private async Task GoBackActiveTabAsync()
+    {
+        var t = _activeTab;
+        if (t == null) return;
+        if (!t.CurrentUrl.StartsWith("velto://", StringComparison.OrdinalIgnoreCase) &&
+            t.WebView.CoreWebView2?.CanGoBack == true)
+        {
+            t.WebView.CoreWebView2.GoBack();
+            return;
+        }
+        if (t.BackHistory.Count > 0)
+        {
+            t.ForwardHistory.Push(t.CurrentUrl);
+            string prev = t.BackHistory.Pop();
+            await NavigateTabAsync(t, prev, pushHistory: false);
+        }
+    }
+
+    private async Task GoForwardActiveTabAsync()
+    {
+        var t = _activeTab;
+        if (t == null) return;
+        if (!t.CurrentUrl.StartsWith("velto://", StringComparison.OrdinalIgnoreCase) &&
+            t.WebView.CoreWebView2?.CanGoForward == true)
+        {
+            t.WebView.CoreWebView2.GoForward();
+            return;
+        }
+        if (t.ForwardHistory.Count > 0)
+        {
+            t.BackHistory.Push(t.CurrentUrl);
+            string next = t.ForwardHistory.Pop();
+            await NavigateTabAsync(t, next, pushHistory: false);
+        }
+    }
+
+    private async Task NavigateTabAsync(BrowserTabSession tab, string url, bool pushHistory = true)
+    {
+        if (pushHistory && !string.Equals(tab.CurrentUrl, url, StringComparison.OrdinalIgnoreCase) && tab.Initialized)
+        {
+            tab.BackHistory.Push(tab.CurrentUrl);
+            tab.ForwardHistory.Clear();
+        }
+        if (!string.Equals(tab.CurrentUrl, url, StringComparison.OrdinalIgnoreCase))
+        {
+            tab.TrackersBlocked = 0;
+        }
         tab.CurrentUrl = url;
         if (url.StartsWith("velto://", StringComparison.OrdinalIgnoreCase))
         {
@@ -1139,16 +1330,16 @@ public sealed class MainBrowserForm : Form
         bool isVelto = t.CurrentUrl.StartsWith("velto://", StringComparison.OrdinalIgnoreCase);
         _securityBtn.IconKind = t.IsIncognito
             ? VeltoIconKind.Incognito
-            : (isVelto ? VeltoIconKind.BrandCompass : VeltoIconKind.Lock);
+            : (isVelto ? VeltoIconKind.BrandCompassPlain : VeltoIconKind.Lock);
         _securityBtn.IconColor = t.IsIncognito ? _palette.Accent : _palette.Emerald;
         _securityBtn.Invalidate();
 
         _shieldBtn.PillText = t.TrackersBlocked.ToString();
-        _shieldBtn.Width = Math.Max(46, 32 + _shieldBtn.PillText.Length * 7);
+        _shieldBtn.Width = Math.Max(48, 32 + _shieldBtn.PillText.Length * 7);
         _shieldBtn.Invalidate();
 
-        _backBtn.Enabled = t.WebView.CoreWebView2?.CanGoBack == true;
-        _fwdBtn.Enabled = t.WebView.CoreWebView2?.CanGoForward == true;
+        _backBtn.Enabled = (!isVelto && t.WebView.CoreWebView2?.CanGoBack == true) || t.BackHistory.Count > 0;
+        _fwdBtn.Enabled = (!isVelto && t.WebView.CoreWebView2?.CanGoForward == true) || t.ForwardHistory.Count > 0;
 
         bool isBm = _bookmarks.Any(b => b.Url.Equals(t.CurrentUrl, StringComparison.OrdinalIgnoreCase));
         _bookmarkBtn.IconKind = isBm ? VeltoIconKind.StarFilled : VeltoIconKind.Star;
@@ -1260,16 +1451,15 @@ public sealed class MainBrowserForm : Form
                 Text = captured.Title.Length > 20 ? captured.Title[..20] + "…" : captured.Title,
                 AutoSize = true,
                 FlatStyle = FlatStyle.Flat,
-                Height = 24,
-                Font = new Font("Segoe UI", 8.5f),
-                BackColor = _palette.ToolbarBg,
-                ForeColor = _palette.TextMuted,
+                Height = 26,
+                Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
+                BackColor = _palette.CardBg,
+                ForeColor = _palette.TextPrimary,
                 Cursor = Cursors.Hand,
                 Margin = new Padding(0, 0, 6, 0),
-                Padding = new Padding(8, 0, 8, 0)
+                Padding = new Padding(10, 0, 10, 0)
             };
-            btn.FlatAppearance.BorderColor = _palette.Border;
-            btn.FlatAppearance.BorderSize = 1;
+            btn.FlatAppearance.BorderSize = 0;
             btn.FlatAppearance.MouseOverBackColor = _palette.HoverOverlay;
             btn.Click += async (_, _) =>
             {
@@ -1321,7 +1511,20 @@ public sealed class MainBrowserForm : Form
         menu.Items.Add(VeltoMenuFactory.Item("Zoom Out (-10%)", VeltoIconKind.Search, _palette, (_, _) => AdjustZoom(-10)));
         menu.Items.Add(VeltoMenuFactory.Item("Developer Tools (F12)", VeltoIconKind.Globe, _palette, (_, _) => _activeTab?.WebView.CoreWebView2?.OpenDevToolsWindow()));
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add(VeltoMenuFactory.Item("Settings, Proxy & Check Updates", VeltoIconKind.Settings, _palette, async (_, _) => await OpenOrFocusInternalTabAsync("velto://settings")));
+        if (!VeltoPcInstaller.IsInstalled())
+        {
+            menu.Items.Add(VeltoMenuFactory.Item("Install Velto-Browser on PC", VeltoIconKind.Download, _palette, async (_, _) =>
+            {
+                var (_, msg) = VeltoPcInstaller.InstallToPc();
+                await PushStateToOpenInternalTabsAsync();
+                if (_activeTab != null) await ShowWebToastAsync(_activeTab, msg);
+            }));
+        }
+        string updateLabel = _releaseInfo?.IsUpdateAvailable == true
+            ? $"Install Update ({_releaseInfo.TagName}) In-App"
+            : "Check for Updates In-App";
+        menu.Items.Add(VeltoMenuFactory.Item(updateLabel, VeltoIconKind.Reload, _palette, async (_, _) => await OpenAndCheckUpdateModalAsync()));
+        menu.Items.Add(VeltoMenuFactory.Item("Settings & PC Install", VeltoIconKind.Settings, _palette, async (_, _) => await OpenOrFocusInternalTabAsync("velto://settings")));
         menu.Show(_menuBtn, new Point(_menuBtn.Width - 260, _menuBtn.Height + 4));
     }
 

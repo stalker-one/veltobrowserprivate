@@ -275,6 +275,18 @@ sealed interface AppUpdateState {
     data class Error(val message: String, val fallbackReleasesUrl: String) : AppUpdateState
 }
 
+sealed interface UpdateDownloadUiState {
+    data object Idle : UpdateDownloadUiState
+    data class Downloading(
+        val progress: Float,
+        val downloadedMb: Float,
+        val totalMb: Float,
+        val speedLabel: String
+    ) : UpdateDownloadUiState
+    data class Ready(val localPath: String, val fileName: String) : UpdateDownloadUiState
+    data class Error(val message: String) : UpdateDownloadUiState
+}
+
 sealed interface AiUiState {
     data object Idle : AiUiState
     data object Loading : AiUiState

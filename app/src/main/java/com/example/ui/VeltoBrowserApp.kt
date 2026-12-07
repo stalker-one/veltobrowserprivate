@@ -40,6 +40,7 @@ import com.example.firebase.attemptAutoSignIn
 import com.example.firebase.authStateFlow
 import com.example.firebase.ensureFirebaseAndAppCheckInitialized
 import com.example.model.PlatformMode
+import com.example.model.UpdateDownloadUiState
 import com.example.model.VeltoPage
 import com.example.ui.components.AddBookmarkDialog
 import com.example.ui.components.AndroidBrowserShell
@@ -49,6 +50,7 @@ import com.example.ui.components.QrScannerDialog
 import com.example.ui.components.VeltoAiSheet
 import com.example.ui.components.VeltoSidebarDrawerContent
 import com.example.ui.components.VeltoToastBanner
+import com.example.ui.components.VeltoUpdateModalDialog
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.BookmarksScreen
 import com.example.ui.screens.DownloadsScreen
@@ -93,6 +95,11 @@ fun VeltoBrowserApp(
         withFrameNanos { }
 
         viewModel.loadLocalCachesAsync()
+
+        launch {
+            delay(1800L)
+            viewModel.checkForAppUpdates(autoShowModal = true, silentIfUpToDate = true)
+        }
 
         val authInstance = withContext(Dispatchers.IO) {
             WebViewPool.warmUp(context)
@@ -275,12 +282,13 @@ private fun AuthenticatedVeltoBrowser(
         }
     }
 
-    val backHandlerEnabled by remember(drawerState, engineState, uiState.showAiSheet) {
+    val backHandlerEnabled by remember(drawerState, engineState, uiState.showAiSheet, uiState.showUpdateModal) {
         derivedStateOf {
             drawerState.isOpen ||
                 engineState.showFindInPage ||
                 engineState.showSearchOverlay ||
                 uiState.showAiSheet ||
+                uiState.showUpdateModal ||
                 engineState.showBottomMenuSheet ||
                 engineState.canGoBack
         }
@@ -292,6 +300,11 @@ private fun AuthenticatedVeltoBrowser(
             engineState.showFindInPage -> engineState.setFindInPageVisible(false)
             engineState.showSearchOverlay -> engineState.setSearchOverlayVisible(false)
             uiState.showAiSheet -> viewModel.dismissAiSheet()
+            uiState.showUpdateModal -> {
+                if (uiState.updateDownloadUiState !is UpdateDownloadUiState.Downloading) {
+                    viewModel.dismissUpdateModal()
+                }
+            }
             engineState.showBottomMenuSheet -> engineState.setBottomMenuVisible(false)
             else -> engineState.goBack()
         }
@@ -480,6 +493,18 @@ private fun AuthenticatedVeltoBrowser(
                 onDismiss = viewModel::dismissAiSheet,
                 onAskPrompt = viewModel::askVeltoAi,
                 onSummarizePage = onSummarizeActivePage
+            )
+        }
+
+        if (uiState.showUpdateModal) {
+            VeltoUpdateModalDialog(
+                appUpdateState = uiState.appUpdateState,
+                downloadState = uiState.updateDownloadUiState,
+                onDismiss = viewModel::dismissUpdateModal,
+                onCheckAgain = { viewModel.checkForAppUpdates(autoShowModal = true, silentIfUpToDate = false) },
+                onDownloadUpdate = viewModel::startModalApkDownload,
+                onCancelDownload = viewModel::cancelUpdateModalDownload,
+                onInstallUpdate = viewModel::installModalApk
             )
         }
     }
@@ -717,9 +742,9 @@ private fun VeltoPageViewport(
                     onToggleTrackerShield = viewModel::toggleTrackerShield,
                     onToggleHttpsOnly = viewModel::toggleHttpsOnly,
                     onSelectSearchEngine = viewModel::setSearchEngine,
-                    onCheckForUpdates = { viewModel.checkForAppUpdates() },
+                    onCheckForUpdates = { viewModel.checkForAppUpdates(autoShowModal = true, silentIfUpToDate = false) },
+                    onOpenUpdateModal = viewModel::openUpdateModal,
                     onDownloadUpdateApk = viewModel::downloadUpdateApk,
-                    onOpenReleasePage = { url -> navigateUrl(url, "GitHub Releases") },
                     onInspectLocalApk = viewModel::inspectLocalApk,
                     onOpenDeviceDownloads = viewModel::openDeviceDownloadsToInstallApk,
                     onOpenAuth = { navigateUrl("velto://auth", "Account Sign In") },

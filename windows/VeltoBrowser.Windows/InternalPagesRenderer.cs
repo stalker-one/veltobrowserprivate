@@ -17,6 +17,13 @@ public sealed class VeltoInternalStatePayload
     public bool HttpsOnlyEnabled { get; init; }
     public int ZoomPercent { get; init; } = 100;
     public string CustomProxyAddress { get; init; } = "";
+    public string CurrentVersion { get; init; } = VeltoUpdaterService.GetCurrentVersionLabel();
+    public bool PcInstalled { get; init; }
+    public bool RunningFromInstallDir { get; init; }
+    public string InstalledExePath { get; init; } = VeltoPcInstaller.InstalledExePath;
+    public bool ShowUpdateModal { get; init; }
+    public bool IsCheckingUpdate { get; init; }
+    public UpdateDownloadSnapshot UpdateDownload { get; init; } = new("Idle", 0, 0, 0, null, null);
     public List<BookmarkEntry> Bookmarks { get; init; } = new();
     public List<HistoryEntry> History { get; init; } = new();
     public List<SavedPasswordEntry> Passwords { get; init; } = new();
@@ -719,6 +726,7 @@ public static class InternalPagesRenderer
 <div id="app"></div>
 <div id="toast"></div>
 <div id="modal-root" class="modal-backdrop"></div>
+<div id="update-modal" class="modal-backdrop"></div>
 
 <script>
 (() => {
@@ -734,6 +742,7 @@ public static class InternalPagesRenderer
   const send = (type, payload = {}) => {
     window.chrome.webview.postMessage(JSON.stringify({ type, ...payload }));
   };
+  window.send = send;
 
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
@@ -742,7 +751,7 @@ public static class InternalPagesRenderer
     el.textContent = msg;
     el.classList.add("show");
     clearTimeout(window.__toastT);
-    window.__toastT = setTimeout(() => el.classList.remove("show"), 2400);
+    window.__toastT = setTimeout(() => el.classList.remove("show"), 2600);
   };
 
   const copyText = async (txt, label) => {
@@ -761,10 +770,11 @@ public static class InternalPagesRenderer
         </linearGradient>
       </defs>
       ${badge}
-      <circle cx="32" cy="32" r="20" stroke="url(#vg)" stroke-width="5.2" stroke-dasharray="11 3.6"/>
+      <circle cx="32" cy="32" r="20" stroke="url(#vg)" stroke-width="5.2" stroke-linecap="round"/>
       <polygon points="43.5,20.5 27.5,27.5 36.5,36.5" fill="url(#vg)"/>
-      <polygon points="20.5,43.5 27.5,27.5 36.5,36.5" fill="#1D4ED8" fill-opacity="0.55"/>
-      <line x1="24" y1="40" x2="40" y2="24" stroke="#FFFFFF" stroke-width="2.6" stroke-linecap="round"/>
+      <polygon points="20.5,43.5 27.5,27.5 36.5,36.5" fill="#06D6F2" fill-opacity="0.45"/>
+      <line x1="24" y1="40" x2="40" y2="24" stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round"/>
+      <circle cx="32" cy="32" r="2.6" fill="#FFFFFF"/>
     </svg>`;
   };
 
@@ -783,19 +793,71 @@ public static class InternalPagesRenderer
       plus: `<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>`,
       eye: `<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8Z"/><circle cx="12" cy="12" r="3"/>`,
       copy: `<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>`,
-      trash: `<polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>`
+      trash: `<polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>`,
+      update: `<path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/>`,
+      desktop: `<rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/>`
     };
     return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${map[name] || ""}</svg>`;
   };
 
+  // Exact match to Android SpeedDialBrandIcon (real SVGs + Chrome Store check before Google + live domain favicon fallback)
   const brandBadge = (title, url) => {
+    let host = "";
+    try {
+      host = new URL(url).hostname.toLowerCase().replace(/^www\./, "").replace(/^m\./, "");
+    } catch {
+      host = "";
+    }
     const u = (url || "").toLowerCase();
-    if (u.includes("google.com")) return `<div style="width:42px;height:42px;border-radius:12px;background:#fff;border:1px solid #e2e8f0;display:flex;align-items:center;justify-content:center;font-weight:900;font-size:20px;color:#4285F4">G</div>`;
-    if (u.includes("youtube.com")) return `<div style="width:42px;height:42px;border-radius:12px;background:#ff0000;display:flex;align-items:center;justify-content:center;color:#fff;font-size:17px">▶</div>`;
-    if (u.includes("github.com")) return `<div style="width:42px;height:42px;border-radius:12px;background:#161b22;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:800;font-size:17px">GH</div>`;
-    if (u.includes("chromewebstore")) return `<div style="width:42px;height:42px;border-radius:12px;background:linear-gradient(135deg,#2563eb,#10b981);display:flex;align-items:center;justify-content:center;color:#fff">${iconSvg("ext", 20, "#fff")}</div>`;
-    const ch = esc((title || "V").trim().slice(0, 1).toUpperCase());
-    return `<div style="width:42px;height:42px;border-radius:12px;background:linear-gradient(135deg,rgba(37,99,235,0.18),rgba(6,182,212,0.18));color:var(--accent);display:flex;align-items:center;justify-content:center;font-weight:800;font-size:17px">${ch}</div>`;
+
+    if (host.includes("chromewebstore") || u.includes("chrome.google.com/webstore")) {
+      return `<div style="width:44px;height:44px;border-radius:14px;background:linear-gradient(135deg,#2563eb,#10b981);display:flex;align-items:center;justify-content:center;color:#fff;box-shadow:0 4px 12px rgba(37,99,235,0.28)">${iconSvg("ext", 22, "#fff")}</div>`;
+    }
+    if (host === "google.com" || host.endsWith(".google.com")) {
+      return `<div style="width:44px;height:44px;border-radius:14px;background:#fff;border:1px solid #e2e8f0;display:flex;align-items:center;justify-content:center">
+        <svg width="24" height="24" viewBox="0 0 24 24">
+          <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"/>
+          <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z"/>
+          <path fill="#FBBC05" d="M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.98-3.09z"/>
+          <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"/>
+        </svg>
+      </div>`;
+    }
+    if (host === "youtube.com" || host.endsWith(".youtube.com") || host === "youtu.be") {
+      return `<div style="width:44px;height:44px;border-radius:14px;background:#FF0000;display:flex;align-items:center;justify-content:center">
+        <svg width="22" height="22" viewBox="0 0 24 24"><polygon points="7,4 20,12 7,20" fill="#FFFFFF"/></svg>
+      </div>`;
+    }
+    if (host === "github.com" || host.endsWith(".github.com")) {
+      return `<div style="width:44px;height:44px;border-radius:14px;background:#161B22;border:1px solid rgba(255,255,255,0.12);display:flex;align-items:center;justify-content:center">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="#FFFFFF"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.57.11.78-.25.78-.55v-2.17c-3.2.7-3.87-1.36-3.87-1.36-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.25.45-2.28 1.19-3.08-.12-.29-.52-1.46.11-3.04 0 0 .97-.31 3.17 1.18a10.9 10.9 0 0 1 5.78 0c2.2-1.49 3.16-1.18 3.16-1.18.63 1.58.23 2.75.11 3.04.74.8 1.19 1.83 1.19 3.08 0 4.41-2.69 5.39-5.25 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.79.55A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5z"/></svg>
+      </div>`;
+    }
+    if (host.includes("wikipedia.org")) {
+      return `<div style="width:44px;height:44px;border-radius:14px;background:#F8FAFC;border:1px solid #CBD5E1;display:flex;align-items:center;justify-content:center;font-family:Georgia,serif;font-weight:800;font-size:22px;color:#0F172A">W</div>`;
+    }
+    if (host.includes("reddit.com")) {
+      return `<div style="width:44px;height:44px;border-radius:14px;background:#FF4500;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:900;font-size:20px">r/</div>`;
+    }
+    if (host.includes("stackoverflow.com")) {
+      return `<div style="width:44px;height:44px;border-radius:14px;background:#2B2D30;display:flex;align-items:center;justify-content:center;color:#F48024;font-weight:900;font-size:18px">SO</div>`;
+    }
+    if (host === "x.com" || host === "twitter.com") {
+      return `<div style="width:44px;height:44px;border-radius:14px;background:#090D16;border:1px solid rgba(255,255,255,0.14);display:flex;align-items:center;justify-content:center;color:#fff;font-weight:800;font-size:21px">𝕏</div>`;
+    }
+    if (host.includes("instagram.com")) {
+      return `<div style="width:44px;height:44px;border-radius:14px;background:linear-gradient(135deg,#F58529,#DD2A7B,#8134AF);display:flex;align-items:center;justify-content:center;color:#fff;font-weight:800;font-size:18px">IG</div>`;
+    }
+
+    const ch = esc((title || host || "V").trim().slice(0, 2).toUpperCase());
+    if (host) {
+      const fav = `https://www.google.com/s2/favicons?domain=${encodeURIComponent(host)}&sz=128`;
+      return `<div style="width:44px;height:44px;border-radius:14px;background:linear-gradient(135deg,rgba(37,99,235,0.16),rgba(6,182,212,0.16));border:1px solid rgba(59,130,246,0.28);display:flex;align-items:center;justify-content:center;overflow:hidden">
+        <img src="${fav}" width="26" height="26" style="border-radius:6px;object-fit:contain" onerror="this.style.display='none';this.nextElementSibling.style.display='block'" />
+        <span style="display:none;font-weight:800;font-size:16px;color:var(--accent)">${ch}</span>
+      </div>`;
+    }
+    return `<div style="width:44px;height:44px;border-radius:14px;background:linear-gradient(135deg,rgba(37,99,235,0.18),rgba(6,182,212,0.18));color:var(--accent);display:flex;align-items:center;justify-content:center;font-weight:800;font-size:16px">${ch}</div>`;
   };
 
   const strengthOf = (pw) => {
@@ -1330,20 +1392,115 @@ public static class InternalPagesRenderer
 
         <div class="card">
           <div style="display:flex;align-items:center;gap:12px">
+            <div class="quick-icon">${iconSvg("desktop", 20, "var(--accent)")}</div>
+            <div>
+              <div style="font-weight:800;font-size:15.5px">Windows PC Installation</div>
+              <div style="font-size:12px;color:var(--muted)">${state.pcInstalled ? "Installed in Windows AppData & Start Menu" : "Running portable — install to pin on Desktop & Apps"}</div>
+            </div>
+          </div>
+          <div style="font-size:12.5px;color:var(--muted);word-break:break-all">${esc(state.installedExePath)}</div>
+          <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:auto">
+            <button class="${state.pcInstalled ? "btn-soft" : "btn-primary"}" onclick="send('velto_pc_install')">${state.pcInstalled ? "Refresh Shortcuts & Repair Install" : "Install Velto-Browser on PC"}</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div style="display:flex;align-items:center;gap:12px">
             ${veltoBrandSvg(44, true)}
             <div>
-              <div style="font-weight:800;font-size:15.5px">Velto-Browser Desktop</div>
+              <div style="font-weight:800;font-size:15.5px">Velto-Browser Desktop v${esc(state.currentVersion)}</div>
               <div style="font-size:12px;color:var(--muted)">Repo: stalker-one/veltobrowserprivate · WebView2 Chromium</div>
             </div>
           </div>
-          <div style="font-size:13px;color:var(--muted)">${r ? esc(r.message) : "Check GitHub Releases for the latest Windows .exe & Android .apk builds."}</div>
+          <div style="font-size:13px;color:var(--muted)">${r ? esc(r.message) : "Check for updates and download directly inside this window."}</div>
           <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:auto">
-            <button class="btn-primary" onclick="send('velto_check_update')">Check GitHub Releases</button>
-            ${r && r.exeUrl ? `<button class="btn-soft" onclick="window.__nav('${esc(r.exeUrl)}')">Download ${esc(r.tagName)} .EXE</button>` : ""}
+            <button class="btn-primary" onclick="send('velto_open_update_modal')">${iconSvg("update", 15, "#fff")} Check &amp; Update In-App</button>
           </div>
         </div>
       </div>
     `;
+  };
+
+  const renderUpdateModal = () => {
+    const um = document.getElementById("update-modal");
+    if (!um) return;
+    if (!state.showUpdateModal) {
+      um.classList.remove("open");
+      um.innerHTML = "";
+      return;
+    }
+
+    const r = state.releaseInfo;
+    const dl = state.updateDownload || { state: "Idle", downloadedBytes: 0, totalBytes: 0, speedMbps: 0, stagedExePath: null, errorMessage: null };
+    const dlMb = (dl.downloadedBytes / (1024 * 1024)).toFixed(1);
+    const totMb = dl.totalBytes > 0 ? (dl.totalBytes / (1024 * 1024)).toFixed(1) : (r && r.exeSizeBytes > 0 ? (r.exeSizeBytes / (1024 * 1024)).toFixed(1) : "?");
+    const pct = dl.state === "Ready" ? 100 : (dl.totalBytes > 0 ? Math.min(100, Math.round(dl.downloadedBytes * 100 / dl.totalBytes)) : 0);
+
+    let bodyHtml = "";
+    if (state.isCheckingUpdate) {
+      bodyHtml = `<div style="padding:18px 0;color:var(--accent);font-weight:600">Checking latest release v1.1.x from Velto release channel...</div>`;
+    } else if (!r) {
+      bodyHtml = `<div style="padding:12px 0;color:var(--muted)">Click Check Now to fetch release details cleanly inside Velto-Browser.</div>`;
+    } else if (!r.ok) {
+      bodyHtml = `<div class="pill bad" style="margin:8px 0">${esc(r.message)}</div>`;
+    } else {
+      const sizeStr = r.exeSizeBytes > 0 ? ` · ${(r.exeSizeBytes / (1024 * 1024)).toFixed(1)} MB` : "";
+      bodyHtml = `
+        <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px;flex-wrap:wrap">
+          <span class="pill ${r.isUpdateAvailable ? "accent" : "ok"}">${r.isUpdateAvailable ? "Update Ready: " + esc(r.tagName) : "Up to Date: " + esc(r.tagName)}</span>
+          <span style="font-size:12.5px;color:var(--muted)">Installed: v${esc(state.currentVersion)}${sizeStr}</span>
+        </div>
+        <div style="background:var(--card-soft);border:1px solid var(--border);border-radius:12px;padding:12px 14px;font-size:12.5px;line-height:1.5;color:var(--text);white-space:pre-line;max-height:160px;overflow-y:auto;margin-bottom:14px">${esc(r.releaseNotes || r.message)}</div>
+      `;
+
+      if (dl.state === "Downloading") {
+        bodyHtml += `
+          <div style="margin-bottom:14px">
+            <div style="display:flex;justify-content:space-between;font-size:12.5px;font-weight:600;margin-bottom:6px">
+              <span>Downloading inside Velto-Browser... ${pct}%</span>
+              <span>${dlMb} / ${totMb} MB · ${dl.speedMbps.toFixed(1)} MB/s</span>
+            </div>
+            <div class="prog-track"><div class="prog-fill" style="width:${pct}%"></div></div>
+          </div>
+        `;
+      } else if (dl.state === "Ready") {
+        bodyHtml += `
+          <div class="pill ok" style="margin-bottom:12px;padding:7px 12px;font-size:12.5px">Package downloaded (${dlMb} MB). Ready to install &amp; relaunch!</div>
+        `;
+      } else if (dl.state === "Failed" && dl.errorMessage) {
+        bodyHtml += `<div class="pill bad" style="margin-bottom:12px">${esc(dl.errorMessage)}</div>`;
+      }
+    }
+
+    let footerHtml = `<button class="btn-soft" onclick="send('velto_update_dismiss')">Close</button>`;
+    if (!state.isCheckingUpdate) {
+      if (dl.state === "Downloading") {
+        footerHtml += `<button class="btn-danger" onclick="send('velto_update_cancel')">Cancel Download</button>`;
+      } else if (dl.state === "Ready") {
+        footerHtml += `<button class="btn-primary" onclick="send('velto_update_apply')">Install Update &amp; Restart</button>`;
+      } else if (r && r.ok && r.exeUrl) {
+        footerHtml += `<button class="btn-soft" onclick="send('velto_open_update_modal')">Re-check</button>`;
+        footerHtml += `<button class="btn-primary" onclick="send('velto_update_download')">${r.isUpdateAvailable ? "Download Update (" + esc(r.tagName) + ")" : "Re-download & Install (" + esc(r.tagName) + ")"}</button>`;
+      } else {
+        footerHtml += `<button class="btn-primary" onclick="send('velto_open_update_modal')">Check Again</button>`;
+      }
+    }
+
+    um.innerHTML = `
+      <div class="modal-box">
+        <div style="display:flex;align-items:center;gap:12px;margin-bottom:14px">
+          ${veltoBrandSvg(44, true)}
+          <div>
+            <h3 style="margin:0;font-size:18px">Velto-Browser In-App Update</h3>
+            <div style="font-size:12px;color:var(--muted)">Downloads &amp; installs directly — stays inside Velto-Browser</div>
+          </div>
+        </div>
+        ${bodyHtml}
+        <div style="display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap">${footerHtml}</div>
+      </div>
+    `;
+    um.classList.add("open");
+    um.onclick = (e) => { if (e.target === um) send("velto_update_dismiss"); };
   };
 
   const render = () => {
@@ -1363,6 +1520,7 @@ public static class InternalPagesRenderer
       html = renderHubShell(body);
     }
     document.getElementById("app").innerHTML = html;
+    renderUpdateModal();
     if (state.route === "speedtest") {
       drawSpeedGauge(state.speedTest.gaugeMbps || 0, !!(state.darkMode || state.isIncognito));
     }
@@ -1495,6 +1653,14 @@ public static class InternalPagesRenderer
     if (speedTest) state.speedTest = speedTest;
     if (diagnostics) state.diagnostics = diagnostics;
     if (state.route === "speedtest") render();
+  };
+
+  window.veltoSyncUpdateModal = (showUpdateModal, isCheckingUpdate, releaseInfo, updateDownload) => {
+    state.showUpdateModal = showUpdateModal;
+    state.isCheckingUpdate = isCheckingUpdate;
+    if (releaseInfo !== undefined) state.releaseInfo = releaseInfo;
+    if (updateDownload) state.updateDownload = updateDownload;
+    renderUpdateModal();
   };
 
   render();

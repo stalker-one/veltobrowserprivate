@@ -285,8 +285,8 @@ public static class ExtensionsEngine
                     {
                         foreach (var j in jsArr.EnumerateArray())
                         {
-                            string path = (j.GetString() ?? "").TrimStart('/');
-                            string? code = files.FirstOrDefault(kv => kv.Key.Equals(path, StringComparison.OrdinalIgnoreCase)).Value;
+                            string path = (j.GetString() ?? "").TrimStart('.', '/');
+                            string? code = files.FirstOrDefault(kv => kv.Key.TrimStart('.', '/').Equals(path, StringComparison.OrdinalIgnoreCase)).Value;
                             if (!string.IsNullOrEmpty(code)) jsBundle.AppendLine(code);
                         }
                     }
@@ -294,8 +294,8 @@ public static class ExtensionsEngine
                     {
                         foreach (var c in cssArr.EnumerateArray())
                         {
-                            string path = (c.GetString() ?? "").TrimStart('/');
-                            string? css = files.FirstOrDefault(kv => kv.Key.Equals(path, StringComparison.OrdinalIgnoreCase)).Value;
+                            string path = (c.GetString() ?? "").TrimStart('.', '/');
+                            string? css = files.FirstOrDefault(kv => kv.Key.TrimStart('.', '/').Equals(path, StringComparison.OrdinalIgnoreCase)).Value;
                             if (!string.IsNullOrEmpty(css)) cssBundle.AppendLine(css);
                         }
                     }
@@ -366,7 +366,7 @@ public static class ExtensionsEngine
 
     private static int FindZipHeaderOffset(byte[] bytes)
     {
-        for (int i = 0; i <= Math.Min(bytes.Length - 4, 8192); i++)
+        for (int i = 0; i <= Math.Min(bytes.Length - 4, 65536); i++)
         {
             if (bytes[i] == 0x50 && bytes[i + 1] == 0x4B && bytes[i + 2] == 0x03 && bytes[i + 3] == 0x04)
                 return i;

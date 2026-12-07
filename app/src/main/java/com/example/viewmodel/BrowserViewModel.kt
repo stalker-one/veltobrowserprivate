@@ -10,6 +10,7 @@ import android.webkit.URLUtil
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.browser.ApkInstallResult
 import com.example.browser.ChromeExtensionImporter
 import com.example.browser.DownloadProgressSnapshot
 import com.example.browser.FastDownloadEngine
@@ -38,8 +39,13 @@ import com.example.model.SearchEngine
 import com.example.model.SpeedDialItem
 import com.example.model.ThemeStyle
 import com.example.model.UiCornerStyle
+import com.example.model.UpdateDownloadUiState
 import com.example.model.VeltoPage
 import com.google.firebase.firestore.FirebaseFirestore
+import java.io.File
+import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -81,6 +87,8 @@ data class BrowserUiState(
     val totalTrackersBlocked: Int = 0,
     val localApkInspection: LocalApkInspection? = null,
     val appUpdateState: AppUpdateState = AppUpdateState.Idle,
+    val showUpdateModal: Boolean = false,
+    val updateDownloadUiState: UpdateDownloadUiState = UpdateDownloadUiState.Idle,
     val showAiSheet: Boolean = false,
     val aiPromptLabel: String = "",
     val aiUiState: AiUiState = AiUiState.Idle,
@@ -169,6 +177,7 @@ class BrowserViewModel(
     private var aiJob: Job? = null
     private var onlineSearchJob: Job? = null
     private var updateCheckJob: Job? = null
+    private var modalUpdateJob: Job? = null
 
     private val _uiState = MutableStateFlow(
         BrowserUiState(
@@ -1151,13 +1160,196 @@ class BrowserViewModel(
 
     fun checkForAppUpdates(
         owner: String = LocalApkUpdater.DEFAULT_GITHUB_OWNER,
-        repo: String = LocalApkUpdater.DEFAULT_GITHUB_REPO
+        repo: String = LocalApkUpdater.DEFAULT_GITHUB_REPO,
+        autoShowModal: Boolean = true,
+        silentIfUpToDate: Boolean = false
     ) {
         updateCheckJob?.cancel()
-        _uiState.update { it.copy(appUpdateState = AppUpdateState.Checking) }
+        _uiState.update { state ->
+            state.copy(
+                appUpdateState = AppUpdateState.Checking,
+                showUpdateModal = if (!silentIfUpToDate && autoShowModal) true else state.showUpdateModal
+            )
+        }
         updateCheckJob = viewModelScope.launch {
             val result = LocalApkUpdater.checkGitHubReleaseUpdate(owner = owner, repo = repo)
-            _uiState.update { it.copy(appUpdateState = result) }
+            _uiState.update { state ->
+                val shouldShow = when {
+                    silentIfUpToDate -> result is AppUpdateState.Ready && result.info.isUpdateAvailable
+                    autoShowModal -> true
+                    else -> state.showUpdateModal
+                }
+                state.copy(
+                    appUpdateState = result,
+                    showUpdateModal = shouldShow
+                )
+            }
+        }
+    }
+
+    fun openUpdateModal() {
+        _uiState.update { it.copy(showUpdateModal = true) }
+        val current = _uiState.value.appUpdateState
+        if (current is AppUpdateState.Idle || current is AppUpdateState.Error) {
+            checkForAppUpdates(autoShowModal = true, silentIfUpToDate = false)
+        }
+    }
+
+    fun dismissUpdateModal() {
+        _uiState.update { it.copy(showUpdateModal = false) }
+    }
+
+    fun cancelUpdateModalDownload() {
+        modalUpdateJob?.cancel()
+        modalUpdateJob = null
+        _uiState.update { it.copy(updateDownloadUiState = UpdateDownloadUiState.Idle) }
+    }
+
+    fun startModalApkDownload(apkUrl: String, fileName: String) {
+        modalUpdateJob?.cancel()
+        val safeName = fileName.trim()
+            .replace(Regex("[\\\\/:*?\"<>|]"), "_")
+            .ifBlank { "Velto-Browser-Update.apk" }
+            .let { if (it.endsWith(".apk", ignoreCase = true)) it else "$it.apk" }
+
+        _uiState.update {
+            it.copy(
+                showUpdateModal = true,
+                updateDownloadUiState = UpdateDownloadUiState.Downloading(
+                    progress = 0f,
+                    downloadedMb = 0f,
+                    totalMb = 0f,
+                    speedLabel = "Connecting..."
+                )
+            )
+        }
+
+        modalUpdateJob = viewModelScope.launch(Dispatchers.IO) {
+            val stageDir = File(getApplication<Application>().cacheDir, "apk_update_stage").apply {
+                mkdirs()
+            }
+            val partFile = File(stageDir, "$safeName.part")
+            val finalFile = File(stageDir, safeName)
+            var conn: HttpURLConnection? = null
+            try {
+                var currentUrl = apkUrl
+                var redirects = 0
+                while (redirects < 6) {
+                    val candidate = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                        instanceFollowRedirects = false
+                        connectTimeout = 15_000
+                        readTimeout = 25_000
+                        setRequestProperty("User-Agent", "Velto-Browser-Updater/1.0")
+                    }
+                    val code = candidate.responseCode
+                    if (code in 300..399) {
+                        val loc = candidate.getHeaderField("Location")
+                        candidate.disconnect()
+                        if (loc.isNullOrBlank()) throw IllegalStateException("Redirect missing location.")
+                        currentUrl = URL(URL(currentUrl), loc).toString()
+                        redirects++
+                    } else {
+                        conn = candidate
+                        break
+                    }
+                }
+                val activeConn = conn ?: throw IllegalStateException("Too many redirects while fetching APK.")
+                val status = activeConn.responseCode
+                if (status !in 200..299) {
+                    throw IllegalStateException("Download returned HTTP $status.")
+                }
+
+                val totalBytes = activeConn.contentLengthLong
+                val totalMb = if (totalBytes > 0L) totalBytes / (1024f * 1024f) else 0f
+                var downloadedBytes = 0L
+                val startNs = System.nanoTime()
+                var lastEmitMs = 0L
+
+                if (partFile.exists()) partFile.delete()
+                activeConn.inputStream.use { input ->
+                    FileOutputStream(partFile).use { output ->
+                        val buffer = ByteArray(16 * 1024)
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read < 0) break
+                            output.write(buffer, 0, read)
+                            downloadedBytes += read
+                            val nowMs = System.currentTimeMillis()
+                            if (nowMs - lastEmitMs >= 160L) {
+                                lastEmitMs = nowMs
+                                val elapsedSec = ((System.nanoTime() - startNs) / 1_000_000_000.0).coerceAtLeast(0.15)
+                                val mbps = (downloadedBytes * 8.0) / (elapsedSec * 1_000_000.0)
+                                val dlMb = downloadedBytes / (1024f * 1024f)
+                                val prog = if (totalBytes > 0L) (downloadedBytes.toFloat() / totalBytes).coerceIn(0f, 1f) else 0f
+                                _uiState.update { state ->
+                                    state.copy(
+                                        updateDownloadUiState = UpdateDownloadUiState.Downloading(
+                                            progress = prog,
+                                            downloadedMb = dlMb,
+                                            totalMb = totalMb,
+                                            speedLabel = String.format(Locale.US, "%.1f Mbps", mbps)
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (finalFile.exists()) finalFile.delete()
+                if (!partFile.renameTo(finalFile)) {
+                    partFile.copyTo(finalFile, overwrite = true)
+                    partFile.delete()
+                }
+                if (!finalFile.exists() || finalFile.length() <= 0L) {
+                    throw IllegalStateException("Downloaded APK file is empty.")
+                }
+
+                _uiState.update { state ->
+                    state.copy(
+                        updateDownloadUiState = UpdateDownloadUiState.Ready(
+                            localPath = finalFile.absolutePath,
+                            fileName = safeName
+                        )
+                    )
+                }
+            } catch (e: CancellationException) {
+                partFile.delete()
+                throw e
+            } catch (e: Exception) {
+                partFile.delete()
+                _uiState.update { state ->
+                    state.copy(
+                        updateDownloadUiState = UpdateDownloadUiState.Error(
+                            e.localizedMessage ?: "Failed to download update inside Velto-Browser."
+                        )
+                    )
+                }
+            } finally {
+                conn?.disconnect()
+            }
+        }
+    }
+
+    fun installModalApk() {
+        val ready = _uiState.value.updateDownloadUiState as? UpdateDownloadUiState.Ready ?: return
+        when (val result = fastDownloader.installApk(ready.localPath, ready.fileName)) {
+            is ApkInstallResult.Launched -> {
+                showToast("Opening Android installer for ${ready.fileName}")
+            }
+            is ApkInstallResult.NeedsUnknownSourcesPermission -> {
+                showToast("Allow \"Install unknown apps\" for Velto-Browser, then tap Install Update again")
+            }
+            is ApkInstallResult.FileMissing -> {
+                _uiState.update {
+                    it.copy(updateDownloadUiState = UpdateDownloadUiState.Error("Update package missing. Tap Download Update again."))
+                }
+            }
+            is ApkInstallResult.Error -> {
+                _uiState.update {
+                    it.copy(updateDownloadUiState = UpdateDownloadUiState.Error(result.message))
+                }
+            }
         }
     }
 
@@ -1167,7 +1359,7 @@ class BrowserViewModel(
             fileName = fileName.ifBlank { "Velto-Browser-Update.apk" },
             mimeType = "application/vnd.android.package-archive"
         )
-        showToast("Downloading $fileName to Downloads. Tap notification or Install from Downloads once complete.")
+        showToast("Downloading $fileName to Downloads.")
     }
 
     fun inspectLocalApk(uri: Uri) {

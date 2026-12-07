@@ -39,7 +39,8 @@ public enum VeltoIconKind
     Print,
     Restore,
     Bookmark,
-    BrandCompass
+    BrandCompass,
+    BrandCompassPlain
 }
 
 public sealed class VeltoThemePalette
@@ -332,11 +333,16 @@ public static class VeltoVectorIcons
         }
     }
 
-    public static void Draw(Graphics g, VeltoIconKind kind, RectangleF b, Color color, float strokeWidth = 1.7f)
+    public static void Draw(Graphics g, VeltoIconKind kind, RectangleF b, Color color, float strokeWidth = 1.85f)
     {
         if (kind == VeltoIconKind.BrandCompass)
         {
             DrawBrandCompass(g, b, isIncognito: false, withLauncherBadge: true);
+            return;
+        }
+        if (kind == VeltoIconKind.BrandCompassPlain)
+        {
+            DrawBrandCompass(g, b, isIncognito: false, withLauncherBadge: false);
             return;
         }
 
@@ -492,13 +498,28 @@ public static class VeltoVectorIcons
                 break;
 
             case VeltoIconKind.Extension:
-                using (var puzzle = VeltoGeometry.RoundedRect(new RectangleF(b.X + w * 0.20f, b.Y + h * 0.28f, w * 0.54f, h * 0.54f), 2.5f))
-                {
-                    g.DrawPath(pen, puzzle);
-                }
-                g.DrawArc(pen, b.X + w * 0.37f, b.Y + h * 0.14f, w * 0.20f, h * 0.18f, 180, 180);
-                g.DrawArc(pen, b.X + w * 0.70f, b.Y + h * 0.45f, w * 0.16f, h * 0.20f, -90, 180);
+            {
+                // Clean unified puzzle-piece outline with top & right connectors
+                float x0 = b.X + w * 0.16f;
+                float x1 = b.X + w * 0.72f;
+                float y0 = b.Y + h * 0.28f;
+                float y1 = b.Y + h * 0.84f;
+                float r = w * 0.08f;
+                using var path = new GraphicsPath();
+                path.AddLine(x0, y0 + r, x0, y1 - r);
+                path.AddLine(x0, y1, x1, y1);
+                path.AddLine(x1, y1, x1, b.Y + h * 0.65f);
+                path.AddArc(x1 - w * 0.02f, b.Y + h * 0.45f, w * 0.18f, h * 0.20f, 90, -180);
+                path.AddLine(x1, b.Y + h * 0.45f, x1, y0);
+                path.AddLine(x1, y0, b.X + w * 0.54f, y0);
+                path.AddArc(b.X + w * 0.34f, b.Y + h * 0.12f, w * 0.20f, h * 0.18f, 0, -180);
+                path.AddLine(b.X + w * 0.34f, y0, x0, y0);
+                path.CloseFigure();
+                using var fillPuzzle = new SolidBrush(Color.FromArgb(24, color));
+                g.FillPath(fillPuzzle, path);
+                g.DrawPath(pen, path);
                 break;
+            }
 
             case VeltoIconKind.SpeedTest:
                 g.DrawArc(pen, b.X + w * 0.15f, b.Y + h * 0.20f, w * 0.70f, h * 0.70f, 190, 160);
@@ -549,9 +570,16 @@ public static class VeltoVectorIcons
                 break;
 
             case VeltoIconKind.Moon:
-                g.DrawArc(pen, b.X + w * 0.22f, b.Y + h * 0.18f, w * 0.56f, h * 0.56f, 45, 220);
-                g.DrawArc(pen, b.X + w * 0.36f, b.Y + h * 0.20f, w * 0.44f, h * 0.44f, 65, 175);
+            {
+                using var moonPath = new GraphicsPath();
+                moonPath.AddArc(b.X + w * 0.18f, b.Y + h * 0.16f, w * 0.64f, h * 0.64f, 65, 215);
+                moonPath.AddArc(b.X + w * 0.38f, b.Y + h * 0.14f, w * 0.48f, h * 0.48f, 235, -155);
+                moonPath.CloseFigure();
+                using var moonFill = new SolidBrush(Color.FromArgb(28, color));
+                g.FillPath(moonFill, moonPath);
+                g.DrawPath(pen, moonPath);
                 break;
+            }
 
             case VeltoIconKind.Incognito:
                 g.DrawLine(pen, b.X + w * 0.14f, b.Y + h * 0.48f, b.X + w * 0.86f, b.Y + h * 0.48f);
@@ -685,7 +713,7 @@ public sealed class VeltoIconButton : Control
     public Color? PillColor { get; set; }
     public Color? BadgeDotColor { get; set; }
     public string? PillText { get; set; }
-    public int IconSize { get; set; } = 16;
+    public int IconSize { get; set; } = 17;
 
     public VeltoIconButton()
     {
@@ -765,7 +793,7 @@ public sealed class VeltoIconButton : Control
         {
             float iconLeft = (Width - IconSize) / 2f;
             float iconTop = (Height - IconSize) / 2f;
-            VeltoVectorIcons.Draw(e.Graphics, IconKind, new RectangleF(iconLeft, iconTop, IconSize, IconSize), fg);
+            VeltoVectorIcons.Draw(e.Graphics, IconKind, new RectangleF(iconLeft, iconTop, IconSize, IconSize), fg, 1.9f);
         }
         else
         {

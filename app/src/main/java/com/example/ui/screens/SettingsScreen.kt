@@ -36,7 +36,6 @@ import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FolderOpen
-import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Remove
@@ -106,8 +105,8 @@ fun SettingsScreen(
     onToggleHttpsOnly: () -> Unit,
     onSelectSearchEngine: (SearchEngine) -> Unit,
     onCheckForUpdates: () -> Unit,
+    onOpenUpdateModal: () -> Unit,
     onDownloadUpdateApk: (url: String, fileName: String) -> Unit,
-    onOpenReleasePage: (String) -> Unit,
     onInspectLocalApk: (Uri) -> Unit,
     onOpenDeviceDownloads: () -> Unit,
     onOpenAuth: () -> Unit,
@@ -558,23 +557,23 @@ fun SettingsScreen(
                                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                             if (info.apkDownloadUrl != null) {
                                                 Button(
-                                                    onClick = { onDownloadUpdateApk(info.apkDownloadUrl, info.apkFileName) },
+                                                    onClick = onOpenUpdateModal,
                                                     shape = MaterialTheme.shapes.small,
                                                     modifier = Modifier.weight(1f).testTag("settings_download_update_button")
                                                 ) {
-                                                    Icon(Icons.Filled.CloudDownload, null, modifier = Modifier.size(17.dp))
+                                                    Icon(Icons.Filled.SystemUpdate, null, modifier = Modifier.size(17.dp))
                                                     Spacer(Modifier.width(6.dp))
-                                                    Text(if (info.isUpdateAvailable) "Download APK" else "Re-download APK")
+                                                    Text(if (info.isUpdateAvailable) "Install In-App" else "Open Updater")
                                                 }
                                             }
                                             OutlinedButton(
-                                                onClick = { onOpenReleasePage(info.releaseHtmlUrl) },
+                                                onClick = onOpenUpdateModal,
                                                 shape = MaterialTheme.shapes.small,
-                                                modifier = Modifier.weight(1f).testTag("settings_open_release_button")
+                                                modifier = Modifier.weight(1f).testTag("settings_open_update_modal_button")
                                             ) {
-                                                Icon(Icons.Filled.OpenInBrowser, null, modifier = Modifier.size(17.dp))
+                                                Icon(Icons.Filled.CloudDownload, null, modifier = Modifier.size(17.dp))
                                                 Spacer(Modifier.width(6.dp))
-                                                Text("Open Release")
+                                                Text("Update Modal")
                                             }
                                         }
 
@@ -623,12 +622,13 @@ fun SettingsScreen(
                                         }
                                         Spacer(Modifier.height(8.dp))
                                         OutlinedButton(
-                                            onClick = { onOpenReleasePage(updateState.fallbackReleasesUrl) },
-                                            shape = MaterialTheme.shapes.small
+                                            onClick = onCheckForUpdates,
+                                            shape = MaterialTheme.shapes.small,
+                                            modifier = Modifier.testTag("settings_retry_update_check_button")
                                         ) {
-                                            Icon(Icons.Filled.OpenInBrowser, null, modifier = Modifier.size(16.dp))
+                                            Icon(Icons.Filled.Refresh, null, modifier = Modifier.size(16.dp))
                                             Spacer(Modifier.width(6.dp))
-                                            Text("Open GitHub Releases in Browser")
+                                            Text("Retry Check In-App")
                                         }
                                     }
                                 }

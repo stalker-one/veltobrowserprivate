@@ -16,7 +16,12 @@ public enum SearchEngineKind
 
 public sealed class BrowserSettingsData
 {
-    public bool DarkMode { get; set; } = false;
+    public bool DarkMode { get; set; } = true;
+    public string ThemeId { get; set; } = "aurora";
+    public string CustomWallpaperFile { get; set; } = "";
+    public int WallpaperBlurPx { get; set; } = 0;
+    public int WallpaperDimPercent { get; set; } = 32;
+    public string AccentPreset { get; set; } = "auto";
     public bool ShowBookmarksBar { get; set; } = true;
     public bool AdBlockerEnabled { get; set; } = true;
     public bool YouTubeAdBlockEnabled { get; set; } = true;
@@ -102,6 +107,39 @@ public static class VeltoStorage
             );
             Directory.CreateDirectory(dir);
             return dir;
+        }
+    }
+
+    public static string ThemesDirectory
+    {
+        get
+        {
+            string dir = Path.Combine(AppDataDirectory, "Themes");
+            Directory.CreateDirectory(dir);
+            return dir;
+        }
+    }
+
+    public static List<string> ListUploadedWallpapers()
+    {
+        try
+        {
+            return Directory.EnumerateFiles(ThemesDirectory)
+                .Where(f =>
+                {
+                    string ext = Path.GetExtension(f).ToLowerInvariant();
+                    return ext is ".jpg" or ".jpeg" or ".png" or ".webp" or ".bmp";
+                })
+                .OrderByDescending(File.GetLastWriteTimeUtc)
+                .Select(Path.GetFileName)
+                .Where(n => !string.IsNullOrEmpty(n))
+                .Cast<string>()
+                .Take(12)
+                .ToList();
+        }
+        catch
+        {
+            return new List<string>();
         }
     }
 

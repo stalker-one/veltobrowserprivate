@@ -77,9 +77,12 @@ public sealed class MainBrowserForm : Form
     // Top chrome controls
     private readonly BufferedContainerPanel _tabStripRow = new() { Dock = DockStyle.Top, Height = 44 };
     private readonly VeltoChromeTabStrip _tabStrip = new() { Dock = DockStyle.Fill };
-    private readonly FlowLayoutPanel _tabRightActions = new() { Dock = DockStyle.Right, Width = 84, Padding = new Padding(4, 7, 10, 5), WrapContents = false };
+    private readonly FlowLayoutPanel _tabRightActions = new() { Dock = DockStyle.Right, Width = 118, Padding = new Padding(4, 7, 10, 5), WrapContents = false };
     private readonly VeltoIconButton _incognitoQuickBtn = new() { IconKind = VeltoIconKind.Incognito, Size = new Size(32, 30), IconSize = 16 };
+    private readonly VeltoIconButton _paletteQuickBtn = new() { IconKind = VeltoIconKind.Palette, Size = new Size(32, 30), IconSize = 16 };
     private readonly VeltoIconButton _themeQuickBtn = new() { IconKind = VeltoIconKind.Moon, Size = new Size(32, 30), IconSize = 16 };
+
+    private readonly System.Windows.Forms.Timer _telemetryTimer = new() { Interval = 2500 };
 
     private readonly BufferedContainerPanel _toolbarRow = new() { Dock = DockStyle.Top, Height = 50, Padding = new Padding(12, 7, 12, 7) };
     private readonly VeltoLoadingBar _loadingBar = new();
@@ -120,7 +123,7 @@ public sealed class MainBrowserForm : Form
         _downloads = VeltoStorage.LoadDownloads();
         _extensions = VeltoStorage.LoadExtensions();
         _passwords = PasswordVaultManager.LoadPasswords();
-        _palette = VeltoThemePalette.For(_settings.DarkMode);
+        _palette = VeltoThemePalette.For(_settings.DarkMode, false, _settings.ThemeId, _settings.AccentPreset);
 
         // Pre-warm WebView2 environment before form finishes showing for faster launch
         _envPrewarmTask = EnsureEnvironmentCoreAsync();
@@ -130,7 +133,7 @@ public sealed class MainBrowserForm : Form
         Font = new Font("Segoe UI", 9.5f);
         Text = "Velto-Browser";
         Icon = VeltoThemePalette.LoadAppIcon();
-        Size = new Size(1320, 840);
+        Size = new Size(1340, 860);
         MinimumSize = new Size(640, 480);
         StartPosition = FormStartPosition.CenterScreen;
         KeyPreview = true;
@@ -139,10 +142,15 @@ public sealed class MainBrowserForm : Form
         ApplyThemePalette();
         RebuildBookmarksBar();
 
+        _telemetryTimer.Tick += async (_, _) => await PushTelemetryToStartTabsAsync();
+        _telemetryTimer.Start();
+
         Resize += (_, _) => UpdateResponsiveToolbarVisibility();
         KeyDown += OnFormKeyDown;
         FormClosed += (_, _) =>
         {
+            _telemetryTimer.Stop();
+            _telemetryTimer.Dispose();
             _speedTestCts?.Cancel();
             _updateDownloadCts?.Cancel();
         };
@@ -159,11 +167,13 @@ public sealed class MainBrowserForm : Form
     {
         // 1. Tab Strip Row
         _tabRightActions.Controls.Add(_incognitoQuickBtn);
+        _tabRightActions.Controls.Add(_paletteQuickBtn);
         _tabRightActions.Controls.Add(_themeQuickBtn);
         _tabStripRow.Controls.Add(_tabStrip);
         _tabStripRow.Controls.Add(_tabRightActions);
 
         _toolTip.SetToolTip(_incognitoQuickBtn, "New Incognito Tab (Ctrl+Shift+N)");
+        _toolTip.SetToolTip(_paletteQuickBtn, "Theme Studio & Upload PC Wallpaper");
         _toolTip.SetToolTip(_themeQuickBtn, "Toggle Light / Dark Theme");
         _toolTip.SetToolTip(_backBtn, "Back");
         _toolTip.SetToolTip(_fwdBtn, "Forward");
@@ -318,6 +328,7 @@ public sealed class MainBrowserForm : Form
         _tabStrip.TabCloseRequested += CloseTabById;
         _tabStrip.NewTabRequested += async () => await CreateTabAsync("velto://start");
         _incognitoQuickBtn.Click += async (_, _) => await CreateTabAsync("velto://incognito", incognito: true);
+        _paletteQuickBtn.Click += async (_, _) => await OpenThemeStudioAsync();
         _themeQuickBtn.Click += (_, _) => ToggleDarkMode();
 
         _backBtn.Click += async (_, _) => await GoBackActiveTabAsync();
@@ -357,11 +368,32 @@ public sealed class MainBrowserForm : Form
 
     private void ToggleDarkMode()
     {
-        _settings.DarkMode = !_settings.DarkMode;
+        bool goingLight = _settings.DarkMode;
+        _settings.DarkMode = !goingLight;
+        if (goingLight && _settings.ThemeId != "custom")
+        {
+            _settings.ThemeId = "daylight";
+        }
+        else if (!goingLight && (_settings.ThemeId == "daylight" || string.IsNullOrWhiteSpace(_settings.ThemeId)))
+        {
+            _settings.ThemeId = "aurora";
+        }
         VeltoStorage.SaveSettings(_settings);
         ApplyThemePalette();
         RebuildBookmarksBar();
         _ = PushStateToOpenInternalTabsAsync();
+    }
+
+    private async Task OpenThemeStudioAsync()
+    {
+        if (_activeTab != null && _activeTab.Initialized && _activeTab.WebView.CoreWebView2 != null &&
+            (_activeTab.CurrentUrl.StartsWith("velto://start", StringComparison.OrdinalIgnoreCase) ||
+             _activeTab.CurrentUrl.StartsWith("velto://incognito", StringComparison.OrdinalIgnoreCase)))
+        {
+            await _activeTab.WebView.CoreWebView2.ExecuteScriptAsync("if(window.__openThemeStudio) window.__openThemeStudio();");
+            return;
+        }
+        await OpenOrFocusInternalTabAsync("velto://settings");
     }
 
     private void UpdateResponsiveToolbarVisibility()
@@ -615,6 +647,80 @@ public sealed class MainBrowserForm : Form
             case "velto_toggle_theme":
                 ToggleDarkMode();
                 break;
+
+            case "velto_theme_select":
+            {
+                string themeId = GetStr(root, "themeId", "aurora").Trim().ToLowerInvariant();
+                _settings.ThemeId = themeId;
+                _settings.DarkMode = themeId != "daylight";
+                VeltoStorage.SaveSettings(_settings);
+                ApplyThemePalette();
+                RebuildBookmarksBar();
+                await PushStateToOpenInternalTabsAsync();
+                break;
+            }
+            case "velto_theme_upload_image":
+            {
+                using var ofd = new OpenFileDialog
+                {
+                    Title = "Choose Background Image for Velto Theme",
+                    Filter = "Image Files (*.png;*.jpg;*.jpeg;*.webp;*.bmp)|*.png;*.jpg;*.jpeg;*.webp;*.bmp|All Files (*.*)|*.*"
+                };
+                if (ofd.ShowDialog(this) == DialogResult.OK)
+                {
+                    var (ok, savedFile, err) = VeltoWallpaperManager.SaveUploadedWallpaper(ofd.FileName);
+                    if (ok)
+                    {
+                        _settings.CustomWallpaperFile = savedFile;
+                        _settings.ThemeId = "custom";
+                        _settings.DarkMode = true;
+                        VeltoStorage.SaveSettings(_settings);
+                        ApplyThemePalette();
+                        RebuildBookmarksBar();
+                        await PushStateToOpenInternalTabsAsync();
+                        await ShowWebToastAsync(tab, "Custom theme image uploaded & applied!");
+                    }
+                    else
+                    {
+                        await ShowWebToastAsync(tab, "Could not load image: " + err);
+                    }
+                }
+                break;
+            }
+            case "velto_theme_pick_wallpaper":
+            {
+                string fileName = GetStr(root, "fileName");
+                if (!string.IsNullOrWhiteSpace(fileName))
+                {
+                    _settings.CustomWallpaperFile = fileName;
+                    _settings.ThemeId = "custom";
+                    _settings.DarkMode = true;
+                    VeltoStorage.SaveSettings(_settings);
+                    ApplyThemePalette();
+                    RebuildBookmarksBar();
+                    await PushStateToOpenInternalTabsAsync();
+                    await ShowWebToastAsync(tab, "Wallpaper applied");
+                }
+                break;
+            }
+            case "velto_theme_delete_wallpaper":
+            {
+                string fileName = GetStr(root, "fileName");
+                VeltoWallpaperManager.DeleteWallpaper(fileName);
+                if (string.Equals(_settings.CustomWallpaperFile, fileName, StringComparison.OrdinalIgnoreCase))
+                {
+                    _settings.CustomWallpaperFile = VeltoStorage.ListUploadedWallpapers().FirstOrDefault() ?? "";
+                    if (string.IsNullOrEmpty(_settings.CustomWallpaperFile) && _settings.ThemeId == "custom")
+                    {
+                        _settings.ThemeId = "aurora";
+                    }
+                    VeltoStorage.SaveSettings(_settings);
+                    ApplyThemePalette();
+                    RebuildBookmarksBar();
+                }
+                await PushStateToOpenInternalTabsAsync();
+                break;
+            }
 
             case "velto_bm_add":
             {
@@ -911,7 +1017,27 @@ public sealed class MainBrowserForm : Form
                     {
                         case "darkMode":
                             _settings.DarkMode = vEl.GetBoolean();
+                            if (!_settings.DarkMode && _settings.ThemeId != "custom") _settings.ThemeId = "daylight";
+                            else if (_settings.DarkMode && _settings.ThemeId == "daylight") _settings.ThemeId = "aurora";
                             ApplyThemePalette();
+                            RebuildBookmarksBar();
+                            break;
+                        case "themeId":
+                            _settings.ThemeId = (vEl.GetString() ?? "aurora").Trim().ToLowerInvariant();
+                            if (_settings.ThemeId == "daylight") _settings.DarkMode = false;
+                            else if (_settings.ThemeId != "custom") _settings.DarkMode = true;
+                            ApplyThemePalette();
+                            RebuildBookmarksBar();
+                            break;
+                        case "accentPreset":
+                            _settings.AccentPreset = (vEl.GetString() ?? "auto").Trim().ToLowerInvariant();
+                            ApplyThemePalette();
+                            break;
+                        case "wallpaperBlurPx":
+                            _settings.WallpaperBlurPx = Math.Clamp(vEl.GetInt32(), 0, 24);
+                            break;
+                        case "wallpaperDimPercent":
+                            _settings.WallpaperDimPercent = Math.Clamp(vEl.GetInt32(), 10, 85);
                             break;
                         case "showBookmarksBar":
                             _settings.ShowBookmarksBar = vEl.GetBoolean();
@@ -1093,6 +1219,14 @@ public sealed class MainBrowserForm : Form
         Route = route,
         DarkMode = _settings.DarkMode,
         IsIncognito = incognito,
+        ThemeId = _settings.ThemeId,
+        CustomWallpaperFile = _settings.CustomWallpaperFile,
+        CustomWallpaperDataUri = VeltoWallpaperManager.GetWallpaperDataUri(_settings.CustomWallpaperFile),
+        UploadedWallpapers = VeltoStorage.ListUploadedWallpapers(),
+        WallpaperBlurPx = _settings.WallpaperBlurPx,
+        WallpaperDimPercent = _settings.WallpaperDimPercent,
+        AccentPreset = _settings.AccentPreset,
+        PcTelemetry = VeltoPcTelemetry.GetSnapshot(),
         SearchEngine = _settings.SearchEngine.ToString(),
         ShowBookmarksBar = _settings.ShowBookmarksBar,
         AdBlockerEnabled = _settings.AdBlockerEnabled,
@@ -1116,6 +1250,27 @@ public sealed class MainBrowserForm : Form
         SpeedTest = _speedTest,
         ReleaseInfo = _releaseInfo
     };
+
+    private async Task PushTelemetryToStartTabsAsync()
+    {
+        if (IsDisposed || _activeTab == null || !_activeTab.Initialized || _activeTab.WebView.CoreWebView2 == null) return;
+        string url = _activeTab.CurrentUrl;
+        if (!url.StartsWith("velto://start", StringComparison.OrdinalIgnoreCase) &&
+            !url.StartsWith("velto://incognito", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+        try
+        {
+            var snap = VeltoPcTelemetry.GetSnapshot();
+            string json = InternalPagesRenderer.SerializeForScript(snap);
+            await _activeTab.WebView.CoreWebView2.ExecuteScriptAsync($"if(window.veltoUpdateTelemetry) window.veltoUpdateTelemetry({json});");
+        }
+        catch
+        {
+            // Ignore transient navigation state safely
+        }
+    }
 
     private async Task PushStateToTabAsync(BrowserTabSession tab)
     {
@@ -1450,26 +1605,41 @@ public sealed class MainBrowserForm : Form
     {
         _bookmarksBar.Visible = _settings.ShowBookmarksBar && _bookmarks.Count > 0;
         _bookmarksBar.Controls.Clear();
+        var prefixLbl = new Label
+        {
+            Text = "Bookmarks:",
+            AutoSize = true,
+            Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
+            ForeColor = _palette.TextMuted,
+            Padding = new Padding(0, 5, 6, 0),
+            BackColor = Color.Transparent
+        };
+        _bookmarksBar.Controls.Add(prefixLbl);
+
         foreach (var bm in _bookmarks.Take(14))
         {
             var captured = bm;
+            var iconBmp = VeltoPcTelemetry.CreateBookmarkBrandIcon(captured.Title, captured.Url);
             var btn = new Button
             {
-                Text = captured.Title.Length > 20 ? captured.Title[..20] + "…" : captured.Title,
+                Text = " " + (captured.Title.Length > 20 ? captured.Title[..20] + "…" : captured.Title),
+                Image = iconBmp,
+                ImageAlign = ContentAlignment.MiddleLeft,
+                TextImageRelation = TextImageRelation.ImageBeforeText,
                 AutoSize = true,
                 FlatStyle = FlatStyle.Flat,
                 Height = 25,
                 Font = new Font("Segoe UI", 8.5f, FontStyle.Regular),
                 BackColor = _palette.ToolbarBg,
-                ForeColor = _palette.TextMuted,
+                ForeColor = _palette.TextPrimary,
                 Cursor = Cursors.Hand,
                 Margin = new Padding(0, 0, 6, 0),
-                Padding = new Padding(9, 0, 9, 0)
+                Padding = new Padding(7, 0, 9, 0)
             };
             btn.FlatAppearance.BorderSize = 0;
             btn.FlatAppearance.MouseOverBackColor = _palette.HoverOverlay;
-            btn.MouseEnter += (_, _) => btn.ForeColor = _palette.TextPrimary;
-            btn.MouseLeave += (_, _) => btn.ForeColor = _palette.TextMuted;
+            btn.MouseEnter += (_, _) => btn.ForeColor = _palette.Accent;
+            btn.MouseLeave += (_, _) => btn.ForeColor = _palette.TextPrimary;
             btn.Click += async (_, _) =>
             {
                 if (_activeTab != null) await NavigateTabAsync(_activeTab, captured.Url);
@@ -1533,6 +1703,7 @@ public sealed class MainBrowserForm : Form
             ? $"Install Update ({_releaseInfo.TagName}) In-App"
             : "Check for Updates In-App";
         menu.Items.Add(VeltoMenuFactory.Item(updateLabel, VeltoIconKind.Reload, _palette, async (_, _) => await OpenAndCheckUpdateModalAsync()));
+        menu.Items.Add(VeltoMenuFactory.Item("Theme Studio & Upload Wallpaper", VeltoIconKind.Palette, _palette, async (_, _) => await OpenThemeStudioAsync()));
         menu.Items.Add(VeltoMenuFactory.Item("Settings & PC Install", VeltoIconKind.Settings, _palette, async (_, _) => await OpenOrFocusInternalTabAsync("velto://settings")));
         menu.Show(_menuBtn, new Point(_menuBtn.Width - 260, _menuBtn.Height + 4));
     }
@@ -1555,7 +1726,7 @@ public sealed class MainBrowserForm : Form
     private void ApplyThemePalette()
     {
         bool incognito = _activeTab?.IsIncognito == true;
-        _palette = VeltoThemePalette.For(_settings.DarkMode, incognito);
+        _palette = VeltoThemePalette.For(_settings.DarkMode, incognito, _settings.ThemeId, _settings.AccentPreset);
 
         BackColor = _palette.WindowBg;
         ForeColor = _palette.TextPrimary;
@@ -1578,9 +1749,11 @@ public sealed class MainBrowserForm : Form
         _omnibox.ForeColor = _palette.TextPrimary;
         _omniboxPill.Invalidate();
 
-        _themeQuickBtn.IconKind = _settings.DarkMode ? VeltoIconKind.Sun : VeltoIconKind.Moon;
+        _themeQuickBtn.IconKind = _palette.IsDark ? VeltoIconKind.Sun : VeltoIconKind.Moon;
         _themeQuickBtn.IconColor = _palette.TextPrimary;
         _themeQuickBtn.HoverColor = _palette.HoverOverlay;
+        _paletteQuickBtn.IconColor = _palette.Accent;
+        _paletteQuickBtn.HoverColor = _palette.HoverOverlay;
         _incognitoQuickBtn.IconColor = incognito ? _palette.Accent : _palette.TextPrimary;
         _incognitoQuickBtn.HoverColor = _palette.HoverOverlay;
 

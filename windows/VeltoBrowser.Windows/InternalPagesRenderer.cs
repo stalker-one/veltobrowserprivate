@@ -10,6 +10,14 @@ public sealed class VeltoInternalStatePayload
     public string Route { get; init; } = "start";
     public bool DarkMode { get; init; }
     public bool IsIncognito { get; init; }
+    public string ThemeId { get; init; } = "aurora";
+    public string CustomWallpaperFile { get; init; } = "";
+    public string CustomWallpaperDataUri { get; init; } = "";
+    public List<string> UploadedWallpapers { get; init; } = new();
+    public int WallpaperBlurPx { get; init; }
+    public int WallpaperDimPercent { get; init; } = 32;
+    public string AccentPreset { get; init; } = "auto";
+    public PcTelemetrySnapshot PcTelemetry { get; init; } = VeltoPcTelemetry.GetSnapshot();
     public string SearchEngine { get; init; } = "Google";
     public bool ShowBookmarksBar { get; init; }
     public bool AdBlockerEnabled { get; init; }
@@ -94,71 +102,117 @@ public static class InternalPagesRenderer
 <title>Velto-Browser</title>
 <style>
   :root {
-    --bg: #f4f7fb;
-    --bg-elevated: #ffffff;
-    --sidebar: rgba(255,255,255,0.88);
-    --card: rgba(255,255,255,0.92);
-    --card-soft: #eef3f9;
-    --border: rgba(15,23,42,0.09);
-    --border-strong: rgba(37,99,235,0.28);
+    --bg: #eef4fc;
+    --bg-elevated: rgba(255,255,255,0.92);
+    --sidebar: rgba(255,255,255,0.80);
+    --card: rgba(255,255,255,0.72);
+    --card-soft: rgba(235,242,252,0.82);
+    --border: rgba(15,23,42,0.10);
+    --border-strong: rgba(37,99,235,0.34);
     --text: #0f172a;
-    --muted: #5f6e84;
+    --muted: #4b5d78;
     --accent: #2563eb;
     --cyan: #06b6d4;
+    --glow2: #6366f1;
     --emerald: #059669;
     --amber: #d97706;
     --rose: #e11d48;
-    --shadow: 0 12px 32px rgba(15,23,42,0.06), 0 1px 2px rgba(15,23,42,0.04);
-    --shadow-hover: 0 18px 40px rgba(37,99,235,0.12), 0 4px 12px rgba(15,23,42,0.06);
+    --shadow: 0 12px 32px rgba(15,23,42,0.08), 0 1px 2px rgba(15,23,42,0.04);
+    --shadow-hover: 0 18px 40px rgba(37,99,235,0.16), 0 4px 12px rgba(15,23,42,0.08);
     --inset-highlight: inset 0 1px 0 rgba(255,255,255,0.85);
-    --glow:
-      radial-gradient(ellipse 80% 50% at 50% -10%, rgba(37,99,235,0.12), transparent 65%),
-      radial-gradient(ellipse 55% 40% at 85% 15%, rgba(6,182,212,0.09), transparent 60%);
+    --theme-scene:
+      radial-gradient(ellipse 85% 58% at 15% 15%, rgba(56,189,248,0.28), transparent 60%),
+      radial-gradient(ellipse 75% 52% at 85% 22%, rgba(99,102,241,0.22), transparent 62%),
+      radial-gradient(ellipse 90% 48% at 50% 95%, rgba(186,230,253,0.45), transparent 60%),
+      linear-gradient(155deg, #f3f7ff 0%, #e4eefb 50%, #edf4ff 100%);
   }
   body.dark {
-    --bg: #080d17;
-    --bg-elevated: #0f1728;
-    --sidebar: rgba(13,19,34,0.92);
-    --card: rgba(20,29,48,0.86);
-    --card-soft: rgba(30,43,70,0.72);
-    --border: rgba(148,163,184,0.14);
-    --border-strong: rgba(59,130,246,0.42);
-    --text: #f3f6fc;
-    --muted: #93a3ba;
-    --accent: #3b82f6;
+    --bg: #080b16;
+    --bg-elevated: rgba(17,22,40,0.92);
+    --sidebar: rgba(11,15,29,0.72);
+    --card: rgba(25,30,56,0.48);
+    --card-soft: rgba(36,44,78,0.58);
+    --border: rgba(255,255,255,0.14);
+    --border-strong: rgba(217,70,239,0.52);
+    --text: #f8faff;
+    --muted: #c1cbe2;
+    --accent: #d946ef;
     --cyan: #06d6f2;
+    --glow2: #8b5cf6;
     --emerald: #34d399;
     --amber: #fbbf24;
     --rose: #fb7185;
-    --shadow: 0 14px 36px rgba(0,0,0,0.38), 0 1px 0 rgba(255,255,255,0.04);
-    --shadow-hover: 0 20px 44px rgba(0,0,0,0.52), 0 0 0 1px rgba(59,130,246,0.28);
-    --inset-highlight: inset 0 1px 0 rgba(255,255,255,0.05);
-    --glow:
-      radial-gradient(ellipse 75% 48% at 50% -12%, rgba(59,130,246,0.18), transparent 62%),
-      radial-gradient(ellipse 50% 38% at 86% 18%, rgba(6,214,242,0.11), transparent 58%),
-      radial-gradient(ellipse 45% 35% at 15% 82%, rgba(37,99,235,0.07), transparent 55%);
+    --shadow: 0 14px 36px rgba(0,0,0,0.42), 0 1px 0 rgba(255,255,255,0.08);
+    --shadow-hover: 0 22px 46px rgba(0,0,0,0.58), 0 0 22px rgba(217,70,239,0.26);
+    --inset-highlight: inset 0 1px 0 rgba(255,255,255,0.16);
+    --theme-scene:
+      radial-gradient(ellipse 68% 54% at 18% 18%, rgba(56,189,248,0.34), transparent 58%),
+      radial-gradient(ellipse 62% 55% at 78% 24%, rgba(217,70,239,0.46), transparent 56%),
+      radial-gradient(ellipse 70% 50% at 48% 82%, rgba(139,92,246,0.40), transparent 62%),
+      radial-gradient(ellipse 55% 45% at 88% 78%, rgba(6,214,242,0.30), transparent 58%),
+      linear-gradient(148deg, #0d122b 0%, #1d1444 42%, #131c3f 75%, #090d1e 100%);
+  }
+  body.theme-obsidian {
+    --accent: #3b82f6;
+    --cyan: #06d6f2;
+    --glow2: #6366f1;
+    --border-strong: rgba(59,130,246,0.52);
+    --theme-scene:
+      radial-gradient(ellipse 75% 50% at 50% -10%, rgba(59,130,246,0.30), transparent 62%),
+      radial-gradient(ellipse 52% 40% at 85% 22%, rgba(6,214,242,0.22), transparent 58%),
+      radial-gradient(ellipse 50% 40% at 15% 85%, rgba(99,102,241,0.18), transparent 58%),
+      linear-gradient(150deg, #070b14 0%, #0d162a 55%, #080d18 100%);
+  }
+  body.theme-cyberpunk {
+    --accent: #f43f5e;
+    --cyan: #f59e0b;
+    --glow2: #a855f7;
+    --border-strong: rgba(244,63,94,0.52);
+    --theme-scene:
+      radial-gradient(ellipse 68% 52% at 22% 20%, rgba(244,63,94,0.38), transparent 58%),
+      radial-gradient(ellipse 64% 48% at 82% 28%, rgba(245,158,11,0.28), transparent 56%),
+      radial-gradient(ellipse 70% 50% at 50% 88%, rgba(168,85,247,0.34), transparent 60%),
+      linear-gradient(155deg, #13081f 0%, #240c2b 50%, #100818 100%);
+  }
+  body.theme-emerald {
+    --accent: #10b981;
+    --cyan: #06d6f2;
+    --glow2: #34d399;
+    --border-strong: rgba(16,185,129,0.52);
+    --theme-scene:
+      radial-gradient(ellipse 70% 52% at 20% 20%, rgba(16,185,129,0.36), transparent 58%),
+      radial-gradient(ellipse 62% 48% at 78% 26%, rgba(6,214,242,0.30), transparent 56%),
+      radial-gradient(ellipse 68% 50% at 50% 88%, rgba(5,150,105,0.28), transparent 60%),
+      linear-gradient(150deg, #05110f 0%, #0b2220 52%, #061210 100%);
+  }
+  body.theme-crimson {
+    --accent: #ef4444;
+    --cyan: #a855f7;
+    --glow2: #fb7185;
+    --border-strong: rgba(239,68,68,0.52);
+    --theme-scene:
+      radial-gradient(ellipse 68% 50% at 24% 20%, rgba(239,68,68,0.36), transparent 58%),
+      radial-gradient(ellipse 62% 48% at 80% 30%, rgba(168,85,247,0.32), transparent 58%),
+      radial-gradient(ellipse 70% 50% at 50% 88%, rgba(225,29,72,0.22), transparent 60%),
+      linear-gradient(152deg, #12090e 0%, #230f18 50%, #0e080d 100%);
   }
   body.incognito {
     --bg: #0b0816;
-    --bg-elevated: #140f26;
-    --sidebar: rgba(17,12,33,0.94);
-    --card: rgba(25,19,46,0.88);
-    --card-soft: rgba(38,29,68,0.75);
-    --border: rgba(168,85,247,0.22);
-    --border-strong: rgba(168,85,247,0.48);
+    --bg-elevated: rgba(20,15,38,0.94);
+    --sidebar: rgba(17,12,33,0.88);
+    --card: rgba(28,21,54,0.62);
+    --card-soft: rgba(42,32,78,0.68);
+    --border: rgba(168,85,247,0.26);
+    --border-strong: rgba(168,85,247,0.56);
     --text: #f5f3ff;
-    --muted: #aba0cc;
+    --muted: #b5a9d6;
     --accent: #a855f7;
     --cyan: #818cf8;
-    --emerald: #34d399;
-    --amber: #fbbf24;
-    --rose: #fb7185;
-    --shadow: 0 14px 36px rgba(0,0,0,0.45);
-    --shadow-hover: 0 20px 44px rgba(88,28,135,0.32);
-    --inset-highlight: inset 0 1px 0 rgba(255,255,255,0.06);
-    --glow:
-      radial-gradient(ellipse 80% 50% at 50% -10%, rgba(168,85,247,0.22), transparent 64%),
-      radial-gradient(ellipse 50% 35% at 85% 20%, rgba(99,102,241,0.14), transparent 60%);
+    --glow2: #d946ef;
+    --theme-scene:
+      radial-gradient(ellipse 80% 52% at 50% -10%, rgba(168,85,247,0.34), transparent 64%),
+      radial-gradient(ellipse 55% 40% at 85% 22%, rgba(99,102,241,0.22), transparent 60%),
+      linear-gradient(155deg, #0b0816 0%, #170f2e 55%, #090612 100%);
   }
 
   * { box-sizing: border-box; }
@@ -168,13 +222,45 @@ public static class InternalPagesRenderer
     min-height: 100vh;
     font-family: 'Segoe UI Variable Display', 'Segoe UI Variable', 'Segoe UI', system-ui, -apple-system, sans-serif;
     background: var(--bg);
-    background-image: var(--glow);
-    background-attachment: fixed;
     color: var(--text);
     -webkit-font-smoothing: antialiased;
     font-variant-numeric: tabular-nums;
+    overflow-x: hidden;
   }
   button, input, textarea, select { font-family: inherit; }
+
+  /* FIXED AMBIENT WALLPAPER & PROCEDURAL CLOUDS BACKDROP */
+  .theme-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    background: var(--theme-scene);
+    pointer-events: none;
+    overflow: hidden;
+  }
+  .theme-photo {
+    position: absolute;
+    inset: -24px;
+    width: calc(100% + 48px);
+    height: calc(100% + 48px);
+    object-fit: cover;
+    pointer-events: none;
+    transition: opacity .25s ease;
+  }
+  .theme-aurora-svg {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    opacity: 0.92;
+    pointer-events: none;
+  }
+  .theme-veil {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+  }
+  #app { position: relative; z-index: 1; }
 
   /* SHARED BUTTONS & CONTROLS */
   .btn-primary {
@@ -229,13 +315,50 @@ public static class InternalPagesRenderer
   }
   .btn-danger:hover { background: rgba(225,29,72,0.18); border-color: rgba(225,29,72,0.48); }
 
-  /* START PAGE */
+  /* START SHELL WITH LEFT QUICK RAIL */
+  .start-shell {
+    min-height: 100vh;
+    display: flex;
+  }
+  .left-rail {
+    width: 52px;
+    flex-shrink: 0;
+    background: var(--sidebar);
+    backdrop-filter: blur(22px);
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 14px 6px;
+    gap: 8px;
+    position: sticky;
+    top: 0;
+    height: 100vh;
+  }
+  .rail-btn {
+    width: 36px;
+    height: 36px;
+    border-radius: 10px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--muted);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: background .15s, color .15s, border-color .15s, transform .15s;
+  }
+  .rail-btn:hover { background: var(--card-soft); color: var(--text); border-color: var(--border); transform: translateY(-1px); }
+  .rail-divider { width: 22px; height: 1px; background: var(--border); margin: 4px 0; }
+
   .start-page {
+    flex: 1;
+    min-width: 0;
     min-height: 100vh;
     display: flex;
     flex-direction: column;
     justify-content: space-between;
-    padding: 20px 32px 26px;
+    padding: 18px 34px 18px;
   }
   .start-topbar {
     display: flex;
@@ -389,20 +512,20 @@ public static class InternalPagesRenderer
     background: var(--card-soft);
   }
 
-  /* QUICK WORKSPACE DOCK */
   .quick-tools {
     display: grid;
     grid-template-columns: repeat(6, minmax(0, 1fr));
-    gap: 10px;
+    gap: 11px;
     width: 100%;
-    margin-top: 24px;
+    margin-top: 22px;
   }
   .quick-card {
     border: 1px solid var(--border);
     background: var(--card);
+    backdrop-filter: blur(22px);
     color: var(--text);
     border-radius: 16px;
-    padding: 13px 10px 12px;
+    padding: 15px 10px 13px;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -424,13 +547,15 @@ public static class InternalPagesRenderer
     background: var(--card-soft);
   }
 
-  /* SPEED DIAL GRID */
+  /* SPEED DIAL BAR + LIVE TELEMETRY CHIPS */
   .section-bar {
     width: 100%;
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    margin-top: 30px;
+    gap: 10px;
+    margin-top: 24px;
     margin-bottom: 12px;
   }
   .section-title {
@@ -440,15 +565,38 @@ public static class InternalPagesRenderer
     text-transform: uppercase;
     letter-spacing: 0.08em;
   }
+  .telemetry-strip {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+  .tele-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 700;
+    background: var(--card);
+    backdrop-filter: blur(18px);
+    border: 1px solid var(--border);
+    color: var(--text);
+    box-shadow: var(--inset-highlight);
+  }
+  .tele-chip.ok { border-color: rgba(52,211,153,0.38); color: var(--emerald); }
+
   .dial-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(126px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));
     gap: 12px;
     width: 100%;
   }
   .dial-tile {
     position: relative;
     background: var(--card);
+    backdrop-filter: blur(22px);
     border: 1px solid var(--border);
     border-radius: 18px;
     padding: 17px 12px 14px;
@@ -465,12 +613,81 @@ public static class InternalPagesRenderer
   .dial-tile:hover { transform: translateY(-3px); border-color: var(--border-strong); box-shadow: var(--shadow-hover); }
   .dial-tile.add-tile {
     border-style: dashed;
-    background: transparent;
-    box-shadow: none;
+    background: var(--card);
+    opacity: 0.88;
     justify-content: center;
-    color: var(--muted);
+    color: var(--text);
   }
-  .dial-tile.add-tile:hover { border-color: var(--accent); color: var(--accent); background: var(--card); }
+  .dial-tile.add-tile:hover { border-color: var(--accent); opacity: 1; }
+
+  /* THEME PRESET SWATCH CARDS */
+  .theme-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
+    gap: 10px;
+    margin: 12px 0 16px;
+  }
+  .theme-option {
+    position: relative;
+    border-radius: 14px;
+    border: 1.5px solid var(--border);
+    background: var(--card-soft);
+    padding: 8px;
+    cursor: pointer;
+    text-align: left;
+    color: var(--text);
+    transition: border-color .15s, transform .15s;
+  }
+  .theme-option:hover { border-color: var(--accent); transform: translateY(-1px); }
+  .theme-option.active { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(217,70,239,0.24); }
+  .theme-preview {
+    height: 62px;
+    border-radius: 9px;
+    margin-bottom: 7px;
+    position: relative;
+    overflow: hidden;
+    border: 1px solid rgba(255,255,255,0.14);
+  }
+  .theme-swatch-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 6px;
+  }
+  .accent-dot {
+    width: 28px;
+    height: 28px;
+    border-radius: 999px;
+    border: 2px solid transparent;
+    cursor: pointer;
+    transition: transform .14s, border-color .14s;
+  }
+  .accent-dot:hover { transform: scale(1.1); }
+  .accent-dot.active { border-color: #fff; box-shadow: 0 0 0 2px var(--accent); }
+  .thumb-item {
+    position: relative;
+    width: 86px;
+    height: 54px;
+    border-radius: 10px;
+    overflow: hidden;
+    border: 2px solid var(--border);
+    cursor: pointer;
+  }
+  .thumb-item.active { border-color: var(--accent); }
+  .thumb-item img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .thumb-del {
+    position: absolute;
+    top: 2px;
+    right: 2px;
+    width: 18px;
+    height: 18px;
+    border-radius: 999px;
+    border: none;
+    background: rgba(0,0,0,0.72);
+    color: #fff;
+    font-size: 10px;
+    cursor: pointer;
+  }
   .dial-del {
     position: absolute;
     top: 7px;
@@ -519,6 +736,7 @@ public static class InternalPagesRenderer
     font-size: 12px;
     color: var(--muted);
   }
+  .start-footer span { display: inline-flex; align-items: center; gap: 6px; }
 
   /* HUB SHELL FOR MANAGEMENT PAGES */
   .hub-shell {
@@ -894,6 +1112,10 @@ public static class InternalPagesRenderer
     .main-pane { padding: 22px 18px 40px; }
     .speed-hero { grid-template-columns: 1fr; }
   }
+  @media (max-width: 720px) {
+    .left-rail { display: none; }
+    .start-page { padding: 16px 18px 18px; }
+  }
   @media (max-width: 560px) {
     .quick-tools { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .kbd-hint { display: none; }
@@ -901,6 +1123,7 @@ public static class InternalPagesRenderer
 </style>
 </head>
 <body>
+<div id="theme-backdrop" class="theme-backdrop"></div>
 <div id="app"></div>
 <div id="toast"></div>
 <div id="modal-root" class="modal-backdrop"></div>
@@ -974,7 +1197,10 @@ public static class InternalPagesRenderer
       update: `<path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/>`,
       desktop: `<rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/>`,
       sun: `<circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>`,
-      moon: `<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>`
+      moon: `<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>`,
+      palette: `<circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2Z"/>`,
+      upload: `<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/>`,
+      cpu: `<rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M15 2v2"/><path d="M15 20v2"/><path d="M2 15h2"/><path d="M20 15h2"/><path d="M9 2v2"/><path d="M9 20v2"/><path d="M2 9h2"/><path d="M20 9h2"/>`
     };
     return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${map[name] || ""}</svg>`;
   };
@@ -1055,9 +1281,106 @@ public static class InternalPagesRenderer
     return "Good evening";
   };
 
+  const THEME_PRESETS = [
+    { id: "aurora", name: "Aurora Nebula", sub: "Violet & cyan clouds", grad: "linear-gradient(135deg,#0f1636,#6d28d9 48%,#06b6d4)", dark: true },
+    { id: "obsidian", name: "Obsidian Night", sub: "Deep sapphire", grad: "linear-gradient(135deg,#070b14,#1e3a8a 52%,#06b6d4)", dark: true },
+    { id: "cyberpunk", name: "Cyber Sunset", sub: "Crimson & gold", grad: "linear-gradient(135deg,#13081f,#be123c 50%,#f59e0b)", dark: true },
+    { id: "emerald", name: "Emerald Aurora", sub: "Pine & northern lights", grad: "linear-gradient(135deg,#05110f,#059669 52%,#06d6f2)", dark: true },
+    { id: "crimson", name: "Crimson Eclipse", sub: "Ruby & violet dusk", grad: "linear-gradient(135deg,#12090e,#dc2626 50%,#7c3aed)", dark: true },
+    { id: "daylight", name: "Daylight Glass", sub: "Clean luminous sky", grad: "linear-gradient(135deg,#f3f7ff,#bfdbfe 52%,#67e8f9)", dark: false }
+  ];
+
+  const ACCENT_PRESETS = [
+    { id: "auto", label: "Theme Auto", c1: "var(--accent)", c2: "var(--cyan)" },
+    { id: "aurora", label: "Aurora Pink", c1: "#d946ef", c2: "#06d6f2" },
+    { id: "blue", label: "Electric Blue", c1: "#3b82f6", c2: "#06d6f2" },
+    { id: "emerald", label: "Emerald Teal", c1: "#10b981", c2: "#06d6f2" },
+    { id: "rose", label: "Cyber Rose", c1: "#f43f5e", c2: "#a855f7" },
+    { id: "amber", label: "Solar Gold", c1: "#f59e0b", c2: "#f43f5e" },
+    { id: "violet", label: "Royal Violet", c1: "#8b5cf6", c2: "#38bdf8" }
+  ];
+
+  const ACCENT_MAP = {
+    aurora: ["#d946ef", "#06d6f2"],
+    blue: ["#3b82f6", "#06d6f2"],
+    emerald: ["#10b981", "#06d6f2"],
+    rose: ["#f43f5e", "#a855f7"],
+    amber: ["#f59e0b", "#f43f5e"],
+    violet: ["#8b5cf6", "#38bdf8"]
+  };
+
+  const renderBackdropLayer = () => {
+    const bd = document.getElementById("theme-backdrop");
+    if (!bd) return;
+    const isCustomPhoto = state.themeId === "custom" && !!state.customWallpaperDataUri && !state.isIncognito;
+    const blur = Math.max(0, Math.min(24, state.wallpaperBlurPx || 0));
+    const dim = Math.max(10, Math.min(85, state.wallpaperDimPercent ?? 32)) / 100;
+
+    if (isCustomPhoto) {
+      bd.innerHTML = `
+        <img class="theme-photo" src="${state.customWallpaperDataUri}" style="filter:blur(${blur}px) saturate(1.1)" alt="" />
+        <div class="theme-veil" style="background:linear-gradient(180deg, rgba(6,9,18,${(dim * 0.88).toFixed(2)}) 0%, rgba(8,10,20,${Math.min(0.88, dim + 0.14).toFixed(2)}) 100%)"></div>
+      `;
+      return;
+    }
+
+    const showStars = !!(state.darkMode || state.isIncognito || state.themeId !== "daylight");
+    bd.innerHTML = `
+      <svg class="theme-aurora-svg" viewBox="0 0 1440 900" preserveAspectRatio="xMidYMid slice">
+        <defs>
+          <radialGradient id="cloudL" cx="25%" cy="35%" r="55%">
+            <stop offset="0%" stop-color="var(--cyan)" stop-opacity="${showStars ? "0.35" : "0.24"}"/>
+            <stop offset="100%" stop-color="var(--cyan)" stop-opacity="0"/>
+          </radialGradient>
+          <radialGradient id="cloudR" cx="72%" cy="32%" r="52%">
+            <stop offset="0%" stop-color="var(--accent)" stop-opacity="${showStars ? "0.44" : "0.20"}"/>
+            <stop offset="100%" stop-color="var(--accent)" stop-opacity="0"/>
+          </radialGradient>
+          <linearGradient id="ribbon" x1="0%" y1="100%" x2="100%" y2="0%">
+            <stop offset="0%" stop-color="var(--cyan)" stop-opacity="0.22"/>
+            <stop offset="50%" stop-color="var(--accent)" stop-opacity="0.34"/>
+            <stop offset="100%" stop-color="var(--glow2)" stop-opacity="0.20"/>
+          </linearGradient>
+        </defs>
+        <rect width="1440" height="900" fill="url(#cloudL)"/>
+        <rect width="1440" height="900" fill="url(#cloudR)"/>
+        <path d="M-80,690 C240,460 520,210 880,290 C1160,350 1320,110 1560,180 L1560,920 L-80,920 Z" fill="url(#ribbon)"/>
+        <ellipse cx="220" cy="830" rx="420" ry="180" fill="rgba(255,255,255,${showStars ? "0.06" : "0.45"})"/>
+        <ellipse cx="1220" cy="840" rx="460" ry="200" fill="rgba(255,255,255,${showStars ? "0.06" : "0.45"})"/>
+        <ellipse cx="720" cy="880" rx="520" ry="160" fill="rgba(255,255,255,${showStars ? "0.05" : "0.42"})"/>
+        ${showStars ? `
+          <circle cx="190" cy="140" r="1.8" fill="#fff" opacity="0.65"/>
+          <circle cx="420" cy="95" r="1.4" fill="#fff" opacity="0.5"/>
+          <circle cx="670" cy="180" r="2.1" fill="#fff" opacity="0.6"/>
+          <circle cx="960" cy="110" r="1.6" fill="#fff" opacity="0.7"/>
+          <circle cx="1180" cy="175" r="2.2" fill="#fff" opacity="0.55"/>
+          <circle cx="1310" cy="80" r="1.5" fill="#fff" opacity="0.6"/>
+          <circle cx="310" cy="390" r="1.5" fill="#fff" opacity="0.4"/>
+          <circle cx="1120" cy="420" r="1.8" fill="#fff" opacity="0.45"/>
+        ` : ""}
+      </svg>
+    `;
+  };
+
   const applyBodyClass = () => {
-    document.body.classList.toggle("dark", !!(state.darkMode || state.isIncognito));
+    const tid = (state.themeId || "aurora").toLowerCase();
+    const isLightTheme = tid === "daylight" || (!state.darkMode && tid === "custom" && !state.customWallpaperDataUri);
+    const useDark = state.isIncognito || (!isLightTheme && (state.darkMode || tid !== "daylight"));
+    document.body.classList.toggle("dark", useDark);
     document.body.classList.toggle("incognito", !!state.isIncognito);
+    ["aurora", "obsidian", "cyberpunk", "emerald", "crimson", "daylight", "custom"].forEach(k => {
+      document.body.classList.toggle("theme-" + k, tid === k && !state.isIncognito);
+    });
+
+    const preset = ACCENT_MAP[(state.accentPreset || "auto").toLowerCase()];
+    if (preset && !state.isIncognito) {
+      document.body.style.setProperty("--accent", preset[0]);
+      document.body.style.setProperty("--cyan", preset[1]);
+    } else {
+      document.body.style.removeProperty("--accent");
+      document.body.style.removeProperty("--cyan");
+    }
+    renderBackdropLayer();
   };
 
   const closeModal = () => {
@@ -1073,9 +1396,23 @@ public static class InternalPagesRenderer
     m.onclick = (e) => { if (e.target === m) closeModal(); };
   };
 
+  const renderTelemetryStrip = (t) => {
+    const pt = t || state.pcTelemetry || { cpuPercent: 8, ramUsedGb: 4.1, ramTotalGb: 16, batteryPercent: 100, hasBattery: false, isCharging: true, isOnline: true, localTimeLabel: "" };
+    const batChip = pt.hasBattery ? `<span class="tele-chip">🔋 ${pt.batteryPercent}%${pt.isCharging ? " ⚡" : ""}</span>` : `<span class="tele-chip">⚡ AC Power</span>`;
+    return `
+      <span class="tele-chip ok">${iconSvg("shield", 12, "currentColor")} ${state.adBlockerEnabled ? "Shield Active" : "Shield Paused"}</span>
+      <span class="tele-chip">${iconSvg("key", 12, "currentColor")} Vault Active</span>
+      <span class="tele-chip">${iconSvg("cpu", 12, "currentColor")} CPU ${pt.cpuPercent}%</span>
+      <span class="tele-chip">RAM ${Number(pt.ramUsedGb || 0).toFixed(1)} GB</span>
+      ${batChip}
+      <span class="tele-chip ${pt.isOnline ? "ok" : ""}">● ${pt.isOnline ? "Online" : "Offline"} · ${esc(pt.localTimeLabel || "")}</span>
+    `;
+  };
+
   const renderStartPage = () => {
     const activeExt = state.extensions.filter(e => e.enabled).length;
     const hasUpdate = !!(state.releaseInfo && state.releaseInfo.isUpdateAvailable);
+    const activeThemeObj = THEME_PRESETS.find(t => t.id === state.themeId) || { name: state.themeId === "custom" ? "Custom Image" : "Aurora Nebula" };
 
     const dialHtml = state.bookmarks.slice(0, 11).map(b => `
       <div class="dial-tile" onclick="window.__nav('${esc(b.url)}')">
@@ -1087,102 +1424,126 @@ public static class InternalPagesRenderer
     `).join("");
 
     return `
-      <div class="start-page">
-        <div class="start-topbar">
-          <div class="greet-pill">
-            <span style="width:8px;height:8px;border-radius:50%;background:${state.isIncognito ? "var(--accent)" : "var(--emerald)"}"></span>
-            <span>${state.isIncognito ? "Private Incognito Session" : greetingText() + " · Velto Desktop"}</span>
-          </div>
-          <div class="top-actions">
-            <button class="top-chip ${state.pcInstalled ? "ok" : "alert"}" onclick="${state.pcInstalled ? "window.__nav('velto://settings')" : "send('velto_pc_install')"}">
-              ${iconSvg("desktop", 14, "currentColor")}
-              <span>${state.pcInstalled ? "Installed on PC" : "Install on PC"}</span>
-            </button>
-            <button class="top-chip ${hasUpdate ? "alert" : ""}" onclick="send('velto_open_update_modal')">
-              ${iconSvg("update", 14, "currentColor")}
-              <span>${hasUpdate ? "Update " + esc(state.releaseInfo.tagName) : "v" + esc(state.currentVersion)}</span>
-            </button>
-            <button class="top-chip" onclick="send('velto_toggle_theme')" title="Switch Light / Dark Theme">
-              ${iconSvg(state.darkMode ? "sun" : "moon", 14, "currentColor")}
-            </button>
-          </div>
-        </div>
+      <div class="start-shell">
+        <aside class="left-rail" aria-label="Quick browser tools">
+          <button class="rail-btn" title="Settings" onclick="window.__nav('velto://settings')">${iconSvg("gear", 17)}</button>
+          <button class="rail-btn" title="Browsing History" onclick="window.__nav('velto://history')">${iconSvg("hist", 17)}</button>
+          <button class="rail-btn" title="Downloads" onclick="window.__nav('velto://downloads')">${iconSvg("dl", 17)}</button>
+          <button class="rail-btn" title="Extensions" onclick="window.__nav('velto://extensions')">${iconSvg("ext", 17)}</button>
+          <button class="rail-btn" title="Bookmarks" onclick="window.__nav('velto://bookmarks')">${iconSvg("bm", 17)}</button>
+          <div class="rail-divider"></div>
+          <button class="rail-btn" title="Theme Studio & Upload PC Image" onclick="window.__openThemeStudio()" style="color:var(--accent)">${iconSvg("palette", 17)}</button>
+          <div style="margin-top:auto"></div>
+          <button class="rail-btn" title="Check & Install Updates In-App" onclick="send('velto_open_update_modal')" style="color:${hasUpdate ? "var(--cyan)" : "var(--muted)"}">${iconSvg("update", 17)}</button>
+        </aside>
 
-        <div class="start-center">
-          <div class="hero-header">
-            <div class="brand-row">
-              ${veltoBrandSvg(56, true)}
-              <div>
-                <div class="brand-title">${state.isIncognito ? "Velto Incognito" : "Velto-Browser"}</div>
-                <div class="hero-sub">${state.isIncognito ? "Zero history, isolated cookies & shield active" : "Chromium WebView2 · Built-in Shield, Extensions & Vault"}</div>
+        <div class="start-page">
+          <div class="start-topbar">
+            <div class="greet-pill">
+              <span style="width:8px;height:8px;border-radius:50%;background:${state.isIncognito ? "var(--accent)" : "var(--cyan)"}"></span>
+              <span>${state.isIncognito ? "Private Incognito Session" : greetingText() + " · Velto Desktop"}</span>
+            </div>
+            <div class="top-actions">
+              <button class="top-chip ${state.pcInstalled ? "ok" : "alert"}" onclick="${state.pcInstalled ? "window.__nav('velto://settings')" : "send('velto_pc_install')"}">
+                ${iconSvg("desktop", 14, "currentColor")}
+                <span>${state.pcInstalled ? "Installed on PC" : "Install on PC"}</span>
+              </button>
+              <button class="top-chip ${hasUpdate ? "alert" : ""}" onclick="send('velto_open_update_modal')">
+                ${iconSvg("update", 14, "currentColor")}
+                <span>${hasUpdate ? "Update " + esc(state.releaseInfo.tagName) : "v" + esc(state.currentVersion)}</span>
+              </button>
+              <button class="top-chip" onclick="window.__openThemeStudio()" title="Choose Theme or Upload Image from PC">
+                ${iconSvg("palette", 14, "var(--accent)")}
+                <span>${esc(activeThemeObj.name)}</span>
+              </button>
+              <button class="top-chip" onclick="send('velto_theme_upload_image')" title="Upload Wallpaper Image from PC">
+                ${iconSvg("upload", 14, "var(--cyan)")}
+                <span>Upload Image</span>
+              </button>
+              <button class="top-chip" onclick="send('velto_toggle_theme')" title="Switch Light / Dark Theme">
+                ${iconSvg(state.darkMode ? "sun" : "moon", 14, "currentColor")}
+              </button>
+            </div>
+          </div>
+
+          <div class="start-center">
+            <div class="hero-header">
+              <div class="brand-row">
+                ${veltoBrandSvg(58, true)}
+                <div>
+                  <div class="brand-title">${state.isIncognito ? "Velto Incognito" : "Velto-Browser"}</div>
+                  <div class="hero-sub">${state.isIncognito ? "Zero history, isolated cookies & shield active" : "Chromium WebView2 · Built-in Shield, Extensions & Vault"}</div>
+                </div>
+              </div>
+              <div class="hero-badges">
+                <span class="status-pill ok">${iconSvg("shield", 14, "currentColor")} ${state.adBlockerEnabled ? "Velto Shield Active" : "Shield Paused"}</span>
+                <span class="status-pill">${iconSvg("ext", 14, "currentColor")} ${activeExt} Extensions Running</span>
+                <span class="status-pill">${iconSvg("key", 14, "currentColor")} ${state.passwords.length} Saved Logins</span>
               </div>
             </div>
-            <div class="hero-badges">
-              <span class="status-pill ok">${iconSvg("shield", 14, "currentColor")} ${state.adBlockerEnabled ? "Velto Shield Active" : "Shield Paused"}</span>
-              <span class="status-pill">${iconSvg("ext", 14, "currentColor")} ${activeExt} Extensions Running</span>
-              <span class="status-pill">${iconSvg("key", 14, "currentColor")} ${state.passwords.length} Saved Logins</span>
+
+            <form class="search-box" onsubmit="event.preventDefault(); window.__search(document.getElementById('start-q').value);">
+              ${iconSvg("search", 18, "var(--muted)")}
+              <input id="start-q" placeholder="Search ${esc(state.searchEngine)} or enter any URL..." autofocus />
+              <span class="kbd-hint">Ctrl+L</span>
+              <select class="engine-select" aria-label="Search engine" onchange="window.__saveSetting('searchEngine', this.value)">
+                ${["Google", "DuckDuckGo", "Brave", "Bing"].map(eng => `<option value="${eng}" ${state.searchEngine === eng ? "selected" : ""}>${eng}</option>`).join("")}
+              </select>
+              <button class="btn-primary" type="submit" style="border-radius:999px;padding:10px 22px">Search</button>
+            </form>
+
+            <div class="quick-tools">
+              <button class="quick-card" onclick="window.__nav('velto://passwords')">
+                <div class="quick-icon" style="background:rgba(217,70,239,0.18)">${iconSvg("key", 18, "var(--accent)")}</div>
+                <div class="quick-card-title">Passwords</div>
+                <div class="quick-card-sub">${state.passwords.length} saved</div>
+              </button>
+              <button class="quick-card" onclick="window.__nav('velto://extensions')">
+                <div class="quick-icon" style="background:rgba(59,130,246,0.18)">${iconSvg("ext", 18, "#60a5fa")}</div>
+                <div class="quick-card-title">Extensions</div>
+                <div class="quick-card-sub">${activeExt} active</div>
+              </button>
+              <button class="quick-card" onclick="window.__nav('velto://downloads')">
+                <div class="quick-icon" style="background:rgba(56,189,248,0.18)">${iconSvg("dl", 18, "var(--cyan)")}</div>
+                <div class="quick-card-title">Downloads</div>
+                <div class="quick-card-sub">${state.downloads.length} files</div>
+              </button>
+              <button class="quick-card" onclick="window.__nav('velto://speedtest')">
+                <div class="quick-icon" style="background:rgba(52,211,153,0.18)">${iconSvg("speed", 18, "var(--emerald)")}</div>
+                <div class="quick-card-title">Speed Test</div>
+                <div class="quick-card-sub">Live Mbps</div>
+              </button>
+              <button class="quick-card" onclick="window.__nav('velto://history')">
+                <div class="quick-icon" style="background:rgba(168,85,247,0.18)">${iconSvg("hist", 18, "#c084fc")}</div>
+                <div class="quick-card-title">History</div>
+                <div class="quick-card-sub">${state.history.length} visits</div>
+              </button>
+              <button class="quick-card" onclick="window.__nav('velto://settings')">
+                <div class="quick-icon" style="background:rgba(251,191,36,0.18)">${iconSvg("gear", 18, "var(--amber)")}</div>
+                <div class="quick-card-title">Settings</div>
+                <div class="quick-card-sub">Preferences</div>
+              </button>
+            </div>
+
+            <div class="section-bar">
+              <span class="section-title">Speed Dial &amp; Pinned Sites</span>
+              <div id="live-telemetry-strip" class="telemetry-strip">
+                ${renderTelemetryStrip(state.pcTelemetry)}
+              </div>
+            </div>
+            <div class="dial-grid">
+              ${dialHtml}
+              <div class="dial-tile add-tile" onclick="window.__openAddShortcut()">
+                <div style="width:44px;height:44px;border-radius:14px;border:1px dashed var(--border);display:flex;align-items:center;justify-content:center">${iconSvg("plus", 20, "currentColor")}</div>
+                <div class="dial-label">+ Add Site</div>
+              </div>
             </div>
           </div>
 
-          <form class="search-box" onsubmit="event.preventDefault(); window.__search(document.getElementById('start-q').value);">
-            ${iconSvg("search", 18, "var(--muted)")}
-            <input id="start-q" placeholder="Search ${esc(state.searchEngine)} or enter any URL..." autofocus />
-            <span class="kbd-hint">Ctrl+L</span>
-            <select class="engine-select" aria-label="Search engine" onchange="window.__saveSetting('searchEngine', this.value)">
-              ${["Google", "DuckDuckGo", "Brave", "Bing"].map(eng => `<option value="${eng}" ${state.searchEngine === eng ? "selected" : ""}>${eng}</option>`).join("")}
-            </select>
-            <button class="btn-primary" type="submit" style="border-radius:999px;padding:10px 22px">Search</button>
-          </form>
-
-          <div class="quick-tools">
-            <button class="quick-card" onclick="window.__nav('velto://passwords')">
-              <div class="quick-icon" style="background:rgba(59,130,246,0.14)">${iconSvg("key", 18, "var(--accent)")}</div>
-              <div class="quick-card-title">Passwords</div>
-              <div class="quick-card-sub">${state.passwords.length} saved</div>
-            </button>
-            <button class="quick-card" onclick="window.__nav('velto://extensions')">
-              <div class="quick-icon" style="background:rgba(5,150,105,0.14)">${iconSvg("ext", 18, "var(--emerald)")}</div>
-              <div class="quick-card-title">Extensions</div>
-              <div class="quick-card-sub">${activeExt} active</div>
-            </button>
-            <button class="quick-card" onclick="window.__nav('velto://downloads')">
-              <div class="quick-icon" style="background:rgba(217,119,6,0.14)">${iconSvg("dl", 18, "var(--amber)")}</div>
-              <div class="quick-card-title">Downloads</div>
-              <div class="quick-card-sub">${state.downloads.length} files</div>
-            </button>
-            <button class="quick-card" onclick="window.__nav('velto://speedtest')">
-              <div class="quick-icon" style="background:rgba(6,182,212,0.14)">${iconSvg("speed", 18, "var(--cyan)")}</div>
-              <div class="quick-card-title">Speed Test</div>
-              <div class="quick-card-sub">Live Mbps</div>
-            </button>
-            <button class="quick-card" onclick="window.__nav('velto://history')">
-              <div class="quick-icon" style="background:rgba(168,85,247,0.14)">${iconSvg("hist", 18, "#a855f7")}</div>
-              <div class="quick-card-title">History</div>
-              <div class="quick-card-sub">${state.history.length} visits</div>
-            </button>
-            <button class="quick-card" onclick="window.__nav('velto://settings')">
-              <div class="quick-icon">${iconSvg("gear", 18, "var(--muted)")}</div>
-              <div class="quick-card-title">Settings</div>
-              <div class="quick-card-sub">Preferences</div>
-            </button>
+          <div class="start-footer">
+            <span>${iconSvg("shield", 13, "var(--accent)")} Velto-Browser Desktop v${esc(state.currentVersion)} · DPAPI Vault: Active</span>
+            <span>Ctrl+T New Tab · Ctrl+Shift+N Incognito · Ctrl+F Find</span>
           </div>
-
-          <div class="section-bar">
-            <span class="section-title">Speed Dial &amp; Pinned Sites</span>
-            <button class="btn-soft" style="padding:6px 12px;font-size:12px" onclick="window.__openAddShortcut()">${iconSvg("plus", 13)} Add Shortcut</button>
-          </div>
-          <div class="dial-grid">
-            ${dialHtml}
-            <div class="dial-tile add-tile" onclick="window.__openAddShortcut()">
-              <div style="width:44px;height:44px;border-radius:14px;border:1px dashed var(--border);display:flex;align-items:center;justify-content:center">${iconSvg("plus", 20, "currentColor")}</div>
-              <div class="dial-label">Add Site</div>
-            </div>
-          </div>
-        </div>
-
-        <div class="start-footer">
-          <span>Velto-Browser Desktop v${esc(state.currentVersion)} · DPAPI Vault Active</span>
-          <span>Ctrl+T New Tab · Ctrl+Shift+N Incognito · Ctrl+F Find</span>
         </div>
       </div>
     `;
@@ -1641,21 +2002,96 @@ public static class InternalPagesRenderer
     `;
   };
 
+  const renderThemeStudioBody = (compact = false) => {
+    const presetCards = THEME_PRESETS.map(p => `
+      <button class="theme-option ${state.themeId === p.id ? "active" : ""}" onclick="send('velto_theme_select',{themeId:'${p.id}'})">
+        <div class="theme-preview" style="background:${p.grad}"></div>
+        <div style="font-weight:700;font-size:12.5px">${esc(p.name)}</div>
+        <div style="font-size:11px;color:var(--muted)">${esc(p.sub)}</div>
+      </button>
+    `).join("");
+
+    const customActive = state.themeId === "custom" && !!state.customWallpaperDataUri;
+    const accentDots = ACCENT_PRESETS.map(a => `
+      <button class="accent-dot ${(state.accentPreset || "auto") === a.id ? "active" : ""}" title="${esc(a.label)}"
+        style="background:linear-gradient(135deg,${a.c1},${a.c2})"
+        onclick="window.__saveSetting('accentPreset','${a.id}')"></button>
+    `).join("");
+
+    const savedThumbs = (state.uploadedWallpapers || []).map(fname => {
+      const isCur = state.customWallpaperFile === fname && state.themeId === "custom";
+      return `
+        <div class="thumb-item ${isCur ? "active" : ""}" onclick="send('velto_theme_pick_wallpaper',{fileName:'${esc(fname)}'})" title="${esc(fname)}">
+          ${isCur && state.customWallpaperDataUri ? `<img src="${state.customWallpaperDataUri}" alt="" />` : `<div style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;background:var(--card);font-size:10px;padding:4px;text-align:center">${esc(fname)}</div>`}
+          <button class="thumb-del" title="Delete wallpaper" onclick="event.stopPropagation(); send('velto_theme_delete_wallpaper',{fileName:'${esc(fname)}'})">✕</button>
+        </div>
+      `;
+    }).join("");
+
+    return `
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:8px">
+        <div>
+          <div style="font-weight:800;font-size:16px">Themes &amp; Custom PC Wallpaper</div>
+          <div style="font-size:12px;color:var(--muted)">Switch built-in aurora themes or upload any image from your computer.</div>
+        </div>
+        <button class="btn-primary" onclick="send('velto_theme_upload_image')">${iconSvg("upload", 15, "#fff")} Upload Image from PC</button>
+      </div>
+
+      <div class="theme-grid">
+        ${presetCards}
+        ${state.customWallpaperDataUri ? `
+          <button class="theme-option ${customActive ? "active" : ""}" onclick="send('velto_theme_select',{themeId:'custom'})">
+            <div class="theme-preview" style="background:url('${state.customWallpaperDataUri}') center/cover no-repeat"></div>
+            <div style="font-weight:700;font-size:12.5px">Custom PC Image</div>
+            <div style="font-size:11px;color:var(--muted)">Uploaded photo</div>
+          </button>
+        ` : ""}
+      </div>
+
+      ${savedThumbs ? `
+        <div style="margin-bottom:14px">
+          <div style="font-size:11.5px;font-weight:700;color:var(--muted);margin-bottom:6px">SAVED PC WALLPAPERS</div>
+          <div style="display:flex;flex-wrap:wrap;gap:8px">${savedThumbs}</div>
+        </div>
+      ` : ""}
+
+      <div style="display:grid;grid-template-columns:${compact ? "1fr" : "1fr 1fr"};gap:12px;margin-bottom:12px">
+        <div class="form-group" style="margin:0">
+          <label>Backdrop Blur (${state.wallpaperBlurPx || 0}px)</label>
+          <input type="range" min="0" max="24" value="${state.wallpaperBlurPx || 0}" oninput="window.__saveSetting('wallpaperBlurPx', Number(this.value))" />
+        </div>
+        <div class="form-group" style="margin:0">
+          <label>Overlay Dimming (${state.wallpaperDimPercent ?? 32}%)</label>
+          <input type="range" min="10" max="85" value="${state.wallpaperDimPercent ?? 32}" oninput="window.__saveSetting('wallpaperDimPercent', Number(this.value))" />
+        </div>
+      </div>
+
+      <div>
+        <div style="font-size:11.5px;font-weight:700;color:var(--muted);margin-bottom:6px">ACCENT GLOW COLOR</div>
+        <div class="theme-swatch-row">${accentDots}</div>
+      </div>
+    `;
+  };
+
   const renderSettings = () => {
     const r = state.releaseInfo;
     return `
       <div class="page-header">
         <div>
           <h1 class="page-title">Settings</h1>
-          <p class="page-sub">Appearance, Velto Shield protection, PC installation, search defaults &amp; in-app updates.</p>
+          <p class="page-sub">Themes, custom wallpaper uploads, Velto Shield protection, PC installation &amp; in-app updates.</p>
         </div>
+      </div>
+
+      <div class="card" style="margin-bottom:16px">
+        ${renderThemeStudioBody(false)}
       </div>
 
       <div class="cards-grid">
         <div class="card">
           <div style="font-weight:800;font-size:16px">Appearance &amp; Shell</div>
           <div style="display:flex;align-items:center;justify-content:space-between;padding:6px 0">
-            <div><div style="font-weight:600">Dark Mode Chrome</div><div style="font-size:12px;color:var(--muted)">Obsidian palette across tabs &amp; pages</div></div>
+            <div><div style="font-weight:600">Dark Mode Chrome</div><div style="font-size:12px;color:var(--muted)">Dark frame &amp; glass contrast across tabs</div></div>
             <label class="switch"><input type="checkbox" ${state.darkMode ? "checked" : ""} onchange="window.__saveSetting('darkMode', this.checked)"><span class="slider"></span></label>
           </div>
           <div style="display:flex;align-items:center;justify-content:space-between;padding:6px 0">
@@ -1868,10 +2304,21 @@ public static class InternalPagesRenderer
   window.__saveSetting = (key, val) => {
     state[key] = val;
     send("velto_setting_update", { key, value: val });
-    if (key === "darkMode") applyBodyClass();
+    if (key === "darkMode" || key === "themeId" || key === "accentPreset" || key === "wallpaperBlurPx" || key === "wallpaperDimPercent") {
+      applyBodyClass();
+    }
     if (key === "searchEngine" && (state.route === "start" || state.route === "incognito")) render();
     if (key === "darkMode" && state.route === "speedtest") drawSpeedGauge(state.speedTest.gaugeMbps || 0, !!(state.darkMode || state.isIncognito));
-    toast("Settings saved");
+    if (key !== "wallpaperBlurPx" && key !== "wallpaperDimPercent") toast("Settings saved");
+  };
+
+  window.__openThemeStudio = () => {
+    openModal(`
+      ${renderThemeStudioBody(true)}
+      <div style="display:flex;justify-content:flex-end;margin-top:16px">
+        <button class="btn-soft" onclick="document.getElementById('modal-root').classList.remove('open')">Done</button>
+      </div>
+    `);
   };
 
   window.__openAddShortcut = () => {
@@ -1937,6 +2384,16 @@ public static class InternalPagesRenderer
   window.veltoUpdateState = (nextState) => {
     state = { ...state, ...nextState };
     render();
+    const mr = document.getElementById("modal-root");
+    if (mr && mr.classList.contains("open") && mr.querySelector(".theme-grid")) {
+      window.__openThemeStudio();
+    }
+  };
+
+  window.veltoUpdateTelemetry = (pcTelemetry) => {
+    state.pcTelemetry = pcTelemetry;
+    const strip = document.getElementById("live-telemetry-strip");
+    if (strip) strip.innerHTML = renderTelemetryStrip(pcTelemetry);
   };
 
   window.veltoToast = (msg) => toast(msg);

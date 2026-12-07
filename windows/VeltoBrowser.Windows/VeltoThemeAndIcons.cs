@@ -2,7 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 using System.IO;
+using System.Net.NetworkInformation;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
@@ -40,7 +42,9 @@ public enum VeltoIconKind
     Restore,
     Bookmark,
     BrandCompass,
-    BrandCompassPlain
+    BrandCompassPlain,
+    Palette,
+    ImageUpload
 }
 
 public sealed class VeltoThemePalette
@@ -63,6 +67,9 @@ public sealed class VeltoThemePalette
     public Color Amber { get; init; }
     public Color Rose { get; init; }
     public Color HoverOverlay { get; init; }
+
+    public string ThemeId { get; init; } = "aurora";
+    public Color GlowSecondary { get; init; }
 
     public static Icon? LoadAppIcon()
     {
@@ -87,12 +94,13 @@ public sealed class VeltoThemePalette
         return null;
     }
 
-    public static VeltoThemePalette For(bool dark, bool incognito = false)
+    public static VeltoThemePalette For(bool dark, bool incognito = false, string themeId = "aurora", string accentPreset = "auto")
     {
         if (incognito)
         {
             return new VeltoThemePalette
             {
+                ThemeId = "incognito",
                 IsDark = true,
                 IsIncognito = true,
                 WindowBg = Color.FromArgb(11, 9, 20),
@@ -101,11 +109,12 @@ public sealed class VeltoThemePalette
                 CardBg = Color.FromArgb(29, 24, 50),
                 OmniboxBg = Color.FromArgb(13, 10, 24),
                 OmniboxFocusBg = Color.FromArgb(24, 19, 44),
-                Border = Color.FromArgb(58, 48, 90),
+                Border = Color.FromArgb(62, 50, 98),
                 TextPrimary = Color.FromArgb(244, 244, 255),
                 TextMuted = Color.FromArgb(168, 158, 204),
                 Accent = Color.FromArgb(168, 85, 247),
                 Cyan = Color.FromArgb(129, 140, 248),
+                GlowSecondary = Color.FromArgb(217, 70, 239),
                 AccentSoft = Color.FromArgb(46, 28, 78),
                 Emerald = Color.FromArgb(52, 211, 153),
                 Amber = Color.FromArgb(251, 191, 36),
@@ -114,53 +123,100 @@ public sealed class VeltoThemePalette
             };
         }
 
-        if (dark)
+        string normalized = (themeId ?? "aurora").Trim().ToLowerInvariant();
+        if (normalized == "daylight" || (!dark && normalized is "custom" or "obsidian"))
         {
+            var (acc, cya, glo) = ResolveAccentColors(accentPreset, Color.FromArgb(37, 99, 235), Color.FromArgb(6, 182, 212), Color.FromArgb(99, 102, 241));
             return new VeltoThemePalette
             {
-                IsDark = true,
+                ThemeId = normalized == "custom" ? "custom" : "daylight",
+                IsDark = false,
                 IsIncognito = false,
-                WindowBg = Color.FromArgb(9, 13, 22),
-                TabStripBg = Color.FromArgb(7, 10, 18),
-                ToolbarBg = Color.FromArgb(17, 24, 39),
-                CardBg = Color.FromArgb(24, 34, 54),
-                OmniboxBg = Color.FromArgb(11, 16, 28),
-                OmniboxFocusBg = Color.FromArgb(19, 28, 46),
-                Border = Color.FromArgb(36, 49, 75),
-                TextPrimary = Color.FromArgb(243, 246, 252),
-                TextMuted = Color.FromArgb(148, 163, 184),
-                Accent = Color.FromArgb(59, 130, 246),
-                Cyan = Color.FromArgb(6, 214, 242),
-                AccentSoft = Color.FromArgb(23, 46, 86),
-                Emerald = Color.FromArgb(52, 211, 153),
-                Amber = Color.FromArgb(251, 191, 36),
-                Rose = Color.FromArgb(251, 113, 133),
-                HoverOverlay = Color.FromArgb(31, 43, 68)
+                WindowBg = Color.FromArgb(246, 248, 252),
+                TabStripBg = Color.FromArgb(229, 235, 243),
+                ToolbarBg = Color.FromArgb(255, 255, 255),
+                CardBg = Color.FromArgb(241, 245, 249),
+                OmniboxBg = Color.FromArgb(241, 245, 249),
+                OmniboxFocusBg = Color.FromArgb(255, 255, 255),
+                Border = Color.FromArgb(212, 221, 232),
+                TextPrimary = Color.FromArgb(15, 23, 42),
+                TextMuted = Color.FromArgb(95, 110, 132),
+                Accent = acc,
+                Cyan = cya,
+                GlowSecondary = glo,
+                AccentSoft = Color.FromArgb(224, 237, 255),
+                Emerald = Color.FromArgb(5, 150, 105),
+                Amber = Color.FromArgb(217, 119, 6),
+                Rose = Color.FromArgb(225, 29, 72),
+                HoverOverlay = Color.FromArgb(231, 237, 246)
             };
         }
 
-        return new VeltoThemePalette
+        return normalized switch
         {
-            IsDark = false,
-            IsIncognito = false,
-            WindowBg = Color.FromArgb(246, 248, 252),
-            TabStripBg = Color.FromArgb(229, 235, 243),
-            ToolbarBg = Color.FromArgb(255, 255, 255),
-            CardBg = Color.FromArgb(241, 245, 249),
-            OmniboxBg = Color.FromArgb(241, 245, 249),
-            OmniboxFocusBg = Color.FromArgb(255, 255, 255),
-            Border = Color.FromArgb(212, 221, 232),
-            TextPrimary = Color.FromArgb(15, 23, 42),
-            TextMuted = Color.FromArgb(95, 110, 132),
-            Accent = Color.FromArgb(37, 99, 235),
-            Cyan = Color.FromArgb(6, 182, 212),
-            AccentSoft = Color.FromArgb(224, 237, 255),
-            Emerald = Color.FromArgb(5, 150, 105),
-            Amber = Color.FromArgb(217, 119, 6),
-            Rose = Color.FromArgb(225, 29, 72),
-            HoverOverlay = Color.FromArgb(231, 237, 246)
+            "cyberpunk" => BuildDarkPalette("cyberpunk",
+                Color.FromArgb(14, 9, 22), Color.FromArgb(10, 7, 17), Color.FromArgb(22, 14, 34),
+                Color.FromArgb(32, 21, 48), Color.FromArgb(14, 10, 22), Color.FromArgb(64, 38, 84),
+                ResolveAccentColors(accentPreset, Color.FromArgb(244, 63, 94), Color.FromArgb(245, 158, 11), Color.FromArgb(168, 85, 247))),
+            "emerald" => BuildDarkPalette("emerald",
+                Color.FromArgb(7, 16, 15), Color.FromArgb(5, 12, 11), Color.FromArgb(13, 25, 23),
+                Color.FromArgb(20, 36, 33), Color.FromArgb(9, 19, 17), Color.FromArgb(32, 62, 56),
+                ResolveAccentColors(accentPreset, Color.FromArgb(16, 185, 129), Color.FromArgb(6, 214, 242), Color.FromArgb(52, 211, 153))),
+            "crimson" => BuildDarkPalette("crimson",
+                Color.FromArgb(15, 10, 14), Color.FromArgb(11, 7, 10), Color.FromArgb(24, 16, 22),
+                Color.FromArgb(34, 22, 31), Color.FromArgb(16, 10, 15), Color.FromArgb(68, 36, 48),
+                ResolveAccentColors(accentPreset, Color.FromArgb(239, 68, 68), Color.FromArgb(168, 85, 247), Color.FromArgb(251, 113, 133))),
+            "obsidian" => BuildDarkPalette("obsidian",
+                Color.FromArgb(9, 13, 22), Color.FromArgb(7, 10, 18), Color.FromArgb(17, 24, 39),
+                Color.FromArgb(24, 34, 54), Color.FromArgb(11, 16, 28), Color.FromArgb(36, 49, 75),
+                ResolveAccentColors(accentPreset, Color.FromArgb(59, 130, 246), Color.FromArgb(6, 214, 242), Color.FromArgb(99, 102, 241))),
+            _ => BuildDarkPalette(normalized == "custom" ? "custom" : "aurora",
+                Color.FromArgb(10, 11, 20), Color.FromArgb(8, 9, 16), Color.FromArgb(18, 20, 34),
+                Color.FromArgb(26, 28, 48), Color.FromArgb(13, 16, 28), Color.FromArgb(54, 52, 88),
+                ResolveAccentColors(accentPreset, Color.FromArgb(217, 70, 239), Color.FromArgb(6, 214, 242), Color.FromArgb(139, 92, 246)))
         };
     }
+
+    private static (Color Accent, Color Cyan, Color Glow) ResolveAccentColors(string preset, Color defAccent, Color defCyan, Color defGlow)
+    {
+        return (preset ?? "auto").ToLowerInvariant() switch
+        {
+            "aurora" => (Color.FromArgb(217, 70, 239), Color.FromArgb(6, 214, 242), Color.FromArgb(139, 92, 246)),
+            "blue" => (Color.FromArgb(59, 130, 246), Color.FromArgb(6, 214, 242), Color.FromArgb(99, 102, 241)),
+            "emerald" => (Color.FromArgb(16, 185, 129), Color.FromArgb(6, 214, 242), Color.FromArgb(52, 211, 153)),
+            "rose" => (Color.FromArgb(244, 63, 94), Color.FromArgb(168, 85, 247), Color.FromArgb(251, 113, 133)),
+            "amber" => (Color.FromArgb(245, 158, 11), Color.FromArgb(244, 63, 94), Color.FromArgb(251, 191, 36)),
+            "violet" => (Color.FromArgb(139, 92, 246), Color.FromArgb(56, 189, 248), Color.FromArgb(217, 70, 239)),
+            _ => (defAccent, defCyan, defGlow)
+        };
+    }
+
+    private static VeltoThemePalette BuildDarkPalette(
+        string themeId,
+        Color winBg, Color tabBg, Color barBg, Color cardBg, Color omniBg, Color border,
+        (Color Accent, Color Cyan, Color Glow) colors) => new()
+    {
+        ThemeId = themeId,
+        IsDark = true,
+        IsIncognito = false,
+        WindowBg = winBg,
+        TabStripBg = tabBg,
+        ToolbarBg = barBg,
+        CardBg = cardBg,
+        OmniboxBg = omniBg,
+        OmniboxFocusBg = barBg,
+        Border = border,
+        TextPrimary = Color.FromArgb(245, 247, 255),
+        TextMuted = Color.FromArgb(162, 171, 196),
+        Accent = colors.Accent,
+        Cyan = colors.Cyan,
+        GlowSecondary = colors.Glow,
+        AccentSoft = Color.FromArgb(40, colors.Accent),
+        Emerald = Color.FromArgb(52, 211, 153),
+        Amber = Color.FromArgb(251, 191, 36),
+        Rose = Color.FromArgb(251, 113, 133),
+        HoverOverlay = Color.FromArgb(38, 42, 68)
+    };
 
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
@@ -608,6 +664,30 @@ public static class VeltoVectorIcons
                 g.DrawRectangle(pen, b.X + w * 0.28f, b.Y + h * 0.16f, w * 0.44f, h * 0.20f);
                 g.DrawRectangle(pen, b.X + w * 0.18f, b.Y + h * 0.36f, w * 0.64f, h * 0.32f);
                 g.DrawRectangle(pen, b.X + w * 0.28f, b.Y + h * 0.56f, w * 0.44f, h * 0.26f);
+                break;
+
+            case VeltoIconKind.Palette:
+                g.DrawArc(pen, b.X + w * 0.14f, b.Y + h * 0.14f, w * 0.72f, h * 0.72f, 20, 300);
+                g.FillEllipse(brush, b.X + w * 0.30f, b.Y + h * 0.32f, 3f, 3f);
+                g.FillEllipse(brush, b.X + w * 0.50f, b.Y + h * 0.26f, 3f, 3f);
+                g.FillEllipse(brush, b.X + w * 0.66f, b.Y + h * 0.42f, 3f, 3f);
+                g.DrawEllipse(pen, b.X + w * 0.52f, b.Y + h * 0.60f, w * 0.16f, h * 0.16f);
+                break;
+
+            case VeltoIconKind.ImageUpload:
+                using (var frame = VeltoGeometry.RoundedRect(new RectangleF(b.X + w * 0.14f, b.Y + h * 0.18f, w * 0.72f, h * 0.64f), 3f))
+                {
+                    g.DrawPath(pen, frame);
+                }
+                g.FillEllipse(brush, b.X + w * 0.28f, b.Y + h * 0.30f, 3.2f, 3.2f);
+                g.DrawLines(pen, new[]
+                {
+                    new PointF(b.X + w * 0.20f, b.Y + h * 0.70f),
+                    new PointF(b.X + w * 0.42f, b.Y + h * 0.48f),
+                    new PointF(b.X + w * 0.56f, b.Y + h * 0.62f),
+                    new PointF(b.X + w * 0.70f, b.Y + h * 0.44f),
+                    new PointF(b.X + w * 0.80f, b.Y + h * 0.62f)
+                });
                 break;
         }
     }
@@ -1071,25 +1151,28 @@ public sealed class VeltoChromeTabStrip : Control
             if (active)
             {
                 using var fill = new SolidBrush(Palette.ToolbarBg);
-                using var path = VeltoGeometry.RoundedRect(rect, 9f);
+                using var path = VeltoGeometry.RoundedRect(rect, 10f);
                 g.FillPath(fill, path);
 
-                using var borderPen = new Pen(Palette.Border, 1f);
-                g.DrawPath(borderPen, path);
-
-                // Sleek left accent pill inside active capsule tab
-                using var pillBrush = new LinearGradientBrush(
-                    new PointF(rect.X + 4f, rect.Y + 8f),
-                    new PointF(rect.X + 4f, rect.Bottom - 8f),
+                // Luminous gradient border around active tab matching Velto neon aesthetic
+                using var borderGrad = new LinearGradientBrush(
+                    new PointF(rect.Left, rect.Top),
+                    new PointF(rect.Right, rect.Bottom),
                     Palette.Accent,
                     Palette.Cyan);
-                using var pillPath = VeltoGeometry.RoundedRect(new RectangleF(rect.X + 4f, rect.Y + 8f, 3f, rect.Height - 16f), 1.5f);
-                g.FillPath(pillBrush, pillPath);
+                using var borderPen = new Pen(borderGrad, 1.55f);
+                g.DrawPath(borderPen, path);
+
+                // Soft outer aura highlight
+                using var innerGlowPen = new Pen(Color.FromArgb(45, Palette.Cyan), 1f);
+                var innerRect = new RectangleF(rect.X + 1.5f, rect.Y + 1.5f, rect.Width - 3f, rect.Height - 3f);
+                using var innerPath = VeltoGeometry.RoundedRect(innerRect, 8.5f);
+                g.DrawPath(innerGlowPen, innerPath);
             }
             else if (hovered)
             {
                 using var fill = new SolidBrush(Palette.HoverOverlay);
-                using var path = VeltoGeometry.RoundedRect(rect, 9f);
+                using var path = VeltoGeometry.RoundedRect(rect, 10f);
                 g.FillPath(fill, path);
             }
 
@@ -1147,5 +1230,286 @@ public sealed class VeltoChromeTabStrip : Control
         }
         var plusIconR = new RectangleF(_addTabRect.X + 8f, _addTabRect.Y + 8f, _addTabRect.Width - 16f, _addTabRect.Height - 16f);
         VeltoVectorIcons.Draw(g, VeltoIconKind.Plus, plusIconR, Palette.TextPrimary, 1.75f);
+    }
+}
+
+public static class VeltoWallpaperManager
+{
+    private static string _cachedKey = "";
+    private static string _cachedDataUri = "";
+
+    public static (bool Ok, string SavedFileName, string Error) SaveUploadedWallpaper(string sourceFilePath)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(sourceFilePath) || !File.Exists(sourceFilePath))
+            {
+                return (false, "", "Selected file not found.");
+            }
+
+            string ext = Path.GetExtension(sourceFilePath).ToLowerInvariant();
+            string stamp = DateTime.UtcNow.ToString("yyyyMMdd_HHmmss");
+            string safeBase = "wallpaper_" + stamp;
+
+            // Keep WebP/small PNG as-is; optimize large JPEG/PNG/BMP safely for instant WebView2 rendering
+            if (ext == ".webp")
+            {
+                string destName = safeBase + ".webp";
+                File.Copy(sourceFilePath, Path.Combine(VeltoStorage.ThemesDirectory, destName), true);
+                return (true, destName, "");
+            }
+
+            using var img = Image.FromFile(sourceFilePath);
+            int maxDim = 1920;
+            int w = img.Width;
+            int h = img.Height;
+            if (w > maxDim || h > maxDim)
+            {
+                double scale = Math.Min((double)maxDim / w, (double)maxDim / h);
+                w = Math.Max(1, (int)(w * scale));
+                h = Math.Max(1, (int)(h * scale));
+            }
+
+            using var bmp = new Bitmap(w, h);
+            using (var g = Graphics.FromImage(bmp))
+            {
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                g.SmoothingMode = SmoothingMode.HighQuality;
+                g.DrawImage(img, 0, 0, w, h);
+            }
+
+            string outName = safeBase + ".jpg";
+            string outPath = Path.Combine(VeltoStorage.ThemesDirectory, outName);
+            var jpgCodec = Array.Find(ImageCodecInfo.GetImageEncoders(), c => c.FormatID == ImageFormat.Jpeg.Guid);
+            if (jpgCodec != null)
+            {
+                using var ep = new EncoderParameters(1);
+                ep.Param[0] = new EncoderParameter(Encoder.Quality, 88L);
+                bmp.Save(outPath, jpgCodec, ep);
+            }
+            else
+            {
+                bmp.Save(outPath, ImageFormat.Jpeg);
+            }
+            return (true, outName, "");
+        }
+        catch (Exception ex)
+        {
+            return (false, "", ex.Message);
+        }
+    }
+
+    public static string GetWallpaperDataUri(string? fileName)
+    {
+        if (string.IsNullOrWhiteSpace(fileName)) return "";
+        try
+        {
+            string safeName = Path.GetFileName(fileName);
+            string fullPath = Path.Combine(VeltoStorage.ThemesDirectory, safeName);
+            if (!File.Exists(fullPath)) return "";
+
+            var info = new FileInfo(fullPath);
+            string key = $"{safeName}:{info.Length}:{info.LastWriteTimeUtc.Ticks}";
+            if (key == _cachedKey && !string.IsNullOrEmpty(_cachedDataUri))
+            {
+                return _cachedDataUri;
+            }
+
+            string mime = Path.GetExtension(safeName).ToLowerInvariant() switch
+            {
+                ".png" => "image/png",
+                ".webp" => "image/webp",
+                ".bmp" => "image/bmp",
+                _ => "image/jpeg"
+            };
+            byte[] bytes = File.ReadAllBytes(fullPath);
+            _cachedDataUri = $"data:{mime};base64,{Convert.ToBase64String(bytes)}";
+            _cachedKey = key;
+            return _cachedDataUri;
+        }
+        catch
+        {
+            return "";
+        }
+    }
+
+    public static void DeleteWallpaper(string? fileName)
+    {
+        if (string.IsNullOrWhiteSpace(fileName)) return;
+        try
+        {
+            string fullPath = Path.Combine(VeltoStorage.ThemesDirectory, Path.GetFileName(fileName));
+            if (File.Exists(fullPath)) File.Delete(fullPath);
+            _cachedKey = "";
+            _cachedDataUri = "";
+        }
+        catch
+        {
+            // Ignore delete failure safely
+        }
+    }
+}
+
+public sealed record PcTelemetrySnapshot(
+    int CpuPercent,
+    double RamUsedGb,
+    double RamTotalGb,
+    int BatteryPercent,
+    bool HasBattery,
+    bool IsCharging,
+    bool IsOnline,
+    string LocalTimeLabel);
+
+public static class VeltoPcTelemetry
+{
+    [StructLayout(LayoutKind.Sequential)]
+    private struct FILETIME
+    {
+        public uint dwLowDateTime;
+        public uint dwHighDateTime;
+        public ulong ToUInt64() => ((ulong)dwHighDateTime << 32) | dwLowDateTime;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Auto)]
+    private struct MEMORYSTATUSEX
+    {
+        public uint dwLength;
+        public uint dwMemoryLoad;
+        public ulong ullTotalPhys;
+        public ulong ullAvailPhys;
+        public ulong ullTotalPageFile;
+        public ulong ullAvailPageFile;
+        public ulong ullTotalVirtual;
+        public ulong ullAvailVirtual;
+        public ulong ullAvailExtendedVirtual;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GetSystemTimes(out FILETIME idleTime, out FILETIME kernelTime, out FILETIME userTime);
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Auto, SetLastError = true)]
+    private static extern bool GlobalMemoryStatusEx(ref MEMORYSTATUSEX lpBuffer);
+
+    private static ulong _prevIdle;
+    private static ulong _prevKernel;
+    private static ulong _prevUser;
+    private static int _lastCpu = 8;
+
+    public static PcTelemetrySnapshot GetSnapshot()
+    {
+        int cpu = _lastCpu;
+        try
+        {
+            if (GetSystemTimes(out var idleF, out var kernelF, out var userF))
+            {
+                ulong idle = idleF.ToUInt64();
+                ulong kernel = kernelF.ToUInt64();
+                ulong user = userF.ToUInt64();
+
+                if (_prevKernel != 0)
+                {
+                    ulong dIdle = idle - _prevIdle;
+                    ulong dTotal = (kernel - _prevKernel) + (user - _prevUser);
+                    if (dTotal > 0)
+                    {
+                        cpu = (int)Math.Clamp(Math.Round((1.0 - (double)dIdle / dTotal) * 100.0), 1, 100);
+                        _lastCpu = cpu;
+                    }
+                }
+                _prevIdle = idle;
+                _prevKernel = kernel;
+                _prevUser = user;
+            }
+        }
+        catch { }
+
+        double ramUsed = 0, ramTotal = 0;
+        try
+        {
+            var mem = new MEMORYSTATUSEX { dwLength = (uint)Marshal.SizeOf<MEMORYSTATUSEX>() };
+            if (GlobalMemoryStatusEx(ref mem))
+            {
+                ramTotal = Math.Round(mem.ullTotalPhys / (1024.0 * 1024.0 * 1024.0), 1);
+                ramUsed = Math.Round((mem.ullTotalPhys - mem.ullAvailPhys) / (1024.0 * 1024.0 * 1024.0), 1);
+            }
+        }
+        catch { }
+
+        int batteryPct = 100;
+        bool hasBattery = false;
+        bool isCharging = false;
+        try
+        {
+            var ps = SystemInformation.PowerStatus;
+            hasBattery = ps.BatteryChargeStatus != BatteryChargeStatus.NoSystemBattery &&
+                         ps.BatteryChargeStatus != BatteryChargeStatus.Unknown;
+            if (hasBattery)
+            {
+                batteryPct = Math.Clamp((int)Math.Round(ps.BatteryLifePercent * 100f), 0, 100);
+                isCharging = ps.PowerLineStatus == PowerLineStatus.Online;
+            }
+        }
+        catch { }
+
+        bool online = true;
+        try { online = NetworkInterface.GetIsNetworkAvailable(); }
+        catch { }
+
+        return new PcTelemetrySnapshot(
+            cpu,
+            ramUsed,
+            ramTotal,
+            batteryPct,
+            hasBattery,
+            isCharging,
+            online,
+            DateTime.Now.ToString("hh:mm tt"));
+    }
+
+    public static Bitmap CreateBookmarkBrandIcon(string title, string url)
+    {
+        var bmp = new Bitmap(16, 16);
+        using var g = Graphics.FromImage(bmp);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.Clear(Color.Transparent);
+        string u = (url ?? "").ToLowerInvariant();
+        if (u.Contains("google.com") && !u.Contains("chromewebstore"))
+        {
+            using var bg = new SolidBrush(Color.White);
+            g.FillEllipse(bg, 1, 1, 14, 14);
+            using var f = new Font("Segoe UI", 8.5f, FontStyle.Bold);
+            TextRenderer.DrawText(g, "G", f, new Rectangle(0, -1, 16, 16), Color.FromArgb(66, 133, 244), TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            return bmp;
+        }
+        if (u.Contains("youtube.com") || u.Contains("youtu.be"))
+        {
+            using var bg = new SolidBrush(Color.FromArgb(255, 0, 0));
+            using var path = VeltoGeometry.RoundedRect(new RectangleF(1, 2.5f, 14, 11), 3f);
+            g.FillPath(bg, path);
+            using var wb = new SolidBrush(Color.White);
+            g.FillPolygon(wb, new[] { new PointF(6.5f, 5f), new PointF(11.5f, 8f), new PointF(6.5f, 11f) });
+            return bmp;
+        }
+        if (u.Contains("github.com"))
+        {
+            using var bg = new SolidBrush(Color.FromArgb(36, 41, 47));
+            g.FillEllipse(bg, 1, 1, 14, 14);
+            using var f = new Font("Segoe UI", 6.8f, FontStyle.Bold);
+            TextRenderer.DrawText(g, "GH", f, new Rectangle(0, 0, 16, 16), Color.White, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            return bmp;
+        }
+        if (u.Contains("chromewebstore") || u.Contains("webstore"))
+        {
+            VeltoVectorIcons.Draw(g, VeltoIconKind.Extension, new RectangleF(1, 1, 14, 14), Color.FromArgb(16, 185, 129), 1.6f);
+            return bmp;
+        }
+
+        string ch = string.IsNullOrWhiteSpace(title) ? "V" : title.Trim()[..1].ToUpperInvariant();
+        using var tileBg = new SolidBrush(Color.FromArgb(59, 130, 246));
+        using var tilePath = VeltoGeometry.RoundedRect(new RectangleF(1, 1, 14, 14), 4f);
+        g.FillPath(tileBg, tilePath);
+        using var chFont = new Font("Segoe UI", 7.5f, FontStyle.Bold);
+        TextRenderer.DrawText(g, ch, chFont, new Rectangle(0, 0, 16, 16), Color.White, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+        return bmp;
     }
 }

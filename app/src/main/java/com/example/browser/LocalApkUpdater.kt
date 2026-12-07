@@ -1,23 +1,48 @@
 package com.example.browser
 
 import android.app.DownloadManager
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import com.example.BuildConfig
 import com.example.model.AppUpdateInfo
 import com.example.model.AppUpdateState
 import com.example.model.LocalApkInspection
 import java.io.File
+import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+
+sealed interface ApkPreflightResult {
+    data object Compatible : ApkPreflightResult
+    data class SignatureConflict(
+        val installedShaPrefix: String,
+        val apkShaPrefix: String,
+        val apkVersionLabel: String
+    ) : ApkPreflightResult
+    data class VersionDowngrade(
+        val installedCode: Long,
+        val apkCode: Long,
+        val apkVersionName: String
+    ) : ApkPreflightResult
+    data class PackageMismatch(
+        val expectedPackage: String,
+        val actualPackage: String
+    ) : ApkPreflightResult
+    data class InvalidApk(val reason: String) : ApkPreflightResult
+}
 
 object LocalApkUpdater {
 
@@ -256,6 +281,160 @@ object LocalApkUpdater {
         } catch (_: Exception) {
             false
         }
+    }
+
+    suspend fun verifyApkForInPlaceUpdate(context: Context, apkPath: String): ApkPreflightResult =
+        withContext(Dispatchers.IO) {
+            try {
+                val apkFile = File(apkPath)
+                if (!apkFile.exists() || apkFile.length() <= 0L) {
+                    return@withContext ApkPreflightResult.InvalidApk("Downloaded APK file is missing.")
+                }
+                val pm = context.packageManager
+                val archiveInfo = readPackageArchiveWithSigners(pm, apkFile.absolutePath)
+                    ?: return@withContext ApkPreflightResult.InvalidApk("Downloaded file is not a valid Android APK.")
+
+                val actualPkg = archiveInfo.packageName ?: ""
+                if (actualPkg != BuildConfig.APPLICATION_ID) {
+                    return@withContext ApkPreflightResult.PackageMismatch(BuildConfig.APPLICATION_ID, actualPkg)
+                }
+
+                val apkVersionCode = extractVersionCode(archiveInfo)
+                val apkVersionName = archiveInfo.versionName ?: "Unknown"
+                val installedInfo = readInstalledPackageWithSigners(pm, BuildConfig.APPLICATION_ID)
+                val installedCode = installedInfo?.let { extractVersionCode(it) } ?: BuildConfig.VERSION_CODE.toLong()
+
+                val apkCerts = extractSignerSha256Set(archiveInfo)
+                val installedCerts = installedInfo?.let { extractSignerSha256Set(it) }.orEmpty()
+
+                if (apkCerts.isNotEmpty() && installedCerts.isNotEmpty() && apkCerts.intersect(installedCerts).isEmpty()) {
+                    return@withContext ApkPreflightResult.SignatureConflict(
+                        installedShaPrefix = installedCerts.first().take(12),
+                        apkShaPrefix = apkCerts.first().take(12),
+                        apkVersionLabel = "v$apkVersionName (build $apkVersionCode)"
+                    )
+                }
+
+                if (apkVersionCode in 1 until installedCode) {
+                    return@withContext ApkPreflightResult.VersionDowngrade(
+                        installedCode = installedCode,
+                        apkCode = apkVersionCode,
+                        apkVersionName = apkVersionName
+                    )
+                }
+
+                ApkPreflightResult.Compatible
+            } catch (e: Exception) {
+                ApkPreflightResult.InvalidApk(e.localizedMessage ?: "Failed to verify APK signature.")
+            }
+        }
+
+    suspend fun exportApkToPublicDownloads(
+        context: Context,
+        sourcePath: String,
+        fileName: String
+    ): String? = withContext(Dispatchers.IO) {
+        val sourceFile = File(sourcePath)
+        if (!sourceFile.exists() || sourceFile.length() <= 0L) return@withContext null
+        val safeName = fileName.trim()
+            .replace(Regex("[\\\\/:*?\"<>|]"), "_")
+            .ifBlank { "Velto-Browser-Update.apk" }
+            .let { if (it.endsWith(".apk", ignoreCase = true)) it else "$it.apk" }
+
+        return@withContext try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val resolver = context.contentResolver
+                val values = ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, safeName)
+                    put(MediaStore.Downloads.MIME_TYPE, "application/vnd.android.package-archive")
+                    put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                    put(MediaStore.Downloads.IS_PENDING, 1)
+                }
+                val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return@withContext null
+                resolver.openOutputStream(uri)?.use { output ->
+                    sourceFile.inputStream().use { input -> input.copyTo(output, 16 * 1024) }
+                } ?: return@withContext null
+                values.clear()
+                values.put(MediaStore.Downloads.IS_PENDING, 0)
+                resolver.update(uri, values, null, null)
+                "Downloads/$safeName"
+            } else {
+                @Suppress("DEPRECATION")
+                val dlDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+                dlDir.mkdirs()
+                val outFile = File(dlDir, safeName)
+                sourceFile.inputStream().use { input ->
+                    FileOutputStream(outFile).use { output -> input.copyTo(output, 16 * 1024) }
+                }
+                outFile.absolutePath
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun launchAppUninstall(context: Context): Boolean {
+        return try {
+            val intent = Intent(Intent.ACTION_DELETE, Uri.parse("package:${context.packageName}")).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun readPackageArchiveWithSigners(pm: PackageManager, apkPath: String): PackageInfo? {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val flags = PackageManager.GET_SIGNING_CERTIFICATES.toLong()
+            pm.getPackageArchiveInfo(apkPath, PackageManager.PackageInfoFlags.of(flags))
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            pm.getPackageArchiveInfo(apkPath, PackageManager.GET_SIGNING_CERTIFICATES)
+        } else {
+            pm.getPackageArchiveInfo(apkPath, PackageManager.GET_SIGNATURES)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun readInstalledPackageWithSigners(pm: PackageManager, packageName: String): PackageInfo? {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val flags = PackageManager.GET_SIGNING_CERTIFICATES.toLong()
+            pm.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(flags))
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            pm.getPackageInfo(packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+        } else {
+            pm.getPackageInfo(packageName, PackageManager.GET_SIGNATURES)
+        }
+    }
+
+    private fun extractVersionCode(info: PackageInfo): Long {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            info.longVersionCode
+        } else {
+            @Suppress("DEPRECATION")
+            info.versionCode.toLong()
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun extractSignerSha256Set(info: PackageInfo): Set<String> {
+        val rawBytes = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val si = info.signingInfo
+            val certs = when {
+                si == null -> null
+                si.hasMultipleSigners() -> si.apkContentsSigners
+                else -> si.signingCertificateHistory
+            }
+            certs?.map { it.toByteArray() } ?: info.signatures?.map { it.toByteArray() }.orEmpty()
+        } else {
+            info.signatures?.map { it.toByteArray() }.orEmpty()
+        }
+        val md = MessageDigest.getInstance("SHA-256")
+        return rawBytes.map { bytes ->
+            md.digest(bytes).joinToString("") { "%02X".format(it) }
+        }.toSet()
     }
 
     private fun resolveFileName(context: Context, uri: Uri): String {

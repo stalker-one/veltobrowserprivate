@@ -284,6 +284,12 @@ sealed interface UpdateDownloadUiState {
         val speedLabel: String
     ) : UpdateDownloadUiState
     data class Ready(val localPath: String, val fileName: String) : UpdateDownloadUiState
+    data class SignatureConflict(
+        val localPath: String,
+        val fileName: String,
+        val message: String,
+        val savedPathLabel: String? = null
+    ) : UpdateDownloadUiState
     data class Error(val message: String) : UpdateDownloadUiState
 }
 

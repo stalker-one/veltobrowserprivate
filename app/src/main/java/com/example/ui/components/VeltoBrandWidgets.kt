@@ -915,7 +915,8 @@ fun VeltoUpdateModalDialog(
     onCheckAgain: () -> Unit,
     onDownloadUpdate: (apkUrl: String, fileName: String) -> Unit,
     onCancelDownload: () -> Unit,
-    onInstallUpdate: () -> Unit
+    onInstallUpdate: () -> Unit,
+    onResolveSignatureConflict: () -> Unit
 ) {
     AlertDialog(
         onDismissRequest = {
@@ -931,6 +932,7 @@ fun VeltoUpdateModalDialog(
             Text(
                 text = when {
                     downloadState is UpdateDownloadUiState.Ready -> "Update Ready to Install"
+                    downloadState is UpdateDownloadUiState.SignatureConflict -> "Signing Key Differs"
                     downloadState is UpdateDownloadUiState.Downloading -> "Downloading Velto Update"
                     appUpdateState is AppUpdateState.Ready && appUpdateState.info.isUpdateAvailable ->
                         "Update Available · ${appUpdateState.info.tagName}"
@@ -1130,6 +1132,32 @@ fun VeltoUpdateModalDialog(
                             }
                         }
                     }
+                    is UpdateDownloadUiState.SignatureConflict -> {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = WarningAmber.copy(alpha = 0.14f),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, WarningAmber.copy(alpha = 0.45f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.Top,
+                                modifier = Modifier.padding(12.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Warning,
+                                    contentDescription = null,
+                                    tint = WarningAmber,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = downloadState.message,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
                     is UpdateDownloadUiState.Error -> {
                         Surface(
                             shape = RoundedCornerShape(12.dp),
@@ -1169,6 +1197,19 @@ fun VeltoUpdateModalDialog(
                         Icon(Icons.Filled.SystemUpdate, null, modifier = Modifier.size(17.dp))
                         Spacer(Modifier.width(6.dp))
                         Text("Install Update")
+                    }
+                }
+                downloadState is UpdateDownloadUiState.SignatureConflict -> {
+                    Button(
+                        onClick = onResolveSignatureConflict,
+                        modifier = Modifier.testTag("update_modal_replace_conflict_button")
+                    ) {
+                        Icon(Icons.Filled.Download, null, modifier = Modifier.size(17.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            if (downloadState.savedPathLabel != null) "Uninstall Old Build"
+                            else "Save to Downloads & Replace"
+                        )
                     }
                 }
                 downloadState is UpdateDownloadUiState.Downloading -> {

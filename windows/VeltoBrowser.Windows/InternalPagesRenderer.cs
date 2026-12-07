@@ -94,55 +94,71 @@ public static class InternalPagesRenderer
 <title>Velto-Browser</title>
 <style>
   :root {
-    --bg: #f8fafc;
+    --bg: #f4f7fb;
     --bg-elevated: #ffffff;
-    --sidebar: #f1f5f9;
-    --card: #ffffff;
-    --card-soft: #f1f5f9;
-    --border: rgba(148,163,184,0.28);
+    --sidebar: rgba(255,255,255,0.88);
+    --card: rgba(255,255,255,0.92);
+    --card-soft: #eef3f9;
+    --border: rgba(15,23,42,0.09);
+    --border-strong: rgba(37,99,235,0.28);
     --text: #0f172a;
-    --muted: #64748b;
+    --muted: #5f6e84;
     --accent: #2563eb;
     --cyan: #06b6d4;
     --emerald: #059669;
     --amber: #d97706;
     --rose: #e11d48;
-    --shadow: 0 10px 30px rgba(15,23,42,0.07);
-    --glow: radial-gradient(circle at 50% 0%, rgba(37,99,235,0.12), transparent 58%);
+    --shadow: 0 12px 32px rgba(15,23,42,0.06), 0 1px 2px rgba(15,23,42,0.04);
+    --shadow-hover: 0 18px 40px rgba(37,99,235,0.12), 0 4px 12px rgba(15,23,42,0.06);
+    --inset-highlight: inset 0 1px 0 rgba(255,255,255,0.85);
+    --glow:
+      radial-gradient(ellipse 80% 50% at 50% -10%, rgba(37,99,235,0.12), transparent 65%),
+      radial-gradient(ellipse 55% 40% at 85% 15%, rgba(6,182,212,0.09), transparent 60%);
   }
   body.dark {
-    --bg: #0b1220;
-    --bg-elevated: #111b2e;
-    --sidebar: #0e1729;
-    --card: #162238;
-    --card-soft: #1d2d48;
-    --border: rgba(148,163,184,0.16);
-    --text: #f1f5f9;
-    --muted: #94a3b8;
+    --bg: #080d17;
+    --bg-elevated: #0f1728;
+    --sidebar: rgba(13,19,34,0.92);
+    --card: rgba(20,29,48,0.86);
+    --card-soft: rgba(30,43,70,0.72);
+    --border: rgba(148,163,184,0.14);
+    --border-strong: rgba(59,130,246,0.42);
+    --text: #f3f6fc;
+    --muted: #93a3ba;
     --accent: #3b82f6;
     --cyan: #06d6f2;
     --emerald: #34d399;
     --amber: #fbbf24;
     --rose: #fb7185;
-    --shadow: 0 12px 34px rgba(0,0,0,0.34);
-    --glow: radial-gradient(circle at 50% 0%, rgba(6,214,242,0.12), transparent 55%);
+    --shadow: 0 14px 36px rgba(0,0,0,0.38), 0 1px 0 rgba(255,255,255,0.04);
+    --shadow-hover: 0 20px 44px rgba(0,0,0,0.52), 0 0 0 1px rgba(59,130,246,0.28);
+    --inset-highlight: inset 0 1px 0 rgba(255,255,255,0.05);
+    --glow:
+      radial-gradient(ellipse 75% 48% at 50% -12%, rgba(59,130,246,0.18), transparent 62%),
+      radial-gradient(ellipse 50% 38% at 86% 18%, rgba(6,214,242,0.11), transparent 58%),
+      radial-gradient(ellipse 45% 35% at 15% 82%, rgba(37,99,235,0.07), transparent 55%);
   }
   body.incognito {
-    --bg: #0f0d1a;
-    --bg-elevated: #171326;
-    --sidebar: #130f21;
-    --card: #1e1932;
-    --card-soft: #272041;
-    --border: rgba(168,85,247,0.24);
-    --text: #f1f5f9;
-    --muted: #a79ec4;
+    --bg: #0b0816;
+    --bg-elevated: #140f26;
+    --sidebar: rgba(17,12,33,0.94);
+    --card: rgba(25,19,46,0.88);
+    --card-soft: rgba(38,29,68,0.75);
+    --border: rgba(168,85,247,0.22);
+    --border-strong: rgba(168,85,247,0.48);
+    --text: #f5f3ff;
+    --muted: #aba0cc;
     --accent: #a855f7;
-    --cyan: #6366f1;
+    --cyan: #818cf8;
     --emerald: #34d399;
     --amber: #fbbf24;
     --rose: #fb7185;
-    --shadow: 0 12px 34px rgba(0,0,0,0.42);
-    --glow: radial-gradient(circle at 50% 0%, rgba(168,85,247,0.16), transparent 58%);
+    --shadow: 0 14px 36px rgba(0,0,0,0.45);
+    --shadow-hover: 0 20px 44px rgba(88,28,135,0.32);
+    --inset-highlight: inset 0 1px 0 rgba(255,255,255,0.06);
+    --glow:
+      radial-gradient(ellipse 80% 50% at 50% -10%, rgba(168,85,247,0.22), transparent 64%),
+      radial-gradient(ellipse 50% 35% at 85% 20%, rgba(99,102,241,0.14), transparent 60%);
   }
 
   * { box-sizing: border-box; }
@@ -150,115 +166,36 @@ public static class InternalPagesRenderer
     margin: 0;
     padding: 0;
     min-height: 100vh;
-    font-family: 'Segoe UI Variable', 'Segoe UI', system-ui, -apple-system, sans-serif;
+    font-family: 'Segoe UI Variable Display', 'Segoe UI Variable', 'Segoe UI', system-ui, -apple-system, sans-serif;
     background: var(--bg);
     background-image: var(--glow);
+    background-attachment: fixed;
     color: var(--text);
     -webkit-font-smoothing: antialiased;
+    font-variant-numeric: tabular-nums;
   }
-  button, input, textarea, select {
-    font-family: inherit;
-  }
+  button, input, textarea, select { font-family: inherit; }
 
-  /* START PAGE LAYOUT */
-  .start-wrap {
-    min-height: 100vh;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    padding: 36px 24px 48px;
-  }
-  .hero-header {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 12px;
-    margin-bottom: 22px;
-    text-align: center;
-  }
-  .brand-row {
-    display: flex;
-    align-items: center;
-    gap: 14px;
-  }
-  .brand-title {
-    font-size: clamp(28px, 4vw, 40px);
-    font-weight: 800;
-    letter-spacing: -0.02em;
-    background: linear-gradient(135deg, var(--accent), var(--cyan));
-    -webkit-background-clip: text;
-    -webkit-text-fill-color: transparent;
-  }
-  .hero-badges {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: center;
-    gap: 8px;
-  }
-  .status-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 5px 12px;
-    border-radius: 999px;
-    font-size: 12px;
-    font-weight: 600;
-    background: var(--card);
-    border: 1px solid var(--border);
-    color: var(--muted);
-  }
-  .status-pill.ok { color: var(--emerald); }
-  .search-box {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    width: min(720px, 94vw);
-    background: var(--card);
-    border: 1px solid var(--border);
-    border-radius: 999px;
-    padding: 7px 8px 7px 18px;
-    box-shadow: var(--shadow);
-    transition: border-color .15s, box-shadow .15s;
-  }
-  .search-box:focus-within {
-    border-color: var(--accent);
-    box-shadow: 0 0 0 3px rgba(59,130,246,0.18), var(--shadow);
-  }
-  .search-box input {
-    flex: 1;
-    border: none;
-    outline: none;
-    background: transparent;
-    color: var(--text);
-    font-size: 15px;
-    padding: 8px 4px;
-  }
-  .engine-chip {
-    font-size: 12px;
-    font-weight: 700;
-    padding: 5px 10px;
-    border-radius: 999px;
-    background: var(--card-soft);
-    color: var(--muted);
-    white-space: nowrap;
-  }
+  /* SHARED BUTTONS & CONTROLS */
   .btn-primary {
     border: none;
     background: linear-gradient(135deg, var(--accent), var(--cyan));
     color: #fff;
-    border-radius: 999px;
-    padding: 10px 22px;
+    border-radius: 11px;
+    padding: 9px 18px;
     font-weight: 700;
     font-size: 13px;
     cursor: pointer;
     display: inline-flex;
     align-items: center;
     gap: 7px;
-    transition: transform .12s, opacity .15s;
+    box-shadow: 0 6px 18px rgba(37,99,235,0.28);
+    transition: transform .15s cubic-bezier(.22,1,.36,1), filter .15s, box-shadow .15s;
   }
-  .btn-primary:hover { transform: translateY(-1px); opacity: .95; }
+  .btn-primary:hover { transform: translateY(-1px); filter: brightness(1.06); box-shadow: 0 10px 24px rgba(37,99,235,0.36); }
+  .btn-primary:active { transform: translateY(0); }
   .btn-primary:disabled { opacity: .55; cursor: default; transform: none; }
+
   .btn-soft {
     border: 1px solid var(--border);
     background: var(--card);
@@ -271,132 +208,333 @@ public static class InternalPagesRenderer
     display: inline-flex;
     align-items: center;
     gap: 7px;
-    transition: background .12s, border-color .12s;
+    box-shadow: var(--inset-highlight);
+    transition: background .15s, border-color .15s, transform .15s;
   }
-  .btn-soft:hover { border-color: var(--accent); background: var(--card-soft); }
+  .btn-soft:hover { border-color: var(--accent); background: var(--card-soft); transform: translateY(-1px); }
+
   .btn-danger {
-    border: 1px solid rgba(225,29,72,0.35);
+    border: 1px solid rgba(225,29,72,0.30);
     background: rgba(225,29,72,0.10);
     color: var(--rose);
     border-radius: 10px;
-    padding: 8px 14px;
+    padding: 8px 13px;
     font-weight: 600;
     font-size: 13px;
     cursor: pointer;
     display: inline-flex;
     align-items: center;
-    gap: 7px;
+    gap: 6px;
+    transition: background .15s, border-color .15s;
   }
-  .btn-danger:hover { background: rgba(225,29,72,0.18); }
+  .btn-danger:hover { background: rgba(225,29,72,0.18); border-color: rgba(225,29,72,0.48); }
 
+  /* START PAGE */
+  .start-page {
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    padding: 20px 32px 26px;
+  }
+  .start-topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 12px;
+    max-width: 1180px;
+    width: 100%;
+    margin: 0 auto;
+  }
+  .greet-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--muted);
+    padding: 6px 12px;
+    border-radius: 999px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    box-shadow: var(--inset-highlight);
+  }
+  .top-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .top-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 12px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 700;
+    background: var(--card);
+    border: 1px solid var(--border);
+    color: var(--text);
+    cursor: pointer;
+    transition: border-color .15s, transform .15s;
+  }
+  .top-chip:hover { border-color: var(--accent); transform: translateY(-1px); }
+  .top-chip.ok { color: var(--emerald); border-color: rgba(5,150,105,0.28); }
+  .top-chip.alert { background: linear-gradient(135deg, rgba(37,99,235,0.16), rgba(6,214,242,0.16)); border-color: var(--border-strong); color: var(--accent); }
+
+  .start-center {
+    max-width: 820px;
+    width: 100%;
+    margin: 28px auto;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+  }
+  .hero-header {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 26px;
+    text-align: center;
+  }
+  .brand-row {
+    display: flex;
+    align-items: center;
+    gap: 15px;
+  }
+  .brand-title {
+    font-size: clamp(30px, 4.2vw, 44px);
+    font-weight: 800;
+    letter-spacing: -0.03em;
+    background: linear-gradient(135deg, var(--text) 15%, var(--accent) 62%, var(--cyan));
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+  }
+  .hero-sub {
+    font-size: 13.5px;
+    color: var(--muted);
+    font-weight: 500;
+  }
+  .hero-badges {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+    margin-top: 2px;
+  }
+  .status-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 12px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+    background: var(--card);
+    border: 1px solid var(--border);
+    color: var(--muted);
+    box-shadow: var(--inset-highlight);
+  }
+  .status-pill.ok { color: var(--emerald); }
+
+  /* GLASS SEARCH CAPSULE */
+  .search-box {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: min(760px, 100%);
+    background: var(--card);
+    backdrop-filter: blur(18px);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 7px 8px 7px 20px;
+    box-shadow: var(--shadow), var(--inset-highlight);
+    transition: border-color .18s, box-shadow .18s;
+  }
+  .search-box:focus-within {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 4px rgba(59,130,246,0.16), var(--shadow);
+  }
+  .search-box input {
+    flex: 1;
+    border: none;
+    outline: none;
+    background: transparent;
+    color: var(--text);
+    font-size: 15px;
+    padding: 9px 4px;
+    min-width: 120px;
+  }
+  .engine-select {
+    border: 1px solid var(--border);
+    background: var(--card-soft);
+    color: var(--text);
+    border-radius: 999px;
+    padding: 6px 11px;
+    font-size: 12px;
+    font-weight: 700;
+    outline: none;
+    cursor: pointer;
+  }
+  .kbd-hint {
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--muted);
+    padding: 3px 7px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--card-soft);
+  }
+
+  /* QUICK WORKSPACE DOCK */
   .quick-tools {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+    grid-template-columns: repeat(6, minmax(0, 1fr));
     gap: 10px;
-    width: min(720px, 94vw);
-    margin-top: 22px;
+    width: 100%;
+    margin-top: 24px;
   }
   .quick-card {
     border: 1px solid var(--border);
     background: var(--card);
     color: var(--text);
-    border-radius: 14px;
-    padding: 12px 10px;
+    border-radius: 16px;
+    padding: 13px 10px 12px;
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 8px;
+    gap: 7px;
     cursor: pointer;
-    font-size: 12.5px;
-    font-weight: 600;
-    transition: transform .14s, border-color .14s;
+    box-shadow: var(--shadow), var(--inset-highlight);
+    transition: transform .16s cubic-bezier(.22,1,.36,1), border-color .16s, box-shadow .16s;
   }
-  .quick-card:hover { transform: translateY(-2px); border-color: var(--accent); }
+  .quick-card:hover { transform: translateY(-3px); border-color: var(--border-strong); box-shadow: var(--shadow-hover); }
+  .quick-card-title { font-size: 12.5px; font-weight: 700; }
+  .quick-card-sub { font-size: 11px; color: var(--muted); font-weight: 600; }
   .quick-icon {
-    width: 36px;
-    height: 36px;
-    border-radius: 11px;
+    width: 38px;
+    height: 38px;
+    border-radius: 12px;
     display: flex;
     align-items: center;
     justify-content: center;
     background: var(--card-soft);
   }
-  .dial-header {
-    width: min(720px, 94vw);
+
+  /* SPEED DIAL GRID */
+  .section-bar {
+    width: 100%;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    margin-top: 26px;
-    margin-bottom: 10px;
-    font-size: 12.5px;
-    font-weight: 700;
+    margin-top: 30px;
+    margin-bottom: 12px;
+  }
+  .section-title {
+    font-size: 12px;
+    font-weight: 800;
     color: var(--muted);
     text-transform: uppercase;
-    letter-spacing: 0.05em;
+    letter-spacing: 0.08em;
   }
   .dial-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(126px, 1fr));
     gap: 12px;
-    width: min(720px, 94vw);
+    width: 100%;
   }
   .dial-tile {
     position: relative;
     background: var(--card);
     border: 1px solid var(--border);
-    border-radius: 16px;
-    padding: 16px 10px 14px;
+    border-radius: 18px;
+    padding: 17px 12px 14px;
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 10px;
+    gap: 8px;
     cursor: pointer;
     text-decoration: none;
     color: var(--text);
-    transition: transform .14s, border-color .14s;
+    box-shadow: var(--shadow), var(--inset-highlight);
+    transition: transform .16s cubic-bezier(.22,1,.36,1), border-color .16s, box-shadow .16s;
   }
-  .dial-tile:hover { transform: translateY(-2px); border-color: var(--accent); }
+  .dial-tile:hover { transform: translateY(-3px); border-color: var(--border-strong); box-shadow: var(--shadow-hover); }
+  .dial-tile.add-tile {
+    border-style: dashed;
+    background: transparent;
+    box-shadow: none;
+    justify-content: center;
+    color: var(--muted);
+  }
+  .dial-tile.add-tile:hover { border-color: var(--accent); color: var(--accent); background: var(--card); }
   .dial-del {
     position: absolute;
-    top: 6px;
-    right: 6px;
+    top: 7px;
+    right: 7px;
     width: 22px;
     height: 22px;
     border-radius: 999px;
-    border: none;
-    background: var(--card-soft);
+    border: 1px solid var(--border);
+    background: var(--bg-elevated);
     color: var(--muted);
     cursor: pointer;
     display: none;
     align-items: center;
     justify-content: center;
-    font-size: 12px;
+    font-size: 11px;
   }
   .dial-tile:hover .dial-del { display: flex; }
-  .dial-del:hover { color: var(--rose); }
+  .dial-del:hover { color: var(--rose); border-color: var(--rose); }
   .dial-label {
-    font-size: 12.5px;
-    font-weight: 600;
+    font-size: 13px;
+    font-weight: 700;
     max-width: 100%;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
   }
+  .dial-domain {
+    font-size: 11px;
+    color: var(--muted);
+    max-width: 100%;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    margin-top: -4px;
+  }
 
-  /* HUB LAYOUT FOR INTERNAL PAGES */
+  .start-footer {
+    max-width: 1180px;
+    width: 100%;
+    margin: 16px auto 0;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+
+  /* HUB SHELL FOR MANAGEMENT PAGES */
   .hub-shell {
     display: flex;
     min-height: 100vh;
   }
   .sidebar {
-    width: 244px;
+    width: 256px;
     flex-shrink: 0;
     background: var(--sidebar);
+    backdrop-filter: blur(20px);
     border-right: 1px solid var(--border);
     padding: 20px 14px;
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: 4px;
     position: sticky;
     top: 0;
     height: 100vh;
@@ -404,47 +542,59 @@ public static class InternalPagesRenderer
   .sb-brand {
     display: flex;
     align-items: center;
-    gap: 11px;
+    gap: 12px;
     padding: 6px 10px 16px;
     border-bottom: 1px solid var(--border);
-    margin-bottom: 8px;
+    margin-bottom: 10px;
     cursor: pointer;
   }
-  .sb-brand-name {
+  .sb-brand-name { font-weight: 800; font-size: 16px; letter-spacing: -0.01em; }
+  .sb-brand-sub { font-size: 11px; color: var(--muted); font-weight: 600; }
+  .sb-section {
+    font-size: 10.5px;
     font-weight: 800;
-    font-size: 16px;
-    letter-spacing: -0.01em;
-  }
-  .sb-brand-sub {
-    font-size: 11px;
     color: var(--muted);
-    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    padding: 8px 12px 4px;
   }
   .nav-item {
+    position: relative;
     border: none;
     background: transparent;
     color: var(--muted);
-    border-radius: 11px;
+    border-radius: 12px;
     padding: 10px 12px;
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 11px;
     font-size: 13.5px;
     font-weight: 600;
     cursor: pointer;
     text-align: left;
-    transition: background .12s, color .12s;
+    transition: background .14s, color .14s;
   }
   .nav-item:hover { background: var(--card-soft); color: var(--text); }
   .nav-item.active {
-    background: linear-gradient(135deg, rgba(37,99,235,0.16), rgba(6,182,212,0.14));
+    background: linear-gradient(135deg, rgba(37,99,235,0.16), rgba(6,182,212,0.12));
     color: var(--accent);
+    font-weight: 700;
+  }
+  .nav-item.active::before {
+    content: "";
+    position: absolute;
+    left: 2px;
+    top: 8px;
+    bottom: 8px;
+    width: 3px;
+    border-radius: 3px;
+    background: linear-gradient(180deg, var(--accent), var(--cyan));
   }
   .nav-badge {
     margin-left: auto;
     font-size: 11px;
     font-weight: 700;
-    padding: 2px 7px;
+    padding: 2px 8px;
     border-radius: 999px;
     background: var(--card-soft);
     color: var(--muted);
@@ -457,11 +607,22 @@ public static class InternalPagesRenderer
     flex-direction: column;
     gap: 6px;
   }
+  .sb-version-card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 11px 12px;
+    margin-top: 4px;
+    cursor: pointer;
+    transition: border-color .15s;
+  }
+  .sb-version-card:hover { border-color: var(--accent); }
+
   .main-pane {
     flex: 1;
     min-width: 0;
-    padding: 28px 34px 48px;
-    max-width: 1120px;
+    padding: 30px 38px 54px;
+    max-width: 1180px;
   }
   .page-header {
     display: flex;
@@ -473,15 +634,36 @@ public static class InternalPagesRenderer
   }
   .page-title {
     margin: 0;
-    font-size: 24px;
+    font-size: 26px;
     font-weight: 800;
-    letter-spacing: -0.02em;
+    letter-spacing: -0.025em;
   }
   .page-sub {
-    margin: 4px 0 0;
+    margin: 5px 0 0;
     font-size: 13.5px;
     color: var(--muted);
   }
+
+  /* KPI BENTO ROW */
+  .kpi-strip {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+    gap: 12px;
+    margin-bottom: 20px;
+  }
+  .kpi-card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 14px 18px;
+    display: flex;
+    align-items: center;
+    gap: 13px;
+    box-shadow: var(--shadow), var(--inset-highlight);
+  }
+  .kpi-val { font-size: 21px; font-weight: 800; letter-spacing: -0.02em; }
+  .kpi-lbl { font-size: 12px; font-weight: 600; color: var(--muted); }
+
   .toolbar-row {
     display: flex;
     flex-wrap: wrap;
@@ -493,60 +675,54 @@ public static class InternalPagesRenderer
     background: var(--card);
     border: 1px solid var(--border);
     color: var(--text);
-    border-radius: 10px;
-    padding: 9px 13px;
+    border-radius: 11px;
+    padding: 10px 14px;
     font-size: 13.5px;
     outline: none;
+    transition: border-color .15s, box-shadow .15s;
   }
-  .input-field:focus { border-color: var(--accent); }
+  .input-field:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(59,130,246,0.14); }
   .search-flex { flex: 1; min-width: 220px; }
 
-  .banner-card {
-    background: var(--card);
-    border: 1px solid var(--border);
-    border-radius: 16px;
-    padding: 16px 20px;
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    margin-bottom: 18px;
-    box-shadow: var(--shadow);
-  }
   .cards-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
     gap: 14px;
   }
   .card {
     background: var(--card);
     border: 1px solid var(--border);
-    border-radius: 16px;
-    padding: 16px 18px;
-    box-shadow: var(--shadow);
+    border-radius: 18px;
+    padding: 18px 20px;
+    box-shadow: var(--shadow), var(--inset-highlight);
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 11px;
+    transition: border-color .15s, transform .15s;
   }
+  .card:hover { border-color: var(--border-strong); }
+
   .row-card {
     background: var(--card);
     border: 1px solid var(--border);
-    border-radius: 14px;
-    padding: 14px 18px;
+    border-radius: 16px;
+    padding: 15px 18px;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: 14px;
     margin-bottom: 10px;
+    box-shadow: var(--shadow), var(--inset-highlight);
+    transition: border-color .15s;
   }
-  .row-card:hover { border-color: var(--accent); }
+  .row-card:hover { border-color: var(--border-strong); }
+
   .pill {
     display: inline-flex;
     align-items: center;
     gap: 5px;
-    padding: 3px 9px;
+    padding: 3px 10px;
     border-radius: 999px;
     font-size: 11.5px;
     font-weight: 700;
@@ -559,12 +735,7 @@ public static class InternalPagesRenderer
   .pill.accent { background: rgba(37,99,235,0.14); color: var(--accent); }
 
   /* SWITCH */
-  .switch {
-    position: relative;
-    width: 42px;
-    height: 24px;
-    flex-shrink: 0;
-  }
+  .switch { position: relative; width: 44px; height: 24px; flex-shrink: 0; }
   .switch input { opacity: 0; width: 0; height: 0; }
   .slider {
     position: absolute;
@@ -584,13 +755,13 @@ public static class InternalPagesRenderer
     top: 2px;
     border-radius: 50%;
     background: #fff;
-    box-shadow: 0 1px 4px rgba(0,0,0,0.25);
+    box-shadow: 0 2px 6px rgba(0,0,0,0.28);
     transition: .18s;
   }
-  .switch input:checked + .slider { background: var(--accent); border-color: var(--accent); }
-  .switch input:checked + .slider::before { transform: translateX(18px); }
+  .switch input:checked + .slider { background: linear-gradient(135deg, var(--accent), var(--cyan)); border-color: transparent; }
+  .switch input:checked + .slider::before { transform: translateX(20px); }
 
-  /* PROGRESS BAR */
+  /* PROGRESS */
   .prog-track {
     width: 100%;
     height: 7px;
@@ -608,21 +779,21 @@ public static class InternalPagesRenderer
   /* SPEED TEST */
   .speed-hero {
     display: grid;
-    grid-template-columns: minmax(280px, 380px) 1fr;
+    grid-template-columns: minmax(290px, 390px) 1fr;
     gap: 20px;
     align-items: stretch;
   }
   .gauge-card {
     background: var(--card);
     border: 1px solid var(--border);
-    border-radius: 20px;
-    padding: 22px;
+    border-radius: 22px;
+    padding: 24px;
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
     text-align: center;
-    box-shadow: var(--shadow);
+    box-shadow: var(--shadow), var(--inset-highlight);
   }
   .metrics-grid {
     display: grid;
@@ -633,29 +804,31 @@ public static class InternalPagesRenderer
   .metric-box {
     background: var(--card);
     border: 1px solid var(--border);
-    border-radius: 16px;
-    padding: 14px 16px;
+    border-radius: 18px;
+    padding: 15px 18px;
+    box-shadow: var(--shadow), var(--inset-highlight);
   }
-  .metric-lbl { font-size: 12px; font-weight: 600; color: var(--muted); }
-  .metric-val { font-size: 24px; font-weight: 800; margin-top: 4px; }
+  .metric-lbl { font-size: 12px; font-weight: 700; color: var(--muted); }
+  .metric-val { font-size: 25px; font-weight: 800; margin-top: 5px; letter-spacing: -0.02em; }
   .diag-list {
     background: var(--card);
     border: 1px solid var(--border);
-    border-radius: 16px;
-    padding: 14px 18px;
+    border-radius: 18px;
+    padding: 16px 20px;
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
-    gap: 10px 18px;
+    gap: 12px 18px;
+    box-shadow: var(--shadow), var(--inset-highlight);
   }
-  .diag-item small { display: block; font-size: 11px; color: var(--muted); font-weight: 600; }
-  .diag-item strong { font-size: 13px; word-break: break-word; }
+  .diag-item small { display: block; font-size: 11px; color: var(--muted); font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; }
+  .diag-item strong { font-size: 13.5px; word-break: break-word; }
 
-  /* MODAL */
+  /* MODALS */
   .modal-backdrop {
     position: fixed;
     inset: 0;
-    background: rgba(2, 6, 23, 0.62);
-    backdrop-filter: blur(4px);
+    background: rgba(3, 7, 18, 0.65);
+    backdrop-filter: blur(12px);
     display: none;
     align-items: center;
     justify-content: center;
@@ -669,9 +842,9 @@ public static class InternalPagesRenderer
     overflow-y: auto;
     background: var(--bg-elevated);
     border: 1px solid var(--border);
-    border-radius: 20px;
-    padding: 22px 24px;
-    box-shadow: 0 24px 60px rgba(0,0,0,0.45);
+    border-radius: 22px;
+    padding: 24px 26px;
+    box-shadow: 0 28px 70px rgba(0,0,0,0.52), var(--inset-highlight);
   }
   .form-group { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; }
   .form-group label { font-size: 12.5px; font-weight: 700; color: var(--muted); }
@@ -685,15 +858,15 @@ public static class InternalPagesRenderer
   /* TOAST */
   #toast {
     position: fixed;
-    right: 22px;
-    bottom: 22px;
+    right: 24px;
+    bottom: 24px;
     background: var(--text);
     color: var(--bg);
     padding: 11px 18px;
     border-radius: 12px;
     font-size: 13px;
     font-weight: 700;
-    box-shadow: 0 12px 28px rgba(0,0,0,0.3);
+    box-shadow: 0 14px 32px rgba(0,0,0,0.34);
     opacity: 0;
     transform: translateY(10px);
     pointer-events: none;
@@ -702,7 +875,8 @@ public static class InternalPagesRenderer
   }
   #toast.show { opacity: 1; transform: translateY(0); }
 
-  @media (max-width: 860px) {
+  @media (max-width: 900px) {
+    .quick-tools { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     .hub-shell { flex-direction: column; }
     .sidebar {
       width: 100%;
@@ -716,9 +890,13 @@ public static class InternalPagesRenderer
       padding: 12px;
     }
     .sb-brand { border-bottom: none; padding: 4px 10px; margin: 0; }
-    .sb-footer { display: none; }
-    .main-pane { padding: 20px 16px 36px; }
+    .sb-section, .sb-footer { display: none; }
+    .main-pane { padding: 22px 18px 40px; }
     .speed-hero { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 560px) {
+    .quick-tools { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .kbd-hint { display: none; }
   }
 </style>
 </head>
@@ -759,9 +937,8 @@ public static class InternalPagesRenderer
     catch { send("velto_copy", { text: txt }); toast(label + " copied!"); }
   };
 
-  // Exact Android Velto-Browser Emblem SVG matching img_velto_icon_fg.jpg & VeltoCompassLogo
   const veltoBrandSvg = (px = 42, withBadge = true) => {
-    const badge = withBadge ? `<rect x="2" y="2" width="60" height="60" rx="15" fill="#0B1220"/>` : "";
+    const badge = withBadge ? `<rect x="2" y="2" width="60" height="60" rx="16" fill="#0B1220" stroke="rgba(255,255,255,0.12)" stroke-width="1.5"/>` : "";
     return `<svg width="${px}" height="${px}" viewBox="0 0 64 64" fill="none">
       <defs>
         <linearGradient id="vg" x1="8" y1="56" x2="56" y2="8" gradientUnits="userSpaceOnUse">
@@ -795,23 +972,24 @@ public static class InternalPagesRenderer
       copy: `<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>`,
       trash: `<polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>`,
       update: `<path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/>`,
-      desktop: `<rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/>`
+      desktop: `<rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/>`,
+      sun: `<circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>`,
+      moon: `<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>`
     };
     return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${map[name] || ""}</svg>`;
   };
 
-  // Exact match to Android SpeedDialBrandIcon (real SVGs + Chrome Store check before Google + live domain favicon fallback)
+  const hostOf = (url) => {
+    try { return new URL(url).hostname.toLowerCase().replace(/^www\./, "").replace(/^m\./, ""); }
+    catch { return ""; }
+  };
+
   const brandBadge = (title, url) => {
-    let host = "";
-    try {
-      host = new URL(url).hostname.toLowerCase().replace(/^www\./, "").replace(/^m\./, "");
-    } catch {
-      host = "";
-    }
+    const host = hostOf(url);
     const u = (url || "").toLowerCase();
 
     if (host.includes("chromewebstore") || u.includes("chrome.google.com/webstore")) {
-      return `<div style="width:44px;height:44px;border-radius:14px;background:linear-gradient(135deg,#2563eb,#10b981);display:flex;align-items:center;justify-content:center;color:#fff;box-shadow:0 4px 12px rgba(37,99,235,0.28)">${iconSvg("ext", 22, "#fff")}</div>`;
+      return `<div style="width:44px;height:44px;border-radius:14px;background:linear-gradient(135deg,#2563eb,#10b981);display:flex;align-items:center;justify-content:center;color:#fff;box-shadow:0 6px 14px rgba(37,99,235,0.28)">${iconSvg("ext", 22, "#fff")}</div>`;
     }
     if (host === "google.com" || host.endsWith(".google.com")) {
       return `<div style="width:44px;height:44px;border-radius:14px;background:#fff;border:1px solid #e2e8f0;display:flex;align-items:center;justify-content:center">
@@ -824,12 +1002,12 @@ public static class InternalPagesRenderer
       </div>`;
     }
     if (host === "youtube.com" || host.endsWith(".youtube.com") || host === "youtu.be") {
-      return `<div style="width:44px;height:44px;border-radius:14px;background:#FF0000;display:flex;align-items:center;justify-content:center">
+      return `<div style="width:44px;height:44px;border-radius:14px;background:#FF0000;display:flex;align-items:center;justify-content:center;box-shadow:0 6px 14px rgba(255,0,0,0.24)">
         <svg width="22" height="22" viewBox="0 0 24 24"><polygon points="7,4 20,12 7,20" fill="#FFFFFF"/></svg>
       </div>`;
     }
     if (host === "github.com" || host.endsWith(".github.com")) {
-      return `<div style="width:44px;height:44px;border-radius:14px;background:#161B22;border:1px solid rgba(255,255,255,0.12);display:flex;align-items:center;justify-content:center">
+      return `<div style="width:44px;height:44px;border-radius:14px;background:#161B22;border:1px solid rgba(255,255,255,0.14);display:flex;align-items:center;justify-content:center">
         <svg width="24" height="24" viewBox="0 0 24 24" fill="#FFFFFF"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.57.11.78-.25.78-.55v-2.17c-3.2.7-3.87-1.36-3.87-1.36-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.25.45-2.28 1.19-3.08-.12-.29-.52-1.46.11-3.04 0 0 .97-.31 3.17 1.18a10.9 10.9 0 0 1 5.78 0c2.2-1.49 3.16-1.18 3.16-1.18.63 1.58.23 2.75.11 3.04.74.8 1.19 1.83 1.19 3.08 0 4.41-2.69 5.39-5.25 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.79.55A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5z"/></svg>
       </div>`;
     }
@@ -870,6 +1048,13 @@ public static class InternalPagesRenderer
     return score >= 3 ? { label: "Strong", cls: "ok" } : { label: "Fair", cls: "warn" };
   };
 
+  const greetingText = () => {
+    const h = new Date().getHours();
+    if (h < 12) return "Good morning";
+    if (h < 18) return "Good afternoon";
+    return "Good evening";
+  };
+
   const applyBodyClass = () => {
     document.body.classList.toggle("dark", !!(state.darkMode || state.isIncognito));
     document.body.classList.toggle("incognito", !!state.isIncognito);
@@ -890,87 +1075,166 @@ public static class InternalPagesRenderer
 
   const renderStartPage = () => {
     const activeExt = state.extensions.filter(e => e.enabled).length;
-    const dialHtml = state.bookmarks.slice(0, 12).map(b => `
+    const hasUpdate = !!(state.releaseInfo && state.releaseInfo.isUpdateAvailable);
+
+    const dialHtml = state.bookmarks.slice(0, 11).map(b => `
       <div class="dial-tile" onclick="window.__nav('${esc(b.url)}')">
         <button class="dial-del" title="Remove shortcut" onclick="event.stopPropagation(); window.__delBm('${esc(b.id)}')">✕</button>
         ${brandBadge(b.title, b.url)}
         <div class="dial-label">${esc(b.title)}</div>
+        <div class="dial-domain">${esc(hostOf(b.url) || "bookmark")}</div>
       </div>
     `).join("");
 
     return `
-      <div class="start-wrap">
-        <div class="hero-header">
-          <div class="brand-row">
-            ${veltoBrandSvg(52, true)}
-            <div class="brand-title">${state.isIncognito ? "Velto Incognito" : "Velto-Browser"}</div>
+      <div class="start-page">
+        <div class="start-topbar">
+          <div class="greet-pill">
+            <span style="width:8px;height:8px;border-radius:50%;background:${state.isIncognito ? "var(--accent)" : "var(--emerald)"}"></span>
+            <span>${state.isIncognito ? "Private Incognito Session" : greetingText() + " · Velto Desktop"}</span>
           </div>
-          <div class="hero-badges">
-            <span class="status-pill ok">${iconSvg("shield", 14, "currentColor")} ${state.adBlockerEnabled ? "Velto Shield Active" : "Shield Paused"}</span>
-            <span class="status-pill">${iconSvg("ext", 14, "currentColor")} ${activeExt} Extensions Active</span>
-            <span class="status-pill">${state.isIncognito ? "Private Session · Zero History" : `${state.passwords.length} Saved Logins`}</span>
+          <div class="top-actions">
+            <button class="top-chip ${state.pcInstalled ? "ok" : "alert"}" onclick="${state.pcInstalled ? "window.__nav('velto://settings')" : "send('velto_pc_install')"}">
+              ${iconSvg("desktop", 14, "currentColor")}
+              <span>${state.pcInstalled ? "Installed on PC" : "Install on PC"}</span>
+            </button>
+            <button class="top-chip ${hasUpdate ? "alert" : ""}" onclick="send('velto_open_update_modal')">
+              ${iconSvg("update", 14, "currentColor")}
+              <span>${hasUpdate ? "Update " + esc(state.releaseInfo.tagName) : "v" + esc(state.currentVersion)}</span>
+            </button>
+            <button class="top-chip" onclick="send('velto_toggle_theme')" title="Switch Light / Dark Theme">
+              ${iconSvg(state.darkMode ? "sun" : "moon", 14, "currentColor")}
+            </button>
           </div>
         </div>
 
-        <form class="search-box" onsubmit="event.preventDefault(); window.__search(document.getElementById('start-q').value);">
-          ${iconSvg("search", 18, "var(--muted)")}
-          <input id="start-q" placeholder="Search ${esc(state.searchEngine)} or type any website URL..." autofocus />
-          <span class="engine-chip">${esc(state.searchEngine)}</span>
-          <button class="btn-primary" type="submit">Go</button>
-        </form>
+        <div class="start-center">
+          <div class="hero-header">
+            <div class="brand-row">
+              ${veltoBrandSvg(56, true)}
+              <div>
+                <div class="brand-title">${state.isIncognito ? "Velto Incognito" : "Velto-Browser"}</div>
+                <div class="hero-sub">${state.isIncognito ? "Zero history, isolated cookies & shield active" : "Chromium WebView2 · Built-in Shield, Extensions & Vault"}</div>
+              </div>
+            </div>
+            <div class="hero-badges">
+              <span class="status-pill ok">${iconSvg("shield", 14, "currentColor")} ${state.adBlockerEnabled ? "Velto Shield Active" : "Shield Paused"}</span>
+              <span class="status-pill">${iconSvg("ext", 14, "currentColor")} ${activeExt} Extensions Running</span>
+              <span class="status-pill">${iconSvg("key", 14, "currentColor")} ${state.passwords.length} Saved Logins</span>
+            </div>
+          </div>
 
-        <div class="quick-tools">
-          <button class="quick-card" onclick="window.__nav('velto://passwords')"><div class="quick-icon">${iconSvg("key", 18, "var(--accent)")}</div><span>Passwords</span></button>
-          <button class="quick-card" onclick="window.__nav('velto://extensions')"><div class="quick-icon">${iconSvg("ext", 18, "var(--emerald)")}</div><span>Extensions</span></button>
-          <button class="quick-card" onclick="window.__nav('velto://downloads')"><div class="quick-icon">${iconSvg("dl", 18, "var(--amber)")}</div><span>Downloads</span></button>
-          <button class="quick-card" onclick="window.__nav('velto://speedtest')"><div class="quick-icon">${iconSvg("speed", 18, "var(--cyan)")}</div><span>Speed Test</span></button>
-          <button class="quick-card" onclick="window.__nav('velto://history')"><div class="quick-icon">${iconSvg("hist", 18, "var(--accent)")}</div><span>History</span></button>
-          <button class="quick-card" onclick="window.__nav('velto://settings')"><div class="quick-icon">${iconSvg("gear", 18, "var(--muted)")}</div><span>Settings</span></button>
+          <form class="search-box" onsubmit="event.preventDefault(); window.__search(document.getElementById('start-q').value);">
+            ${iconSvg("search", 18, "var(--muted)")}
+            <input id="start-q" placeholder="Search ${esc(state.searchEngine)} or enter any URL..." autofocus />
+            <span class="kbd-hint">Ctrl+L</span>
+            <select class="engine-select" aria-label="Search engine" onchange="window.__saveSetting('searchEngine', this.value)">
+              ${["Google", "DuckDuckGo", "Brave", "Bing"].map(eng => `<option value="${eng}" ${state.searchEngine === eng ? "selected" : ""}>${eng}</option>`).join("")}
+            </select>
+            <button class="btn-primary" type="submit" style="border-radius:999px;padding:10px 22px">Search</button>
+          </form>
+
+          <div class="quick-tools">
+            <button class="quick-card" onclick="window.__nav('velto://passwords')">
+              <div class="quick-icon" style="background:rgba(59,130,246,0.14)">${iconSvg("key", 18, "var(--accent)")}</div>
+              <div class="quick-card-title">Passwords</div>
+              <div class="quick-card-sub">${state.passwords.length} saved</div>
+            </button>
+            <button class="quick-card" onclick="window.__nav('velto://extensions')">
+              <div class="quick-icon" style="background:rgba(5,150,105,0.14)">${iconSvg("ext", 18, "var(--emerald)")}</div>
+              <div class="quick-card-title">Extensions</div>
+              <div class="quick-card-sub">${activeExt} active</div>
+            </button>
+            <button class="quick-card" onclick="window.__nav('velto://downloads')">
+              <div class="quick-icon" style="background:rgba(217,119,6,0.14)">${iconSvg("dl", 18, "var(--amber)")}</div>
+              <div class="quick-card-title">Downloads</div>
+              <div class="quick-card-sub">${state.downloads.length} files</div>
+            </button>
+            <button class="quick-card" onclick="window.__nav('velto://speedtest')">
+              <div class="quick-icon" style="background:rgba(6,182,212,0.14)">${iconSvg("speed", 18, "var(--cyan)")}</div>
+              <div class="quick-card-title">Speed Test</div>
+              <div class="quick-card-sub">Live Mbps</div>
+            </button>
+            <button class="quick-card" onclick="window.__nav('velto://history')">
+              <div class="quick-icon" style="background:rgba(168,85,247,0.14)">${iconSvg("hist", 18, "#a855f7")}</div>
+              <div class="quick-card-title">History</div>
+              <div class="quick-card-sub">${state.history.length} visits</div>
+            </button>
+            <button class="quick-card" onclick="window.__nav('velto://settings')">
+              <div class="quick-icon">${iconSvg("gear", 18, "var(--muted)")}</div>
+              <div class="quick-card-title">Settings</div>
+              <div class="quick-card-sub">Preferences</div>
+            </button>
+          </div>
+
+          <div class="section-bar">
+            <span class="section-title">Speed Dial &amp; Pinned Sites</span>
+            <button class="btn-soft" style="padding:6px 12px;font-size:12px" onclick="window.__openAddShortcut()">${iconSvg("plus", 13)} Add Shortcut</button>
+          </div>
+          <div class="dial-grid">
+            ${dialHtml}
+            <div class="dial-tile add-tile" onclick="window.__openAddShortcut()">
+              <div style="width:44px;height:44px;border-radius:14px;border:1px dashed var(--border);display:flex;align-items:center;justify-content:center">${iconSvg("plus", 20, "currentColor")}</div>
+              <div class="dial-label">Add Site</div>
+            </div>
+          </div>
         </div>
 
-        <div class="dial-header">
-          <span>Speed Dial &amp; Bookmarks</span>
-          <button class="btn-soft" style="padding:5px 11px;font-size:12px" onclick="window.__openAddShortcut()">${iconSvg("plus", 13)} Add Shortcut</button>
+        <div class="start-footer">
+          <span>Velto-Browser Desktop v${esc(state.currentVersion)} · DPAPI Vault Active</span>
+          <span>Ctrl+T New Tab · Ctrl+Shift+N Incognito · Ctrl+F Find</span>
         </div>
-        <div class="dial-grid">${dialHtml}</div>
       </div>
     `;
   };
 
   const renderHubShell = (bodyHtml) => {
-    const navItems = [
+    const workspaceNav = [
       { id: "start", label: "Start Page", icon: "home", badge: "" },
       { id: "passwords", label: "Passwords", icon: "key", badge: state.passwords.length || "" },
       { id: "extensions", label: "Extensions", icon: "ext", badge: state.extensions.filter(e => e.enabled).length || "" },
-      { id: "downloads", label: "Downloads", icon: "dl", badge: state.downloads.length || "" },
+      { id: "downloads", label: "Downloads", icon: "dl", badge: state.downloads.length || "" }
+    ];
+    const browserNav = [
       { id: "bookmarks", label: "Bookmarks", icon: "bm", badge: state.bookmarks.length || "" },
       { id: "history", label: "History", icon: "hist", badge: state.history.length || "" },
       { id: "speedtest", label: "Speed Test", icon: "speed", badge: "" },
       { id: "settings", label: "Settings", icon: "gear", badge: "" }
     ];
+    const renderItem = (n) => `
+      <button class="nav-item ${state.route === n.id ? 'active' : ''}" onclick="window.__nav('velto://${n.id}')">
+        ${iconSvg(n.icon, 16, "currentColor")}
+        <span>${n.label}</span>
+        ${n.badge !== "" ? `<span class="nav-badge">${n.badge}</span>` : ""}
+      </button>
+    `;
 
     return `
       <div class="hub-shell">
         <aside class="sidebar">
           <div class="sb-brand" onclick="window.__nav('velto://start')">
-            ${veltoBrandSvg(34, true)}
+            ${veltoBrandSvg(36, true)}
             <div>
               <div class="sb-brand-name">Velto-Browser</div>
-              <div class="sb-brand-sub">Desktop Chromium</div>
+              <div class="sb-brand-sub">Desktop Suite</div>
             </div>
           </div>
-          ${navItems.map(n => `
-            <button class="nav-item ${state.route === n.id ? 'active' : ''}" onclick="window.__nav('velto://${n.id}')">
-              ${iconSvg(n.icon, 16, "currentColor")}
-              <span>${n.label}</span>
-              ${n.badge !== "" ? `<span class="nav-badge">${n.badge}</span>` : ""}
-            </button>
-          `).join("")}
+          <div class="sb-section">Workspace</div>
+          ${workspaceNav.map(renderItem).join("")}
+          <div class="sb-section">Browser &amp; Tools</div>
+          ${browserNav.map(renderItem).join("")}
           <div class="sb-footer">
             <button class="nav-item" onclick="send('velto_toggle_theme')">
-              ${iconSvg("gear", 15, "currentColor")}
-              <span>${state.darkMode ? "Switch to Light Mode" : "Switch to Dark Mode"}</span>
+              ${iconSvg(state.darkMode ? "sun" : "moon", 15, "currentColor")}
+              <span>${state.darkMode ? "Light Appearance" : "Dark Appearance"}</span>
             </button>
+            <div class="sb-version-card" onclick="send('velto_open_update_modal')">
+              <div style="display:flex;align-items:center;justify-content:space-between;font-size:12px;font-weight:700">
+                <span>Velto v${esc(state.currentVersion)}</span>
+                <span style="color:var(--accent)">${state.releaseInfo && state.releaseInfo.isUpdateAvailable ? "Update Ready" : "Updates"}</span>
+              </div>
+              <div style="font-size:11px;color:var(--muted);margin-top:2px">Click to check &amp; update in-app</div>
+            </div>
           </div>
         </aside>
         <main class="main-pane">${bodyHtml}</main>
@@ -984,7 +1248,7 @@ public static class InternalPagesRenderer
       !q || (p.siteName + " " + p.siteUrl + " " + p.username + " " + p.notes).toLowerCase().includes(q));
 
     if (list.length === 0) {
-      return `<div class="card"><div style="color:var(--muted)">No saved passwords match your filter. Click <strong>Add Password</strong> or <strong>Import Chrome CSV</strong>.</div></div>`;
+      return `<div class="card"><div style="color:var(--muted)">No saved passwords match your filter. Click <strong>Add Password</strong> or <strong>Import CSV</strong>.</div></div>`;
     }
     return list.map(p => {
       const st = strengthOf(p.password);
@@ -1001,7 +1265,7 @@ public static class InternalPagesRenderer
               <div style="font-size:12.5px;color:var(--muted);overflow:hidden;text-overflow:ellipsis">${esc(p.username || "(no username)")} · ${esc(p.siteUrl)}</div>
             </div>
           </div>
-          <div style="font-family:Consolas,monospace;font-size:13px;background:var(--card-soft);padding:6px 12px;border-radius:8px">
+          <div style="font-family:Consolas,monospace;font-size:13px;background:var(--card-soft);padding:6px 12px;border-radius:9px">
             ${shown ? esc(p.password) : "•".repeat(Math.min(14, Math.max(8, (p.password || "").length)))}
           </div>
           <div style="display:flex;flex-wrap:wrap;gap:6px">
@@ -1018,6 +1282,7 @@ public static class InternalPagesRenderer
 
   const renderPasswords = () => {
     const weakCount = state.passwords.filter(p => strengthOf(p.password).label === "Weak").length;
+    const strongCount = state.passwords.filter(p => strengthOf(p.password).label === "Strong").length;
     return `
       <div class="page-header">
         <div>
@@ -1032,21 +1297,26 @@ public static class InternalPagesRenderer
         </div>
       </div>
 
-      <div class="banner-card">
-        <div style="display:flex;align-items:center;gap:12px">
-          <div class="quick-icon">${iconSvg("shield", 20, weakCount > 0 ? "var(--amber)" : "var(--emerald)")}</div>
-          <div>
-            <div style="font-weight:700">${state.passwords.length} Saved Credentials</div>
-            <div style="font-size:12.5px;color:var(--muted)">${weakCount > 0 ? `${weakCount} weak password(s) detected — consider updating them.` : "All stored passwords look healthy."}</div>
-          </div>
+      <div class="kpi-strip">
+        <div class="kpi-card">
+          <div class="quick-icon" style="background:rgba(59,130,246,0.14)">${iconSvg("key", 18, "var(--accent)")}</div>
+          <div><div class="kpi-val">${state.passwords.length}</div><div class="kpi-lbl">Saved Logins</div></div>
         </div>
-        <label style="display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;cursor:pointer">
-          <input type="checkbox" ${pwRevealAll ? "checked" : ""} onchange="window.__setRevealAll(this.checked)"/> Show All Passwords
-        </label>
+        <div class="kpi-card">
+          <div class="quick-icon" style="background:rgba(5,150,105,0.14)">${iconSvg("shield", 18, "var(--emerald)")}</div>
+          <div><div class="kpi-val">${strongCount}</div><div class="kpi-lbl">Strong Passwords</div></div>
+        </div>
+        <div class="kpi-card">
+          <div class="quick-icon" style="background:${weakCount > 0 ? "rgba(217,119,6,0.14)" : "rgba(5,150,105,0.14)"}">${iconSvg("eye", 18, weakCount > 0 ? "var(--amber)" : "var(--emerald)")}</div>
+          <div><div class="kpi-val">${weakCount}</div><div class="kpi-lbl">Weak / Needs Update</div></div>
+        </div>
       </div>
 
       <div class="toolbar-row">
         <input class="input-field search-flex" placeholder="Search websites, usernames, or notes..." value="${esc(pwFilter)}" oninput="window.__setPwFilter(this.value)" />
+        <label class="btn-soft" style="cursor:pointer">
+          <input type="checkbox" ${pwRevealAll ? "checked" : ""} onchange="window.__setRevealAll(this.checked)"/> Show All Passwords
+        </label>
       </div>
       <div id="pw-list">${renderPwItems()}</div>
     `;
@@ -1059,8 +1329,8 @@ public static class InternalPagesRenderer
     return list.map(ext => `
       <div class="card">
         <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px">
-          <div style="display:flex;gap:11px;align-items:center;min-width:0">
-            <div class="quick-icon">${iconSvg(ext.builtIn ? "shield" : "ext", 18, "var(--accent)")}</div>
+          <div style="display:flex;gap:12px;align-items:center;min-width:0">
+            <div class="quick-icon" style="background:${ext.enabled ? "rgba(59,130,246,0.14)" : "var(--card-soft)"}">${iconSvg(ext.builtIn ? "shield" : "ext", 18, ext.enabled ? "var(--accent)" : "var(--muted)")}</div>
             <div style="min-width:0">
               <div style="font-weight:700;font-size:14.5px">${esc(ext.name)}</div>
               <div style="font-size:11.5px;color:var(--muted)">v${esc(ext.version)} · ${esc(ext.sourceLabel)}</div>
@@ -1071,38 +1341,61 @@ public static class InternalPagesRenderer
             <span class="slider"></span>
           </label>
         </div>
-        <div style="font-size:13px;color:var(--muted);line-height:1.45">${esc(ext.description)}</div>
+        <div style="font-size:13px;color:var(--muted);line-height:1.48">${esc(ext.description)}</div>
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:auto;padding-top:6px">
           <span class="pill accent">Match: ${esc(ext.urlPattern)}</span>
           <div style="display:flex;gap:6px">
             ${!ext.builtIn ? `<button class="btn-soft" style="padding:5px 10px;font-size:12px" onclick="window.__openExtEditor('${esc(ext.id)}')">Edit Code</button>` : ""}
-            ${!ext.builtIn ? `<button class="btn-danger" style="padding:5px 10px;font-size:12px" onclick="send('velto_ext_remove', { id: '${esc(ext.id)}' })">Uninstall</button>` : ""}
+            ${!ext.builtIn ? `<button class="btn-danger" style="padding:5px 10px;font-size:12px" onclick="send('velto_ext_remove', { id: '${esc(ext.id)}' })">Remove</button>` : ""}
           </div>
         </div>
       </div>
     `).join("");
   };
 
-  const renderExtensions = () => `
-    <div class="page-header">
-      <div>
-        <h1 class="page-title">Extensions</h1>
-        <p class="page-sub">Manage built-in shields, Chrome Web Store packages (.crx / .zip), Userscripts &amp; custom JS/CSS.</p>
+  const renderExtensions = () => {
+    const activeCount = state.extensions.filter(e => e.enabled).length;
+    const customCount = state.extensions.filter(e => !e.builtIn).length;
+    return `
+      <div class="page-header">
+        <div>
+          <h1 class="page-title">Extensions</h1>
+          <p class="page-sub">Manage built-in shields, Chrome Web Store packages (.crx / .zip), Userscripts &amp; custom JS/CSS.</p>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:8px">
+          <button class="btn-soft" onclick="send('velto_ext_import_file')">Import .zip / .crx / .user.js</button>
+          <button class="btn-soft" onclick="window.__openExtEditor(null)">New Custom JS / CSS</button>
+          <button class="btn-primary" onclick="window.__nav('https://chromewebstore.google.com')">Chrome Web Store</button>
+        </div>
       </div>
-      <div style="display:flex;flex-wrap:wrap;gap:8px">
-        <button class="btn-primary" onclick="window.__openChromeImport()">${iconSvg("plus", 15, "#fff")} Add Chrome Ext (URL / ID)</button>
-        <button class="btn-soft" onclick="send('velto_ext_import_file')">Import .zip / .crx / .user.js</button>
-        <button class="btn-soft" onclick="window.__openExtEditor(null)">New Custom JS / CSS</button>
-        <button class="btn-soft" onclick="window.__nav('https://chromewebstore.google.com')">Chrome Web Store</button>
+
+      <div class="kpi-strip">
+        <div class="kpi-card">
+          <div class="quick-icon" style="background:rgba(59,130,246,0.14)">${iconSvg("ext", 18, "var(--accent)")}</div>
+          <div><div class="kpi-val">${activeCount}</div><div class="kpi-lbl">Active Extensions</div></div>
+        </div>
+        <div class="kpi-card">
+          <div class="quick-icon" style="background:rgba(5,150,105,0.14)">${iconSvg("shield", 18, "var(--emerald)")}</div>
+          <div><div class="kpi-val">${state.adBlockerEnabled ? "ON" : "PAUSED"}</div><div class="kpi-lbl">Velto Shield Engine</div></div>
+        </div>
+        <div class="kpi-card">
+          <div class="quick-icon" style="background:rgba(6,182,212,0.14)">${iconSvg("plus", 18, "var(--cyan)")}</div>
+          <div><div class="kpi-val">${customCount}</div><div class="kpi-lbl">Imported &amp; Custom</div></div>
+        </div>
       </div>
-    </div>
 
-    <div class="toolbar-row">
-      <input class="input-field search-flex" placeholder="Filter installed extensions..." value="${esc(extFilter)}" oninput="window.__setExtFilter(this.value)" />
-    </div>
+      <form class="toolbar-row" onsubmit="event.preventDefault(); const v=document.getElementById('quick-ext-url').value; if(v){send('velto_ext_add_url',{input:v}); document.getElementById('quick-ext-url').value='';}">
+        <input id="quick-ext-url" class="input-field search-flex" placeholder="Paste Chrome Web Store URL, 32-char Extension ID, or Userscript URL..." />
+        <button class="btn-primary" type="submit">${iconSvg("plus", 15, "#fff")} Install Chrome Ext</button>
+      </form>
 
-    <div id="ext-list" class="cards-grid">${renderExtItems()}</div>
-  `;
+      <div class="toolbar-row">
+        <input class="input-field search-flex" placeholder="Filter installed extensions..." value="${esc(extFilter)}" oninput="window.__setExtFilter(this.value)" />
+      </div>
+
+      <div id="ext-list" class="cards-grid">${renderExtItems()}</div>
+    `;
+  };
 
   const renderDownloadItems = () => {
     const filtered = state.downloads.filter(d => {
@@ -1118,10 +1411,12 @@ public static class InternalPagesRenderer
       const totMb = d.totalBytes > 0 ? (d.totalBytes / (1024 * 1024)).toFixed(1) : "?";
       const pct = d.status === "Completed" ? 100 : (d.totalBytes > 0 ? Math.min(100, Math.round(d.downloadedBytes * 100 / d.totalBytes)) : 25);
       const stCls = d.status === "Completed" ? "ok" : (d.status === "Failed" ? "bad" : (d.status === "Paused" ? "warn" : "accent"));
+      const extLbl = esc((d.fileName.split('.').pop() || 'FILE').slice(0, 4).toUpperCase());
       return `
         <div class="row-card">
+          <div style="width:42px;height:42px;border-radius:12px;background:rgba(59,130,246,0.12);color:var(--accent);font-weight:800;font-size:11px;display:flex;align-items:center;justify-content:center">${extLbl}</div>
           <div style="flex:1;min-width:240px">
-            <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">
+            <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px;flex-wrap:wrap">
               <strong style="font-size:14px">${esc(d.fileName)}</strong>
               <span class="pill ${stCls}">${esc(d.status)}</span>
               <span style="font-size:12px;color:var(--muted)">${esc(d.speedLabel)}</span>
@@ -1140,28 +1435,47 @@ public static class InternalPagesRenderer
     }).join("");
   };
 
-  const renderDownloads = () => `
-    <div class="page-header">
-      <div>
-        <h1 class="page-title">Downloads</h1>
-        <p class="page-sub">Pausable multi-chunk downloads with instant local open &amp; disk cleanup.</p>
+  const renderDownloads = () => {
+    const activeDl = state.downloads.filter(d => d.status === "Downloading").length;
+    const completedDl = state.downloads.filter(d => d.status === "Completed").length;
+    return `
+      <div class="page-header">
+        <div>
+          <h1 class="page-title">Downloads</h1>
+          <p class="page-sub">Pausable multi-chunk downloads with instant local open &amp; disk cleanup.</p>
+        </div>
+        <button class="btn-soft" onclick="send('velto_dl_open_folder')">Open Downloads Folder</button>
       </div>
-      <button class="btn-soft" onclick="send('velto_dl_open_folder')">Open Downloads Folder</button>
-    </div>
 
-    <form class="toolbar-row" onsubmit="event.preventDefault(); const u=document.getElementById('dl-url').value; if(u){send('velto_dl_start',{url:u}); document.getElementById('dl-url').value='';}">
-      <input id="dl-url" class="input-field search-flex" placeholder="Paste direct https:// file URL to start download..." />
-      <button class="btn-primary" type="submit">${iconSvg("dl", 15, "#fff")} Start Download</button>
-    </form>
+      <div class="kpi-strip">
+        <div class="kpi-card">
+          <div class="quick-icon" style="background:rgba(59,130,246,0.14)">${iconSvg("dl", 18, "var(--accent)")}</div>
+          <div><div class="kpi-val">${state.downloads.length}</div><div class="kpi-lbl">Total Downloads</div></div>
+        </div>
+        <div class="kpi-card">
+          <div class="quick-icon" style="background:rgba(217,119,6,0.14)">${iconSvg("speed", 18, "var(--amber)")}</div>
+          <div><div class="kpi-val">${activeDl}</div><div class="kpi-lbl">Active Transfers</div></div>
+        </div>
+        <div class="kpi-card">
+          <div class="quick-icon" style="background:rgba(5,150,105,0.14)">${iconSvg("shield", 18, "var(--emerald)")}</div>
+          <div><div class="kpi-val">${completedDl}</div><div class="kpi-lbl">Ready on Disk</div></div>
+        </div>
+      </div>
 
-    <div class="toolbar-row">
-      ${["All", "Active", "Completed"].map(tab => `
-        <button class="${dlFilter === tab ? 'btn-primary' : 'btn-soft'}" style="padding:7px 14px" onclick="window.__setDlFilter('${tab}')">${tab}</button>
-      `).join("")}
-    </div>
+      <form class="toolbar-row" onsubmit="event.preventDefault(); const u=document.getElementById('dl-url').value; if(u){send('velto_dl_start',{url:u}); document.getElementById('dl-url').value='';}">
+        <input id="dl-url" class="input-field search-flex" placeholder="Paste direct https:// file URL to start download..." />
+        <button class="btn-primary" type="submit">${iconSvg("dl", 15, "#fff")} Start Download</button>
+      </form>
 
-    <div id="dl-list">${renderDownloadItems()}</div>
-  `;
+      <div class="toolbar-row">
+        ${["All", "Active", "Completed"].map(tab => `
+          <button class="${dlFilter === tab ? 'btn-primary' : 'btn-soft'}" style="padding:7px 14px" onclick="window.__setDlFilter('${tab}')">${tab}</button>
+        `).join("")}
+      </div>
+
+      <div id="dl-list">${renderDownloadItems()}</div>
+    `;
+  };
 
   const renderBmItems = () => {
     const q = bmFilter.trim().toLowerCase();
@@ -1205,6 +1519,7 @@ public static class InternalPagesRenderer
     }
     return list.slice(0, 100).map(h => `
       <div class="row-card">
+        ${brandBadge(h.title || "", h.url)}
         <div style="min-width:0;flex:1;cursor:pointer" onclick="window.__nav('${esc(h.url)}')">
           <div style="font-weight:700;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(h.title || h.url)}</div>
           <div style="font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(h.url)}</div>
@@ -1237,20 +1552,20 @@ public static class InternalPagesRenderer
     if (!canvas) return;
     const ctx = canvas.getContext("2d");
     const dpr = window.devicePixelRatio || 1;
-    const W = 280, H = 190;
+    const W = 290, H = 196;
     canvas.width = W * dpr;
     canvas.height = H * dpr;
     ctx.scale(dpr, dpr);
     ctx.clearRect(0, 0, W, H);
 
-    const cx = W / 2, cy = 148, r = 104;
+    const cx = W / 2, cy = 152, r = 108;
     const startA = Math.PI * 0.82;
     const endA = Math.PI * 2.18;
     const sweep = endA - startA;
 
     ctx.lineCap = "round";
     ctx.lineWidth = 14;
-    ctx.strokeStyle = isDark ? "rgba(148,163,184,0.16)" : "rgba(148,163,184,0.28)";
+    ctx.strokeStyle = isDark ? "rgba(148,163,184,0.16)" : "rgba(15,23,42,0.09)";
     ctx.beginPath();
     ctx.arc(cx, cy, r, startA, endA);
     ctx.stroke();
@@ -1268,8 +1583,8 @@ public static class InternalPagesRenderer
     }
 
     const needleA = startA + sweep * pct;
-    const nx = cx + (r - 20) * Math.cos(needleA);
-    const ny = cy + (r - 20) * Math.sin(needleA);
+    const nx = cx + (r - 22) * Math.cos(needleA);
+    const ny = cy + (r - 22) * Math.sin(needleA);
     ctx.strokeStyle = isDark ? "#f8fafc" : "#0f172a";
     ctx.lineWidth = 3.5;
     ctx.beginPath();
@@ -1279,7 +1594,7 @@ public static class InternalPagesRenderer
 
     ctx.fillStyle = "#3b82f6";
     ctx.beginPath();
-    ctx.arc(cx, cy, 7, 0, Math.PI * 2);
+    ctx.arc(cx, cy, 7.5, 0, Math.PI * 2);
     ctx.fill();
   };
 
@@ -1299,9 +1614,9 @@ public static class InternalPagesRenderer
 
       <div class="speed-hero">
         <div class="gauge-card">
-          <canvas id="speed-canvas" style="width:280px;height:190px"></canvas>
-          <div id="st-mbps" style="font-size:34px;font-weight:800;margin-top:-18px">${s.gaugeMbps > 0 ? s.gaugeMbps.toFixed(1) : "0.0"} <span style="font-size:15px;color:var(--muted);font-weight:600">Mbps</span></div>
-          <div id="st-phase" style="font-size:13px;font-weight:600;color:${s.errorMessage ? 'var(--rose)' : 'var(--accent)'};margin-top:8px">${esc(s.errorMessage ? s.errorMessage : s.phase)}</div>
+          <canvas id="speed-canvas" style="width:290px;height:196px"></canvas>
+          <div id="st-mbps" style="font-size:36px;font-weight:800;margin-top:-18px">${s.gaugeMbps > 0 ? s.gaugeMbps.toFixed(1) : "0.0"} <span style="font-size:15px;color:var(--muted);font-weight:600">Mbps</span></div>
+          <div id="st-phase" style="font-size:13px;font-weight:700;color:${s.errorMessage ? 'var(--rose)' : 'var(--accent)'};margin-top:8px">${esc(s.errorMessage ? s.errorMessage : s.phase)}</div>
         </div>
 
         <div>
@@ -1332,19 +1647,19 @@ public static class InternalPagesRenderer
       <div class="page-header">
         <div>
           <h1 class="page-title">Settings</h1>
-          <p class="page-sub">Appearance, Velto Shield protection, search defaults, proxy &amp; GitHub releases.</p>
+          <p class="page-sub">Appearance, Velto Shield protection, PC installation, search defaults &amp; in-app updates.</p>
         </div>
       </div>
 
       <div class="cards-grid">
         <div class="card">
-          <div style="font-weight:800;font-size:15.5px">Appearance &amp; Shell</div>
+          <div style="font-weight:800;font-size:16px">Appearance &amp; Shell</div>
           <div style="display:flex;align-items:center;justify-content:space-between;padding:6px 0">
-            <div><div style="font-weight:600">Dark Mode Chrome</div><div style="font-size:12px;color:var(--muted)">Nocturnal palette across tabs &amp; pages</div></div>
+            <div><div style="font-weight:600">Dark Mode Chrome</div><div style="font-size:12px;color:var(--muted)">Obsidian palette across tabs &amp; pages</div></div>
             <label class="switch"><input type="checkbox" ${state.darkMode ? "checked" : ""} onchange="window.__saveSetting('darkMode', this.checked)"><span class="slider"></span></label>
           </div>
           <div style="display:flex;align-items:center;justify-content:space-between;padding:6px 0">
-            <div><div style="font-weight:600">Show Bookmarks Bar</div><div style="font-size:12px;color:var(--muted)">Pin top quick-access bookmark chips</div></div>
+            <div><div style="font-weight:600">Show Bookmarks Bar</div><div style="font-size:12px;color:var(--muted)">Pin quick-access bookmark bar below omnibox</div></div>
             <label class="switch"><input type="checkbox" ${state.showBookmarksBar ? "checked" : ""} onchange="window.__saveSetting('showBookmarksBar', this.checked)"><span class="slider"></span></label>
           </div>
           <div style="display:flex;align-items:center;justify-content:space-between;padding:6px 0">
@@ -1358,7 +1673,7 @@ public static class InternalPagesRenderer
         </div>
 
         <div class="card">
-          <div style="font-weight:800;font-size:15.5px">Velto Shield &amp; Privacy</div>
+          <div style="font-weight:800;font-size:16px">Velto Shield &amp; Privacy</div>
           <div style="display:flex;align-items:center;justify-content:space-between;padding:6px 0">
             <div><div style="font-weight:600">Ad &amp; Tracker Blocker</div><div style="font-size:12px;color:var(--muted)">Filter analytics &amp; ad-network requests</div></div>
             <label class="switch"><input type="checkbox" ${state.adBlockerEnabled ? "checked" : ""} onchange="window.__saveSetting('adBlockerEnabled', this.checked)"><span class="slider"></span></label>
@@ -1374,7 +1689,7 @@ public static class InternalPagesRenderer
         </div>
 
         <div class="card">
-          <div style="font-weight:800;font-size:15.5px">Search Engine &amp; Proxy</div>
+          <div style="font-weight:800;font-size:16px">Search Engine &amp; Proxy</div>
           <div class="form-group">
             <label>Default Search Engine</label>
             <select class="input-field" onchange="window.__saveSetting('searchEngine', this.value)">
@@ -1392,9 +1707,9 @@ public static class InternalPagesRenderer
 
         <div class="card">
           <div style="display:flex;align-items:center;gap:12px">
-            <div class="quick-icon">${iconSvg("desktop", 20, "var(--accent)")}</div>
+            <div class="quick-icon" style="background:rgba(59,130,246,0.14)">${iconSvg("desktop", 20, "var(--accent)")}</div>
             <div>
-              <div style="font-weight:800;font-size:15.5px">Windows PC Installation</div>
+              <div style="font-weight:800;font-size:16px">Windows PC Installation</div>
               <div style="font-size:12px;color:var(--muted)">${state.pcInstalled ? "Installed in Windows AppData & Start Menu" : "Running portable — install to pin on Desktop & Apps"}</div>
             </div>
           </div>
@@ -1408,11 +1723,11 @@ public static class InternalPagesRenderer
           <div style="display:flex;align-items:center;gap:12px">
             ${veltoBrandSvg(44, true)}
             <div>
-              <div style="font-weight:800;font-size:15.5px">Velto-Browser Desktop v${esc(state.currentVersion)}</div>
-              <div style="font-size:12px;color:var(--muted)">Repo: stalker-one/veltobrowserprivate · WebView2 Chromium</div>
+              <div style="font-weight:800;font-size:16px">Velto-Browser Desktop v${esc(state.currentVersion)}</div>
+              <div style="font-size:12px;color:var(--muted)">Chromium WebView2 Engine · In-App Self-Updater</div>
             </div>
           </div>
-          <div style="font-size:13px;color:var(--muted)">${r ? esc(r.message) : "Check for updates and download directly inside this window."}</div>
+          <div style="font-size:13px;color:var(--muted)">${r ? esc(r.message) : "Check for updates, download, and install cleanly inside this window."}</div>
           <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:auto">
             <button class="btn-primary" onclick="send('velto_open_update_modal')">${iconSvg("update", 15, "#fff")} Check &amp; Update In-App</button>
           </div>
@@ -1440,7 +1755,7 @@ public static class InternalPagesRenderer
     if (state.isCheckingUpdate) {
       bodyHtml = `<div style="padding:18px 0;color:var(--accent);font-weight:600">Checking latest release v1.1.x from Velto release channel...</div>`;
     } else if (!r) {
-      bodyHtml = `<div style="padding:12px 0;color:var(--muted)">Click Check Now to fetch release details cleanly inside Velto-Browser.</div>`;
+      bodyHtml = `<div style="padding:12px 0;color:var(--muted)">Click Check Again to fetch release details cleanly inside Velto-Browser.</div>`;
     } else if (!r.ok) {
       bodyHtml = `<div class="pill bad" style="margin:8px 0">${esc(r.message)}</div>`;
     } else {
@@ -1450,7 +1765,7 @@ public static class InternalPagesRenderer
           <span class="pill ${r.isUpdateAvailable ? "accent" : "ok"}">${r.isUpdateAvailable ? "Update Ready: " + esc(r.tagName) : "Up to Date: " + esc(r.tagName)}</span>
           <span style="font-size:12.5px;color:var(--muted)">Installed: v${esc(state.currentVersion)}${sizeStr}</span>
         </div>
-        <div style="background:var(--card-soft);border:1px solid var(--border);border-radius:12px;padding:12px 14px;font-size:12.5px;line-height:1.5;color:var(--text);white-space:pre-line;max-height:160px;overflow-y:auto;margin-bottom:14px">${esc(r.releaseNotes || r.message)}</div>
+        <div style="background:var(--card-soft);border:1px solid var(--border);border-radius:14px;padding:13px 15px;font-size:12.5px;line-height:1.55;color:var(--text);white-space:pre-line;max-height:170px;overflow-y:auto;margin-bottom:14px">${esc(r.releaseNotes || r.message)}</div>
       `;
 
       if (dl.state === "Downloading") {
@@ -1464,9 +1779,7 @@ public static class InternalPagesRenderer
           </div>
         `;
       } else if (dl.state === "Ready") {
-        bodyHtml += `
-          <div class="pill ok" style="margin-bottom:12px;padding:7px 12px;font-size:12.5px">Package downloaded (${dlMb} MB). Ready to install &amp; relaunch!</div>
-        `;
+        bodyHtml += `<div class="pill ok" style="margin-bottom:12px;padding:8px 12px;font-size:12.5px">Package downloaded (${dlMb} MB). Ready to install &amp; relaunch!</div>`;
       } else if (dl.state === "Failed" && dl.errorMessage) {
         bodyHtml += `<div class="pill bad" style="margin-bottom:12px">${esc(dl.errorMessage)}</div>`;
       }
@@ -1488,10 +1801,10 @@ public static class InternalPagesRenderer
 
     um.innerHTML = `
       <div class="modal-box">
-        <div style="display:flex;align-items:center;gap:12px;margin-bottom:14px">
+        <div style="display:flex;align-items:center;gap:13px;margin-bottom:16px">
           ${veltoBrandSvg(44, true)}
           <div>
-            <h3 style="margin:0;font-size:18px">Velto-Browser In-App Update</h3>
+            <h3 style="margin:0;font-size:18px;font-weight:800">Velto-Browser In-App Update</h3>
             <div style="font-size:12px;color:var(--muted)">Downloads &amp; installs directly — stays inside Velto-Browser</div>
           </div>
         </div>
@@ -1526,7 +1839,6 @@ public static class InternalPagesRenderer
     }
   };
 
-  // Global event handlers bound cleanly to window
   window.__nav = (url) => send("velto_nav", { url });
   window.__search = (query) => send("velto_search", { query });
   window.__copyStr = (txt, lbl) => copyText(txt, lbl);
@@ -1557,6 +1869,7 @@ public static class InternalPagesRenderer
     state[key] = val;
     send("velto_setting_update", { key, value: val });
     if (key === "darkMode") applyBodyClass();
+    if (key === "searchEngine" && (state.route === "start" || state.route === "incognito")) render();
     if (key === "darkMode" && state.route === "speedtest") drawSpeedGauge(state.speedTest.gaugeMbps || 0, !!(state.darkMode || state.isIncognito));
     toast("Settings saved");
   };
@@ -1601,18 +1914,6 @@ public static class InternalPagesRenderer
       <div style="display:flex;justify-content:flex-end;gap:8px">
         <button class="btn-soft" onclick="document.getElementById('modal-root').classList.remove('open')">Cancel</button>
         <button class="btn-primary" onclick="send('velto_pw_upsert',{id:${JSON.stringify(id)},siteName:document.getElementById('m-pw-s').value,siteUrl:document.getElementById('m-pw-u').value,username:document.getElementById('m-pw-usr').value,password:document.getElementById('m-pw-p').value,notes:document.getElementById('m-pw-n').value}); document.getElementById('modal-root').classList.remove('open'); toast('Saved to vault');">Save</button>
-      </div>
-    `);
-  };
-
-  window.__openChromeImport = () => {
-    openModal(`
-      <h3 style="margin:0 0 10px">Install Chrome Extension</h3>
-      <p style="font-size:13px;color:var(--muted);margin:0 0 14px">Paste any Chrome Web Store URL, 32-character Extension ID, or remote Userscript URL.</p>
-      <div class="form-group"><label>URL or Extension ID</label><input id="m-ext-url" class="input-field" placeholder="https://chromewebstore.google.com/detail/... or Extension ID" /></div>
-      <div style="display:flex;justify-content:flex-end;gap:8px">
-        <button class="btn-soft" onclick="document.getElementById('modal-root').classList.remove('open')">Cancel</button>
-        <button class="btn-primary" onclick="const v=document.getElementById('m-ext-url').value; if(v){send('velto_ext_add_url',{input:v}); document.getElementById('modal-root').classList.remove('open');}">Install</button>
       </div>
     `);
   };

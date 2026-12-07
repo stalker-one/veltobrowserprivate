@@ -11,6 +11,7 @@ import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.browser.ApkInstallResult
+import com.example.browser.ApkPreflightResult
 import com.example.browser.ChromeExtensionImporter
 import com.example.browser.DownloadProgressSnapshot
 import com.example.browser.FastDownloadEngine
@@ -1305,13 +1306,53 @@ class BrowserViewModel(
                     throw IllegalStateException("Downloaded APK file is empty.")
                 }
 
-                _uiState.update { state ->
-                    state.copy(
-                        updateDownloadUiState = UpdateDownloadUiState.Ready(
-                            localPath = finalFile.absolutePath,
-                            fileName = safeName
-                        )
-                    )
+                when (val preflight = LocalApkUpdater.verifyApkForInPlaceUpdate(getApplication(), finalFile.absolutePath)) {
+                    is ApkPreflightResult.Compatible -> {
+                        _uiState.update { state ->
+                            state.copy(
+                                updateDownloadUiState = UpdateDownloadUiState.Ready(
+                                    localPath = finalFile.absolutePath,
+                                    fileName = safeName
+                                )
+                            )
+                        }
+                    }
+                    is ApkPreflightResult.SignatureConflict -> {
+                        _uiState.update { state ->
+                            state.copy(
+                                updateDownloadUiState = UpdateDownloadUiState.SignatureConflict(
+                                    localPath = finalFile.absolutePath,
+                                    fileName = safeName,
+                                    message = "Installed app key (${preflight.installedShaPrefix}…) differs from ${preflight.apkVersionLabel} (${preflight.apkShaPrefix}…). Android cannot overwrite across different signing keys — save to Downloads & uninstall the old build once, then install from Downloads."
+                                )
+                            )
+                        }
+                    }
+                    is ApkPreflightResult.VersionDowngrade -> {
+                        _uiState.update { state ->
+                            state.copy(
+                                updateDownloadUiState = UpdateDownloadUiState.Error(
+                                    "Release ${preflight.apkVersionName} (build ${preflight.apkCode}) is older than your installed build ${preflight.installedCode}. Push/trigger a newer GitHub Release build."
+                                )
+                            )
+                        }
+                    }
+                    is ApkPreflightResult.PackageMismatch -> {
+                        _uiState.update { state ->
+                            state.copy(
+                                updateDownloadUiState = UpdateDownloadUiState.Error(
+                                    "APK package ID (${preflight.actualPackage}) does not match ${preflight.expectedPackage}."
+                                )
+                            )
+                        }
+                    }
+                    is ApkPreflightResult.InvalidApk -> {
+                        _uiState.update { state ->
+                            state.copy(
+                                updateDownloadUiState = UpdateDownloadUiState.Error(preflight.reason)
+                            )
+                        }
+                    }
                 }
             } catch (e: CancellationException) {
                 partFile.delete()
@@ -1331,23 +1372,92 @@ class BrowserViewModel(
         }
     }
 
+    fun saveConflictApkAndUninstall() {
+        val conflict = _uiState.value.updateDownloadUiState as? UpdateDownloadUiState.SignatureConflict ?: return
+        viewModelScope.launch {
+            val savedLabel = LocalApkUpdater.exportApkToPublicDownloads(
+                context = getApplication(),
+                sourcePath = conflict.localPath,
+                fileName = conflict.fileName
+            )
+            if (savedLabel == null) {
+                showToast("Could not copy APK to public Downloads folder.")
+                return@launch
+            }
+            _uiState.update { state ->
+                state.copy(
+                    updateDownloadUiState = conflict.copy(
+                        savedPathLabel = savedLabel,
+                        message = "Saved $savedLabel! After uninstalling this older build, tap the APK in your phone's Files / Downloads app to install."
+                    )
+                )
+            }
+            showToast("Saved $savedLabel — confirm Uninstall, then install from Downloads.")
+            LocalApkUpdater.launchAppUninstall(getApplication())
+        }
+    }
+
     fun installModalApk() {
         val ready = _uiState.value.updateDownloadUiState as? UpdateDownloadUiState.Ready ?: return
-        when (val result = fastDownloader.installApk(ready.localPath, ready.fileName)) {
-            is ApkInstallResult.Launched -> {
-                showToast("Opening Android installer for ${ready.fileName}")
-            }
-            is ApkInstallResult.NeedsUnknownSourcesPermission -> {
-                showToast("Allow \"Install unknown apps\" for Velto-Browser, then tap Install Update again")
-            }
-            is ApkInstallResult.FileMissing -> {
-                _uiState.update {
-                    it.copy(updateDownloadUiState = UpdateDownloadUiState.Error("Update package missing. Tap Download Update again."))
+        viewModelScope.launch {
+            when (val preflight = LocalApkUpdater.verifyApkForInPlaceUpdate(getApplication(), ready.localPath)) {
+                is ApkPreflightResult.SignatureConflict -> {
+                    _uiState.update {
+                        it.copy(
+                            updateDownloadUiState = UpdateDownloadUiState.SignatureConflict(
+                                localPath = ready.localPath,
+                                fileName = ready.fileName,
+                                message = "Installed app key (${preflight.installedShaPrefix}…) differs from ${preflight.apkVersionLabel} (${preflight.apkShaPrefix}…). Save to Downloads & uninstall the older build once to switch cleanly."
+                            )
+                        )
+                    }
+                    return@launch
                 }
+                is ApkPreflightResult.VersionDowngrade -> {
+                    _uiState.update {
+                        it.copy(
+                            updateDownloadUiState = UpdateDownloadUiState.Error(
+                                "Release build ${preflight.apkCode} is older than installed build ${preflight.installedCode}."
+                            )
+                        )
+                    }
+                    return@launch
+                }
+                is ApkPreflightResult.PackageMismatch -> {
+                    _uiState.update {
+                        it.copy(
+                            updateDownloadUiState = UpdateDownloadUiState.Error(
+                                "Package ID mismatch (${preflight.actualPackage})."
+                            )
+                        )
+                    }
+                    return@launch
+                }
+                is ApkPreflightResult.InvalidApk -> {
+                    _uiState.update {
+                        it.copy(updateDownloadUiState = UpdateDownloadUiState.Error(preflight.reason))
+                    }
+                    return@launch
+                }
+                is ApkPreflightResult.Compatible -> Unit
             }
-            is ApkInstallResult.Error -> {
-                _uiState.update {
-                    it.copy(updateDownloadUiState = UpdateDownloadUiState.Error(result.message))
+
+            when (val result = fastDownloader.installApk(ready.localPath, ready.fileName)) {
+                is ApkInstallResult.Launched -> {
+                    showToast("Opening Android installer for ${ready.fileName}")
+                }
+                is ApkInstallResult.NeedsUnknownSourcesPermission -> {
+                    showToast("Allow \"Install unknown apps\" for Velto-Browser, then tap Install Update again")
+                }
+                is ApkInstallResult.FileMissing -> {
+                    _uiState.update {
+                        it.copy(updateDownloadUiState = UpdateDownloadUiState.Error("Update package missing. Tap Download Update again."))
+                    }
+                }
+                is ApkInstallResult.Error -> {
+                    _uiState.update {
+                        it.copy(updateDownloadUiState = UpdateDownloadUiState.Error(result.message))
+                    }
                 }
             }
         }

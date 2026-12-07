@@ -75,33 +75,33 @@ public sealed class MainBrowserForm : Form
     private CancellationTokenSource? _updateDownloadCts;
 
     // Top chrome controls
-    private readonly BufferedContainerPanel _tabStripRow = new() { Dock = DockStyle.Top, Height = 42 };
+    private readonly BufferedContainerPanel _tabStripRow = new() { Dock = DockStyle.Top, Height = 44 };
     private readonly VeltoChromeTabStrip _tabStrip = new() { Dock = DockStyle.Fill };
-    private readonly FlowLayoutPanel _tabRightActions = new() { Dock = DockStyle.Right, Width = 82, Padding = new Padding(4, 6, 8, 4), WrapContents = false };
+    private readonly FlowLayoutPanel _tabRightActions = new() { Dock = DockStyle.Right, Width = 84, Padding = new Padding(4, 7, 10, 5), WrapContents = false };
     private readonly VeltoIconButton _incognitoQuickBtn = new() { IconKind = VeltoIconKind.Incognito, Size = new Size(32, 30), IconSize = 16 };
     private readonly VeltoIconButton _themeQuickBtn = new() { IconKind = VeltoIconKind.Moon, Size = new Size(32, 30), IconSize = 16 };
 
-    private readonly BufferedContainerPanel _toolbarRow = new() { Dock = DockStyle.Top, Height = 48, Padding = new Padding(10, 6, 10, 6) };
+    private readonly BufferedContainerPanel _toolbarRow = new() { Dock = DockStyle.Top, Height = 50, Padding = new Padding(12, 7, 12, 7) };
     private readonly VeltoLoadingBar _loadingBar = new();
-    private readonly BufferedContainerPanel _omniboxPill = new() { Dock = DockStyle.Fill, Margin = new Padding(6, 1, 8, 1), Padding = new Padding(10, 4, 8, 4) };
+    private readonly BufferedContainerPanel _omniboxPill = new() { Dock = DockStyle.Fill, Margin = new Padding(8, 0, 10, 0), Padding = new Padding(12, 4, 8, 4) };
     private readonly TextBox _omnibox = new() { BorderStyle = BorderStyle.None, Dock = DockStyle.Fill, Font = new Font("Segoe UI", 10f) };
 
-    private readonly VeltoIconButton _backBtn = new() { IconKind = VeltoIconKind.Back, Size = new Size(34, 34), IconSize = 17 };
-    private readonly VeltoIconButton _fwdBtn = new() { IconKind = VeltoIconKind.Forward, Size = new Size(34, 34), IconSize = 17 };
-    private readonly VeltoIconButton _reloadBtn = new() { IconKind = VeltoIconKind.Reload, Size = new Size(34, 34), IconSize = 17 };
-    private readonly VeltoIconButton _homeBtn = new() { IconKind = VeltoIconKind.Home, Size = new Size(34, 34), IconSize = 17 };
-    private readonly VeltoIconButton _securityBtn = new() { IconKind = VeltoIconKind.Lock, Size = new Size(26, 26), IconSize = 16 };
-    private readonly VeltoIconButton _shieldBtn = new() { IconKind = VeltoIconKind.Shield, PillText = "0", Size = new Size(50, 24), IconSize = 14 };
+    private readonly VeltoIconButton _backBtn = new() { IconKind = VeltoIconKind.Back, Size = new Size(34, 34), IconSize = 16 };
+    private readonly VeltoIconButton _fwdBtn = new() { IconKind = VeltoIconKind.Forward, Size = new Size(34, 34), IconSize = 16 };
+    private readonly VeltoIconButton _reloadBtn = new() { IconKind = VeltoIconKind.Reload, Size = new Size(34, 34), IconSize = 16 };
+    private readonly VeltoIconButton _homeBtn = new() { IconKind = VeltoIconKind.Home, Size = new Size(34, 34), IconSize = 16 };
+    private readonly VeltoIconButton _securityBtn = new() { IconKind = VeltoIconKind.Lock, Size = new Size(26, 26), IconSize = 15 };
+    private readonly VeltoIconButton _shieldBtn = new() { IconKind = VeltoIconKind.Shield, PillText = "0", Size = new Size(52, 24), IconSize = 14 };
     private readonly VeltoIconButton _autofillBtn = new() { IconKind = VeltoIconKind.Key, PillText = "Fill", Size = new Size(58, 24), IconSize = 13, Visible = false };
     private readonly VeltoIconButton _bookmarkBtn = new() { IconKind = VeltoIconKind.Star, Size = new Size(28, 26), IconSize = 15 };
 
-    private readonly VeltoIconButton _passwordsBtn = new() { IconKind = VeltoIconKind.Key, Size = new Size(34, 34), IconSize = 17 };
-    private readonly VeltoIconButton _downloadsBtn = new() { IconKind = VeltoIconKind.Download, Size = new Size(34, 34), IconSize = 17 };
-    private readonly VeltoIconButton _extBtn = new() { IconKind = VeltoIconKind.Extension, Size = new Size(34, 34), IconSize = 17 };
-    private readonly VeltoIconButton _speedTestBtn = new() { IconKind = VeltoIconKind.SpeedTest, Size = new Size(34, 34), IconSize = 17 };
-    private readonly VeltoIconButton _menuBtn = new() { IconKind = VeltoIconKind.MoreDots, Size = new Size(34, 34), IconSize = 17 };
+    private readonly VeltoIconButton _passwordsBtn = new() { IconKind = VeltoIconKind.Key, Size = new Size(34, 34), IconSize = 16 };
+    private readonly VeltoIconButton _downloadsBtn = new() { IconKind = VeltoIconKind.Download, Size = new Size(34, 34), IconSize = 16 };
+    private readonly VeltoIconButton _extBtn = new() { IconKind = VeltoIconKind.Extension, Size = new Size(34, 34), IconSize = 16 };
+    private readonly VeltoIconButton _speedTestBtn = new() { IconKind = VeltoIconKind.SpeedTest, Size = new Size(34, 34), IconSize = 16 };
+    private readonly VeltoIconButton _menuBtn = new() { IconKind = VeltoIconKind.MoreDots, Size = new Size(34, 34), IconSize = 16 };
 
-    private readonly FlowLayoutPanel _bookmarksBar = new() { Dock = DockStyle.Top, Height = 34, Padding = new Padding(12, 4, 12, 4), AutoScroll = false, WrapContents = false };
+    private readonly FlowLayoutPanel _bookmarksBar = new() { Dock = DockStyle.Top, Height = 34, Padding = new Padding(14, 4, 14, 4), AutoScroll = false, WrapContents = false };
     private readonly BufferedContainerPanel _findBar = new() { Dock = DockStyle.Top, Height = 40, Visible = false, Padding = new Padding(12, 5, 12, 5) };
     private readonly BufferedContainerPanel _savePasswordBar = new() { Dock = DockStyle.Top, Height = 42, Visible = false, Padding = new Padding(12, 6, 12, 6) };
     private readonly BufferedContainerPanel _contentHost = new() { Dock = DockStyle.Fill };
@@ -212,9 +212,16 @@ public sealed class MainBrowserForm : Form
         _omniboxPill.Paint += (_, e) =>
         {
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            var r = new RectangleF(0.5f, 0.5f, _omniboxPill.Width - 2f, _omniboxPill.Height - 2f);
-            using var path = VeltoGeometry.RoundedRect(r, r.Height / 2f);
+            var outer = new RectangleF(0.5f, 0.5f, _omniboxPill.Width - 2f, _omniboxPill.Height - 2f);
             bool focused = _omnibox.Focused;
+            if (focused)
+            {
+                using var glowPath = VeltoGeometry.RoundedRect(outer, outer.Height / 2f);
+                using var glowPen = new Pen(Color.FromArgb(65, _palette.Accent), 3f);
+                e.Graphics.DrawPath(glowPen, glowPath);
+            }
+            var r = new RectangleF(1f, 1f, _omniboxPill.Width - 3f, _omniboxPill.Height - 3f);
+            using var path = VeltoGeometry.RoundedRect(r, r.Height / 2f);
             using var bgBrush = new SolidBrush(focused ? _palette.OmniboxFocusBg : _palette.OmniboxBg);
             using var borderPen = new Pen(focused ? _palette.Accent : _palette.Border, focused ? 1.5f : 1f);
             e.Graphics.FillPath(bgBrush, path);
@@ -1443,7 +1450,7 @@ public sealed class MainBrowserForm : Form
     {
         _bookmarksBar.Visible = _settings.ShowBookmarksBar && _bookmarks.Count > 0;
         _bookmarksBar.Controls.Clear();
-        foreach (var bm in _bookmarks.Take(12))
+        foreach (var bm in _bookmarks.Take(14))
         {
             var captured = bm;
             var btn = new Button
@@ -1451,16 +1458,18 @@ public sealed class MainBrowserForm : Form
                 Text = captured.Title.Length > 20 ? captured.Title[..20] + "…" : captured.Title,
                 AutoSize = true,
                 FlatStyle = FlatStyle.Flat,
-                Height = 26,
-                Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
-                BackColor = _palette.CardBg,
-                ForeColor = _palette.TextPrimary,
+                Height = 25,
+                Font = new Font("Segoe UI", 8.5f, FontStyle.Regular),
+                BackColor = _palette.ToolbarBg,
+                ForeColor = _palette.TextMuted,
                 Cursor = Cursors.Hand,
                 Margin = new Padding(0, 0, 6, 0),
-                Padding = new Padding(10, 0, 10, 0)
+                Padding = new Padding(9, 0, 9, 0)
             };
             btn.FlatAppearance.BorderSize = 0;
             btn.FlatAppearance.MouseOverBackColor = _palette.HoverOverlay;
+            btn.MouseEnter += (_, _) => btn.ForeColor = _palette.TextPrimary;
+            btn.MouseLeave += (_, _) => btn.ForeColor = _palette.TextMuted;
             btn.Click += async (_, _) =>
             {
                 if (_activeTab != null) await NavigateTabAsync(_activeTab, captured.Url);

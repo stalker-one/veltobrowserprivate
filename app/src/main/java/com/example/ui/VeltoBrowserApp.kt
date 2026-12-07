@@ -504,7 +504,8 @@ private fun AuthenticatedVeltoBrowser(
                 onCheckAgain = { viewModel.checkForAppUpdates(autoShowModal = true, silentIfUpToDate = false) },
                 onDownloadUpdate = viewModel::startModalApkDownload,
                 onCancelDownload = viewModel::cancelUpdateModalDownload,
-                onInstallUpdate = viewModel::installModalApk
+                onInstallUpdate = viewModel::installModalApk,
+                onResolveSignatureConflict = viewModel::saveConflictApkAndUninstall
             )
         }
     }

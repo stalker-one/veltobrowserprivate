@@ -95,22 +95,22 @@ public sealed class VeltoThemePalette
             {
                 IsDark = true,
                 IsIncognito = true,
-                WindowBg = Color.FromArgb(15, 13, 26),
-                TabStripBg = Color.FromArgb(11, 9, 20),
-                ToolbarBg = Color.FromArgb(26, 22, 42),
-                CardBg = Color.FromArgb(34, 29, 54),
-                OmniboxBg = Color.FromArgb(18, 15, 32),
-                OmniboxFocusBg = Color.FromArgb(24, 20, 42),
-                Border = Color.FromArgb(62, 54, 92),
-                TextPrimary = Color.FromArgb(241, 245, 249),
-                TextMuted = Color.FromArgb(167, 158, 196),
+                WindowBg = Color.FromArgb(11, 9, 20),
+                TabStripBg = Color.FromArgb(8, 6, 16),
+                ToolbarBg = Color.FromArgb(20, 17, 36),
+                CardBg = Color.FromArgb(29, 24, 50),
+                OmniboxBg = Color.FromArgb(13, 10, 24),
+                OmniboxFocusBg = Color.FromArgb(24, 19, 44),
+                Border = Color.FromArgb(58, 48, 90),
+                TextPrimary = Color.FromArgb(244, 244, 255),
+                TextMuted = Color.FromArgb(168, 158, 204),
                 Accent = Color.FromArgb(168, 85, 247),
-                Cyan = Color.FromArgb(99, 102, 241),
-                AccentSoft = Color.FromArgb(46, 32, 74),
+                Cyan = Color.FromArgb(129, 140, 248),
+                AccentSoft = Color.FromArgb(46, 28, 78),
                 Emerald = Color.FromArgb(52, 211, 153),
                 Amber = Color.FromArgb(251, 191, 36),
                 Rose = Color.FromArgb(251, 113, 133),
-                HoverOverlay = Color.FromArgb(48, 42, 72)
+                HoverOverlay = Color.FromArgb(44, 37, 72)
             };
         }
 
@@ -120,22 +120,22 @@ public sealed class VeltoThemePalette
             {
                 IsDark = true,
                 IsIncognito = false,
-                WindowBg = Color.FromArgb(11, 18, 32),
-                TabStripBg = Color.FromArgb(8, 13, 24),
-                ToolbarBg = Color.FromArgb(20, 30, 48),
-                CardBg = Color.FromArgb(26, 38, 60),
-                OmniboxBg = Color.FromArgb(13, 21, 38),
-                OmniboxFocusBg = Color.FromArgb(17, 27, 48),
-                Border = Color.FromArgb(45, 62, 89),
-                TextPrimary = Color.FromArgb(241, 245, 249),
+                WindowBg = Color.FromArgb(9, 13, 22),
+                TabStripBg = Color.FromArgb(7, 10, 18),
+                ToolbarBg = Color.FromArgb(17, 24, 39),
+                CardBg = Color.FromArgb(24, 34, 54),
+                OmniboxBg = Color.FromArgb(11, 16, 28),
+                OmniboxFocusBg = Color.FromArgb(19, 28, 46),
+                Border = Color.FromArgb(36, 49, 75),
+                TextPrimary = Color.FromArgb(243, 246, 252),
                 TextMuted = Color.FromArgb(148, 163, 184),
                 Accent = Color.FromArgb(59, 130, 246),
-                Cyan = Color.FromArgb(6, 182, 212),
-                AccentSoft = Color.FromArgb(26, 52, 98),
+                Cyan = Color.FromArgb(6, 214, 242),
+                AccentSoft = Color.FromArgb(23, 46, 86),
                 Emerald = Color.FromArgb(52, 211, 153),
                 Amber = Color.FromArgb(251, 191, 36),
                 Rose = Color.FromArgb(251, 113, 133),
-                HoverOverlay = Color.FromArgb(38, 52, 78)
+                HoverOverlay = Color.FromArgb(31, 43, 68)
             };
         }
 
@@ -143,22 +143,22 @@ public sealed class VeltoThemePalette
         {
             IsDark = false,
             IsIncognito = false,
-            WindowBg = Color.FromArgb(248, 250, 252),
-            TabStripBg = Color.FromArgb(226, 232, 240),
+            WindowBg = Color.FromArgb(246, 248, 252),
+            TabStripBg = Color.FromArgb(229, 235, 243),
             ToolbarBg = Color.FromArgb(255, 255, 255),
             CardBg = Color.FromArgb(241, 245, 249),
             OmniboxBg = Color.FromArgb(241, 245, 249),
             OmniboxFocusBg = Color.FromArgb(255, 255, 255),
-            Border = Color.FromArgb(203, 213, 225),
+            Border = Color.FromArgb(212, 221, 232),
             TextPrimary = Color.FromArgb(15, 23, 42),
-            TextMuted = Color.FromArgb(100, 116, 139),
+            TextMuted = Color.FromArgb(95, 110, 132),
             Accent = Color.FromArgb(37, 99, 235),
             Cyan = Color.FromArgb(6, 182, 212),
-            AccentSoft = Color.FromArgb(219, 234, 254),
+            AccentSoft = Color.FromArgb(224, 237, 255),
             Emerald = Color.FromArgb(5, 150, 105),
             Amber = Color.FromArgb(217, 119, 6),
             Rose = Color.FromArgb(225, 29, 72),
-            HoverOverlay = Color.FromArgb(226, 232, 240)
+            HoverOverlay = Color.FromArgb(231, 237, 246)
         };
     }
 
@@ -260,9 +260,6 @@ public static class VeltoGeometry
 
 public static class VeltoVectorIcons
 {
-    /// <summary>
-    /// Draws the exact Android Velto-Browser launcher / compass emblem matching img_velto_icon_fg.jpg and VeltoCompassLogo.
-    /// </summary>
     public static void DrawBrandCompass(Graphics g, RectangleF b, bool isIncognito = false, bool withLauncherBadge = true)
     {
         g.SmoothingMode = SmoothingMode.AntiAlias;
@@ -275,13 +272,19 @@ public static class VeltoVectorIcons
         if (withLauncherBadge)
         {
             var badgeRect = new RectangleF(cx - size * 0.48f, cy - size * 0.48f, size * 0.96f, size * 0.96f);
-            using var badgePath = VeltoGeometry.RoundedRect(badgeRect, size * 0.24f);
-            using var badgeBg = new SolidBrush(isIncognito ? Color.FromArgb(24, 16, 48) : Color.FromArgb(11, 18, 32));
+            using var badgePath = VeltoGeometry.RoundedRect(badgeRect, size * 0.25f);
+            using var badgeBg = new LinearGradientBrush(
+                new PointF(badgeRect.Left, badgeRect.Top),
+                new PointF(badgeRect.Right, badgeRect.Bottom),
+                isIncognito ? Color.FromArgb(30, 20, 58) : Color.FromArgb(14, 23, 42),
+                isIncognito ? Color.FromArgb(18, 12, 38) : Color.FromArgb(7, 11, 21));
             g.FillPath(badgeBg, badgePath);
+            using var rimPen = new Pen(Color.FromArgb(55, 255, 255, 255), 1f);
+            g.DrawPath(rimPen, badgePath);
         }
 
         Color cStart = isIncognito ? Color.FromArgb(168, 85, 247) : Color.FromArgb(37, 99, 235);
-        Color cEnd = isIncognito ? Color.FromArgb(99, 102, 241) : Color.FromArgb(6, 214, 242);
+        Color cEnd = isIncognito ? Color.FromArgb(129, 140, 248) : Color.FromArgb(6, 214, 242);
 
         var gradRect = new RectangleF(cx - size * 0.45f, cy - size * 0.45f, size * 0.9f, size * 0.9f);
         using var gradBrush = new LinearGradientBrush(
@@ -290,16 +293,14 @@ public static class VeltoVectorIcons
             cStart,
             cEnd);
 
-        float outerR = size * (withLauncherBadge ? 0.34f : 0.42f);
+        float outerR = size * (withLauncherBadge ? 0.33f : 0.42f);
         float ringStroke = Math.Max(1.4f, size * (withLauncherBadge ? 0.085f : 0.11f));
 
-        // Outer compass ring
         using (var ringPen = new Pen(gradBrush, ringStroke))
         {
             g.DrawEllipse(ringPen, cx - outerR, cy - outerR, outerR * 2f, outerR * 2f);
         }
 
-        // Compass needle (NE-SW sharp diamond matching Android Velto icon)
         float tip = outerR * 0.72f;
         float side = outerR * 0.24f;
         var northPts = new[]
@@ -321,19 +322,16 @@ public static class VeltoVectorIcons
             g.FillPolygon(southBrush, southPts);
         }
 
-        // Crisp white inner needle highlight & center jewel matching img_velto_icon_fg.jpg
         float innerTip = outerR * 0.48f;
-        using (var whitePen = new Pen(Color.White, Math.Max(1.1f, size * 0.07f))
+        using var whitePen = new Pen(Color.White, Math.Max(1.1f, size * 0.07f))
         {
             StartCap = LineCap.Round,
             EndCap = LineCap.Round
-        })
-        {
-            g.DrawLine(whitePen, cx - innerTip * 0.65f, cy + innerTip * 0.65f, cx + innerTip * 0.8f, cy - innerTip * 0.8f);
-        }
+        };
+        g.DrawLine(whitePen, cx - innerTip * 0.65f, cy + innerTip * 0.65f, cx + innerTip * 0.8f, cy - innerTip * 0.8f);
     }
 
-    public static void Draw(Graphics g, VeltoIconKind kind, RectangleF b, Color color, float strokeWidth = 1.85f)
+    public static void Draw(Graphics g, VeltoIconKind kind, RectangleF b, Color color, float strokeWidth = 1.75f)
     {
         if (kind == VeltoIconKind.BrandCompass)
         {
@@ -444,7 +442,7 @@ public static class VeltoVectorIcons
                     new PointF(b.X + w * 0.22f, b.Y + h * 0.58f),
                     new PointF(b.X + w * 0.18f, b.Y + h * 0.26f)
                 };
-                using var fillShield = new SolidBrush(Color.FromArgb(42, color));
+                using var fillShield = new SolidBrush(Color.FromArgb(40, color));
                 g.FillPolygon(fillShield, pts);
                 g.DrawPolygon(pen, pts);
                 g.DrawLines(pen, new[]
@@ -499,7 +497,6 @@ public static class VeltoVectorIcons
 
             case VeltoIconKind.Extension:
             {
-                // Clean unified puzzle-piece outline with top & right connectors
                 float x0 = b.X + w * 0.16f;
                 float x1 = b.X + w * 0.72f;
                 float y0 = b.Y + h * 0.28f;
@@ -639,14 +636,13 @@ public sealed class VeltoMenuRenderer : ToolStripProfessionalRenderer
 
     protected override void OnRenderImageMargin(ToolStripRenderEventArgs e)
     {
-        // Keep clean flat background across whole menu width
     }
 
     protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e)
     {
         int y = e.Item.Height / 2;
         using var pen = new Pen(_p.Border, 1f);
-        e.Graphics.DrawLine(pen, 10, y, e.Item.Width - 10, y);
+        e.Graphics.DrawLine(pen, 12, y, e.Item.Width - 12, y);
     }
 
     protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e)
@@ -656,7 +652,7 @@ public sealed class VeltoMenuRenderer : ToolStripProfessionalRenderer
         {
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
             using var brush = new SolidBrush(_p.HoverOverlay);
-            using var path = VeltoGeometry.RoundedRect(rect, 7f);
+            using var path = VeltoGeometry.RoundedRect(rect, 8f);
             e.Graphics.FillPath(brush, path);
         }
     }
@@ -689,12 +685,12 @@ public static class VeltoMenuFactory
         using (var g = Graphics.FromImage(bmp))
         {
             g.Clear(Color.Transparent);
-            VeltoVectorIcons.Draw(g, icon, new RectangleF(1, 1, 16, 16), palette.Accent, 1.6f);
+            VeltoVectorIcons.Draw(g, icon, new RectangleF(1, 1, 16, 16), palette.Accent, 1.65f);
         }
         var item = new ToolStripMenuItem(text, bmp, onClick)
         {
             Font = new Font("Segoe UI", 9.5f),
-            Padding = new Padding(4, 4, 12, 4),
+            Padding = new Padding(6, 5, 16, 5),
             ForeColor = palette.TextPrimary
         };
         return item;
@@ -713,7 +709,7 @@ public sealed class VeltoIconButton : Control
     public Color? PillColor { get; set; }
     public Color? BadgeDotColor { get; set; }
     public string? PillText { get; set; }
-    public int IconSize { get; set; } = 17;
+    public int IconSize { get; set; } = 16;
 
     public VeltoIconButton()
     {
@@ -773,18 +769,20 @@ public sealed class VeltoIconButton : Control
         base.OnPaint(e);
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
 
-        var bounds = new RectangleF(1, 1, Width - 2, Height - 2);
+        var bounds = new RectangleF(1.5f, 1.5f, Width - 3f, Height - 3f);
+        float radius = string.IsNullOrEmpty(PillText) ? 9f : bounds.Height / 2f;
+
         if (PillColor.HasValue)
         {
             using var pillBrush = new SolidBrush(PillColor.Value);
-            using var path = VeltoGeometry.RoundedRect(bounds, bounds.Height / 2f);
+            using var path = VeltoGeometry.RoundedRect(bounds, radius);
             e.Graphics.FillPath(pillBrush, path);
         }
         if ((_hovered || _pressed) && Enabled)
         {
-            Color bg = _pressed ? Color.FromArgb(180, HoverColor) : HoverColor;
+            Color bg = _pressed ? Color.FromArgb(190, HoverColor) : HoverColor;
             using var bgBrush = new SolidBrush(bg);
-            using var path = VeltoGeometry.RoundedRect(bounds, bounds.Height / 2f);
+            using var path = VeltoGeometry.RoundedRect(bounds, radius);
             e.Graphics.FillPath(bgBrush, path);
         }
 
@@ -793,13 +791,13 @@ public sealed class VeltoIconButton : Control
         {
             float iconLeft = (Width - IconSize) / 2f;
             float iconTop = (Height - IconSize) / 2f;
-            VeltoVectorIcons.Draw(e.Graphics, IconKind, new RectangleF(iconLeft, iconTop, IconSize, IconSize), fg, 1.9f);
+            VeltoVectorIcons.Draw(e.Graphics, IconKind, new RectangleF(iconLeft, iconTop, IconSize, IconSize), fg, 1.8f);
         }
         else
         {
             float iconLeft = 9f;
             float iconTop = (Height - IconSize) / 2f;
-            VeltoVectorIcons.Draw(e.Graphics, IconKind, new RectangleF(iconLeft, iconTop, IconSize, IconSize), fg, 1.6f);
+            VeltoVectorIcons.Draw(e.Graphics, IconKind, new RectangleF(iconLeft, iconTop, IconSize, IconSize), fg, 1.65f);
             using var font = new Font("Segoe UI", 8.5f, FontStyle.Bold);
             var textRect = new Rectangle((int)(iconLeft + IconSize + 4), 0, Width - (int)(iconLeft + IconSize + 8), Height);
             TextRenderer.DrawText(
@@ -835,9 +833,9 @@ public sealed class VeltoLoadingBar : Control
             ControlStyles.OptimizedDoubleBuffer,
             true);
         DoubleBuffered = true;
-        Height = 3;
+        Height = 2;
         Dock = DockStyle.Top;
-        _animTimer = new System.Windows.Forms.Timer { Interval = 24 };
+        _animTimer = new System.Windows.Forms.Timer { Interval = 22 };
         _animTimer.Tick += (_, _) =>
         {
             _phase = (_phase + 0.032f) % 1.4f;
@@ -880,7 +878,7 @@ public sealed class VeltoLoadingBar : Control
 
         if (!_loading || Width <= 0) return;
 
-        float barW = Math.Max(90f, Width * 0.28f);
+        float barW = Math.Max(110f, Width * 0.30f);
         float x = (_phase * (Width + barW)) - barW;
         var rect = new RectangleF(x, 0, barW, Height);
         using var grad = new LinearGradientBrush(
@@ -925,7 +923,7 @@ public sealed class VeltoChromeTabStrip : Control
             ControlStyles.OptimizedDoubleBuffer,
             true);
         DoubleBuffered = true;
-        Height = 42;
+        Height = 44;
         Resize += (_, _) => RecalculateLayout();
     }
 
@@ -943,28 +941,28 @@ public sealed class VeltoChromeTabStrip : Control
         _tabRects.Clear();
         _closeRects.Clear();
 
-        int leftPad = 42; // Brand emblem anchor on far left matching Android top-left brand logo
-        int addBtnSize = 28;
+        int leftPad = 46;
+        int addBtnSize = 30;
         int rightReserve = 12 + addBtnSize;
         int avail = Math.Max(140, Width - leftPad - rightReserve);
 
         float tabWidth = _tabs.Count == 0
-            ? 190f
-            : Math.Clamp((float)avail / _tabs.Count, 88f, 232f);
+            ? 200f
+            : Math.Clamp((float)avail / _tabs.Count, 96f, 236f);
 
         float x = leftPad;
         float y = 6f;
-        float h = Height - 6f;
+        float h = Height - 12f;
 
         for (int i = 0; i < _tabs.Count; i++)
         {
-            var r = new RectangleF(x, y, tabWidth - 4f, h);
+            var r = new RectangleF(x, y, tabWidth - 6f, h);
             _tabRects.Add(r);
-            _closeRects.Add(new RectangleF(r.Right - 22f, r.Y + (r.Height - 16f) / 2f, 16f, 16f));
+            _closeRects.Add(new RectangleF(r.Right - 24f, r.Y + (r.Height - 18f) / 2f, 18f, 18f));
             x += tabWidth;
         }
 
-        _addTabRect = new RectangleF(Math.Min(x + 4f, Width - addBtnSize - 6f), 8f, addBtnSize, addBtnSize);
+        _addTabRect = new RectangleF(Math.Min(x + 2f, Width - addBtnSize - 6f), (Height - addBtnSize) / 2f, addBtnSize, addBtnSize);
     }
 
     protected override void OnMouseMove(MouseEventArgs e)
@@ -1051,14 +1049,13 @@ public sealed class VeltoChromeTabStrip : Control
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.Clear(Palette.TabStripBg);
 
-        // Subtle bottom separator under inactive tabs
         using (var bottomPen = new Pen(Palette.Border, 1f))
         {
             g.DrawLine(bottomPen, 0, Height - 1, Width, Height - 1);
         }
 
-        // Exact Android Velto-Browser app icon emblem on left of tab strip
-        var brandBox = new RectangleF(9f, (Height - 24f) / 2f + 1f, 24f, 24f);
+        // Crisp Velto-Browser Emblem on top-left
+        var brandBox = new RectangleF(10f, (Height - 26f) / 2f, 26f, 26f);
         VeltoVectorIcons.DrawBrandCompass(g, brandBox, Palette.IsIncognito, withLauncherBadge: true);
 
         using var tabFont = new Font("Segoe UI", 9f, FontStyle.Regular);
@@ -1071,34 +1068,36 @@ public sealed class VeltoChromeTabStrip : Control
             bool active = tab.TabId == _activeTabId;
             bool hovered = i == _hoveredTabIndex;
 
-            if (active || hovered)
+            if (active)
             {
-                Color bg = active ? Palette.ToolbarBg : Palette.HoverOverlay;
-                using var fill = new SolidBrush(bg);
-                using var path = VeltoGeometry.TopRoundedRect(rect, 9f);
+                using var fill = new SolidBrush(Palette.ToolbarBg);
+                using var path = VeltoGeometry.RoundedRect(rect, 9f);
                 g.FillPath(fill, path);
-                if (active)
-                {
-                    using var borderPen = new Pen(Palette.Border, 1f);
-                    g.DrawPath(borderPen, path);
-                    // Blend bottom edge into toolbar and draw top accent stripe
-                    using var blendPen = new Pen(Palette.ToolbarBg, 2f);
-                    g.DrawLine(blendPen, rect.X + 1, Height - 1, rect.Right - 1, Height - 1);
-                    using var accentPen = new Pen(Palette.Accent, 2f);
-                    g.DrawLine(accentPen, rect.X + 10, rect.Y + 1, rect.Right - 10, rect.Y + 1);
-                }
+
+                using var borderPen = new Pen(Palette.Border, 1f);
+                g.DrawPath(borderPen, path);
+
+                // Sleek left accent pill inside active capsule tab
+                using var pillBrush = new LinearGradientBrush(
+                    new PointF(rect.X + 4f, rect.Y + 8f),
+                    new PointF(rect.X + 4f, rect.Bottom - 8f),
+                    Palette.Accent,
+                    Palette.Cyan);
+                using var pillPath = VeltoGeometry.RoundedRect(new RectangleF(rect.X + 4f, rect.Y + 8f, 3f, rect.Height - 16f), 1.5f);
+                g.FillPath(pillBrush, pillPath);
             }
-            else if (i + 1 < _tabs.Count && _tabs[i + 1].TabId != _activeTabId)
+            else if (hovered)
             {
-                using var divPen = new Pen(Palette.Border, 1f);
-                g.DrawLine(divPen, rect.Right + 1f, rect.Y + 9f, rect.Right + 1f, rect.Bottom - 9f);
+                using var fill = new SolidBrush(Palette.HoverOverlay);
+                using var path = VeltoGeometry.RoundedRect(rect, 9f);
+                g.FillPath(fill, path);
             }
 
-            // Tab Icon: Incognito, exact Android Velto Compass (for velto:// pages), or Globe
-            var iconRect = new RectangleF(rect.X + 9f, rect.Y + (rect.Height - 14f) / 2f, 14f, 14f);
+            // Tab Icon
+            var iconRect = new RectangleF(rect.X + (active ? 12f : 10f), rect.Y + (rect.Height - 14f) / 2f, 14f, 14f);
             if (tab.IsIncognito)
             {
-                VeltoVectorIcons.Draw(g, VeltoIconKind.Incognito, iconRect, Palette.Accent, 1.4f);
+                VeltoVectorIcons.Draw(g, VeltoIconKind.Incognito, iconRect, Palette.Accent, 1.45f);
             }
             else if (tab.IsVeltoPage)
             {
@@ -1106,11 +1105,12 @@ public sealed class VeltoChromeTabStrip : Control
             }
             else
             {
-                VeltoVectorIcons.Draw(g, VeltoIconKind.Globe, iconRect, active ? Palette.Accent : Palette.TextMuted, 1.4f);
+                VeltoVectorIcons.Draw(g, VeltoIconKind.Globe, iconRect, active ? Palette.Accent : Palette.TextMuted, 1.45f);
             }
 
             // Title text
-            var textRect = new Rectangle((int)(rect.X + 27f), (int)rect.Y, Math.Max(10, (int)(rect.Width - 50f)), (int)rect.Height);
+            float textLeft = rect.X + (active ? 31f : 29f);
+            var textRect = new Rectangle((int)textLeft, (int)rect.Y, Math.Max(10, (int)(rect.Right - 27f - textLeft)), (int)rect.Height);
             TextRenderer.DrawText(
                 g,
                 tab.Title,
@@ -1119,29 +1119,33 @@ public sealed class VeltoChromeTabStrip : Control
                 active ? Palette.TextPrimary : Palette.TextMuted,
                 TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
 
-            // Close button (X)
-            var closeR = _closeRects[i];
-            if (i == _hoveredCloseIndex)
+            // Close button (X) — shown on active or hovered tab for ultra-clean Arc/Edge aesthetic
+            if (active || hovered)
             {
-                using var hoverBrush = new SolidBrush(Color.FromArgb(40, Palette.Rose));
-                g.FillEllipse(hoverBrush, closeR);
+                var closeR = _closeRects[i];
+                if (i == _hoveredCloseIndex)
+                {
+                    using var hoverBrush = new SolidBrush(Color.FromArgb(46, Palette.Rose));
+                    g.FillEllipse(hoverBrush, closeR);
+                }
+                var closeIconR = new RectangleF(closeR.X + 4.5f, closeR.Y + 4.5f, closeR.Width - 9f, closeR.Height - 9f);
+                VeltoVectorIcons.Draw(
+                    g,
+                    VeltoIconKind.Close,
+                    closeIconR,
+                    i == _hoveredCloseIndex ? Palette.Rose : Palette.TextMuted,
+                    1.45f);
             }
-            var closeIconR = new RectangleF(closeR.X + 3.5f, closeR.Y + 3.5f, closeR.Width - 7f, closeR.Height - 7f);
-            VeltoVectorIcons.Draw(
-                g,
-                VeltoIconKind.Close,
-                closeIconR,
-                i == _hoveredCloseIndex ? Palette.Rose : Palette.TextMuted,
-                1.4f);
         }
 
-        // "+" Add New Tab Button
+        // "+" New Tab Capsule Button
         if (_hoveredAddTab)
         {
             using var addBg = new SolidBrush(Palette.HoverOverlay);
-            g.FillEllipse(addBg, _addTabRect);
+            using var addPath = VeltoGeometry.RoundedRect(_addTabRect, 9f);
+            g.FillPath(addBg, addPath);
         }
-        var plusIconR = new RectangleF(_addTabRect.X + 7f, _addTabRect.Y + 7f, _addTabRect.Width - 14f, _addTabRect.Height - 14f);
-        VeltoVectorIcons.Draw(g, VeltoIconKind.Plus, plusIconR, Palette.TextPrimary, 1.7f);
+        var plusIconR = new RectangleF(_addTabRect.X + 8f, _addTabRect.Y + 8f, _addTabRect.Width - 16f, _addTabRect.Height - 16f);
+        VeltoVectorIcons.Draw(g, VeltoIconKind.Plus, plusIconR, Palette.TextPrimary, 1.75f);
     }
 }

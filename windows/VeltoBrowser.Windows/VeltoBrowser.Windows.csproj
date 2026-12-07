@@ -10,11 +10,16 @@
     <AssemblyName>Velto-Browser-Windows</AssemblyName>
     <RootNamespace>VeltoBrowser.Windows</RootNamespace>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <ApplicationIcon>velto.ico</ApplicationIcon>
     <Version>1.1.0</Version>
     <Product>Velto-Browser</Product>
     <Company>Velto</Company>
     <Description>Fast, Chromium-backed Windows Desktop browser with Password Manager, Chrome &amp; Custom Extensions, Ad/YouTube Blocker, Turbo Downloads, and Network Speed Test.</Description>
   </PropertyGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="velto.ico" />
+  </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2903.40" />

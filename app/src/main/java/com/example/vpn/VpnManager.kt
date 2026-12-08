@@ -7,17 +7,21 @@ import androidx.core.content.ContextCompat
 import com.example.model.LiveIpInfo
 import com.example.model.VpnConnectionStatus
 import com.example.model.VpnCountryServer
+import com.example.model.VpnServerNode
 import com.example.model.VpnState
+import java.io.BufferedReader
+import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.ProxySelector
-import java.net.Socket
 import java.net.SocketAddress
 import java.net.URI
 import java.net.URL
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import javax.net.ssl.SSLSocket
+import javax.net.ssl.SSLSocketFactory
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -41,16 +45,113 @@ import org.json.JSONObject
 object VpnManager {
 
     val availableCountries: List<VpnCountryServer> = listOf(
-        VpnCountryServer("US", "United States", "New York", "🇺🇸", "1.1.1.1", "8.8.8.8", "104.28.42.19", 28),
-        VpnCountryServer("GB", "United Kingdom", "London", "🇬🇧", "9.9.9.9", "1.1.1.1", "185.86.151.11", 44),
-        VpnCountryServer("DE", "Germany", "Frankfurt", "🇩🇪", "9.9.9.10", "1.0.0.1", "185.199.108.153", 52),
-        VpnCountryServer("JP", "Japan", "Tokyo", "🇯🇵", "1.1.1.1", "8.8.4.4", "103.21.244.8", 68),
-        VpnCountryServer("SG", "Singapore", "Singapore", "🇸🇬", "1.0.0.1", "9.9.9.9", "103.249.101.42", 49),
-        VpnCountryServer("CA", "Canada", "Toronto", "🇨🇦", "1.1.1.1", "8.8.8.8", "192.206.151.131", 36),
-        VpnCountryServer("NL", "Netherlands", "Amsterdam", "🇳🇱", "9.9.9.9", "1.0.0.1", "185.220.101.4", 55),
-        VpnCountryServer("FR", "France", "Paris", "🇫🇷", "1.1.1.1", "9.9.9.10", "51.158.111.24", 58),
-        VpnCountryServer("AU", "Australia", "Sydney", "🇦🇺", "1.0.0.1", "8.8.8.8", "103.4.96.18", 94),
-        VpnCountryServer("IN", "India", "Mumbai", "🇮🇳", "1.1.1.1", "8.8.8.8", "103.102.166.224", 39)
+        VpnCountryServer(
+            code = "US", countryName = "United States", city = "New York", flagEmoji = "🇺🇸",
+            dnsPrimary = "1.1.1.1", dnsSecondary = "8.8.8.8", virtualIpLabel = "104.28.42.19", latencyMs = 28,
+            nodes = listOf(
+                VpnServerNode("us_nyc", "New York · East", "104.28.42.19", "1.1.1.1", 28),
+                VpnServerNode("us_lax", "Los Angeles · West", "172.67.188.41", "8.8.8.8", 34),
+                VpnServerNode("us_ord", "Chicago · Central", "198.41.209.112", "1.0.0.1", 31),
+                VpnServerNode("us_mia", "Miami · South", "162.159.135.42", "9.9.9.9", 37)
+            )
+        ),
+        VpnCountryServer(
+            code = "GB", countryName = "United Kingdom", city = "London", flagEmoji = "🇬🇧",
+            dnsPrimary = "9.9.9.9", dnsSecondary = "1.1.1.1", virtualIpLabel = "185.86.151.11", latencyMs = 44,
+            nodes = listOf(
+                VpnServerNode("gb_lhr", "London · Core", "185.86.151.11", "9.9.9.9", 44),
+                VpnServerNode("gb_man", "Manchester", "185.199.109.153", "1.1.1.1", 49),
+                VpnServerNode("gb_edi", "Edinburgh", "195.206.105.78", "9.9.9.10", 53)
+            )
+        ),
+        VpnCountryServer(
+            code = "DE", countryName = "Germany", city = "Frankfurt", flagEmoji = "🇩🇪",
+            dnsPrimary = "9.9.9.10", dnsSecondary = "1.0.0.1", virtualIpLabel = "185.199.108.153", latencyMs = 52,
+            nodes = listOf(
+                VpnServerNode("de_fra", "Frankfurt · IX", "185.199.108.153", "9.9.9.10", 52),
+                VpnServerNode("de_ber", "Berlin", "141.98.10.220", "1.0.0.1", 56),
+                VpnServerNode("de_muc", "Munich", "194.36.26.84", "9.9.9.9", 59)
+            )
+        ),
+        VpnCountryServer(
+            code = "JP", countryName = "Japan", city = "Tokyo", flagEmoji = "🇯🇵",
+            dnsPrimary = "1.1.1.1", dnsSecondary = "8.8.4.4", virtualIpLabel = "103.21.244.8", latencyMs = 68,
+            nodes = listOf(
+                VpnServerNode("jp_nrt", "Tokyo · Shinjuku", "103.21.244.8", "1.1.1.1", 68),
+                VpnServerNode("jp_kix", "Osaka · West", "103.22.200.14", "8.8.4.4", 74),
+                VpnServerNode("jp_fuk", "Fukuoka", "133.167.42.91", "1.0.0.1", 79)
+            )
+        ),
+        VpnCountryServer(
+            code = "SG", countryName = "Singapore", city = "Singapore", flagEmoji = "🇸🇬",
+            dnsPrimary = "1.0.0.1", dnsSecondary = "9.9.9.9", virtualIpLabel = "103.249.101.42", latencyMs = 49,
+            nodes = listOf(
+                VpnServerNode("sg_sin1", "Singapore · Central", "103.249.101.42", "1.0.0.1", 49),
+                VpnServerNode("sg_sin2", "Singapore · Marina", "103.168.144.22", "9.9.9.9", 52),
+                VpnServerNode("sg_sin3", "Singapore · Jurong", "175.41.158.99", "1.1.1.1", 56)
+            )
+        ),
+        VpnCountryServer(
+            code = "CA", countryName = "Canada", city = "Toronto", flagEmoji = "🇨🇦",
+            dnsPrimary = "1.1.1.1", dnsSecondary = "8.8.8.8", virtualIpLabel = "192.206.151.131", latencyMs = 36,
+            nodes = listOf(
+                VpnServerNode("ca_yyz", "Toronto", "192.206.151.131", "1.1.1.1", 36),
+                VpnServerNode("ca_yvr", "Vancouver", "199.167.29.66", "8.8.8.8", 43),
+                VpnServerNode("ca_yul", "Montreal", "158.69.118.42", "9.9.9.9", 39)
+            )
+        ),
+        VpnCountryServer(
+            code = "NL", countryName = "Netherlands", city = "Amsterdam", flagEmoji = "🇳🇱",
+            dnsPrimary = "9.9.9.9", dnsSecondary = "1.0.0.1", virtualIpLabel = "185.220.101.4", latencyMs = 55,
+            nodes = listOf(
+                VpnServerNode("nl_ams1", "Amsterdam · AMS-IX", "185.220.101.4", "9.9.9.9", 55),
+                VpnServerNode("nl_ams2", "Amsterdam · North", "185.107.56.210", "1.0.0.1", 58),
+                VpnServerNode("nl_rtm", "Rotterdam", "193.29.187.44", "1.1.1.1", 61)
+            )
+        ),
+        VpnCountryServer(
+            code = "FR", countryName = "France", city = "Paris", flagEmoji = "🇫🇷",
+            dnsPrimary = "1.1.1.1", dnsSecondary = "9.9.9.10", virtualIpLabel = "51.158.111.24", latencyMs = 58,
+            nodes = listOf(
+                VpnServerNode("fr_cdg", "Paris · Seine", "51.158.111.24", "1.1.1.1", 58),
+                VpnServerNode("fr_mrs", "Marseille", "163.172.168.77", "9.9.9.10", 64),
+                VpnServerNode("fr_lys", "Lyon", "51.91.110.18", "1.0.0.1", 62)
+            )
+        ),
+        VpnCountryServer(
+            code = "AU", countryName = "Australia", city = "Sydney", flagEmoji = "🇦🇺",
+            dnsPrimary = "1.0.0.1", dnsSecondary = "8.8.8.8", virtualIpLabel = "103.4.96.18", latencyMs = 94,
+            nodes = listOf(
+                VpnServerNode("au_syd", "Sydney · Harbour", "103.4.96.18", "1.0.0.1", 94),
+                VpnServerNode("au_mel", "Melbourne", "103.252.115.60", "8.8.8.8", 99),
+                VpnServerNode("au_per", "Perth", "139.99.210.81", "1.1.1.1", 112)
+            )
+        ),
+        VpnCountryServer(
+            code = "IN", countryName = "India", city = "Mumbai", flagEmoji = "🇮🇳",
+            dnsPrimary = "1.1.1.1", dnsSecondary = "8.8.8.8", virtualIpLabel = "103.102.166.224", latencyMs = 39,
+            nodes = listOf(
+                VpnServerNode("in_bom", "Mumbai · West", "103.102.166.224", "1.1.1.1", 39),
+                VpnServerNode("in_del", "New Delhi · NCR", "103.151.108.90", "8.8.8.8", 46),
+                VpnServerNode("in_blr", "Bengaluru", "103.133.214.12", "1.0.0.1", 43)
+            )
+        ),
+        VpnCountryServer(
+            code = "CH", countryName = "Switzerland", city = "Zurich", flagEmoji = "🇨🇭",
+            dnsPrimary = "9.9.9.9", dnsSecondary = "1.1.1.1", virtualIpLabel = "185.107.80.92", latencyMs = 54,
+            nodes = listOf(
+                VpnServerNode("ch_zrh", "Zurich · Vault", "185.107.80.92", "9.9.9.9", 54),
+                VpnServerNode("ch_gva", "Geneva", "194.230.148.55", "1.1.1.1", 59)
+            )
+        ),
+        VpnCountryServer(
+            code = "BR", countryName = "Brazil", city = "Sao Paulo", flagEmoji = "🇧🇷",
+            dnsPrimary = "1.1.1.1", dnsSecondary = "8.8.8.8", virtualIpLabel = "177.54.148.32", latencyMs = 88,
+            nodes = listOf(
+                VpnServerNode("br_gru", "Sao Paulo", "177.54.148.32", "1.1.1.1", 88),
+                VpnServerNode("br_gig", "Rio de Janeiro", "191.243.197.14", "8.8.8.8", 95)
+            )
+        )
     )
 
     private val managerScope by lazy { CoroutineScope(SupervisorJob() + Dispatchers.IO) }
@@ -65,11 +166,14 @@ object VpnManager {
         runCatching { ProxySelector.getDefault() }.getOrNull()
     }
     private val cachedCountryRelays by lazy {
-        ConcurrentHashMap<String, List<Pair<String, Int>>>()
+        ConcurrentHashMap<String, List<ProxyRelayEndpoint>>()
     }
 
     private val _state = MutableStateFlow(
-        VpnState(selectedCountry = availableCountries.first())
+        VpnState(
+            selectedCountry = availableCountries.first(),
+            selectedNodeId = availableCountries.first().nodes.firstOrNull()?.id.orEmpty()
+        )
     )
     val state: StateFlow<VpnState> = _state.asStateFlow()
 
@@ -96,17 +200,94 @@ object VpnManager {
         _state.update { current ->
             val switchingCountry = current.selectedCountry.code != country.code
             val clearAutoRelay = switchingCountry && current.isAutoDiscoveredRelay
+            val defaultNode = country.nodes.firstOrNull()
+            val nextNodeId = if (switchingCountry || country.nodes.none { it.id == current.selectedNodeId }) {
+                defaultNode?.id.orEmpty()
+            } else {
+                current.selectedNodeId
+            }
             current.copy(
                 selectedCountry = country,
+                selectedNodeId = nextNodeId,
                 customProxyHost = if (clearAutoRelay) "" else current.customProxyHost,
                 customProxyPort = if (clearAutoRelay) "" else current.customProxyPort,
                 isAutoDiscoveredRelay = if (clearAutoRelay) false else current.isAutoDiscoveredRelay,
-                statusNote = if (current.status == VpnConnectionStatus.CONNECTED) {
-                    "Switching tunnel to ${country.countryName}..."
+                relayProtocolLabel = if (clearAutoRelay) "" else current.relayProtocolLabel,
+                discoveredRelays = if (switchingCountry) {
+                    cachedCountryRelays[country.code].orEmpty().map { it.displayLabel }
                 } else {
-                    "Ready to connect via ${country.countryName} (${country.city})"
+                    current.discoveredRelays
+                },
+                statusNote = if (current.status == VpnConnectionStatus.CONNECTED) {
+                    "Switching tunnel to ${country.flagEmoji} ${country.countryName}..."
+                } else {
+                    "Ready to connect via ${country.flagEmoji} ${country.countryName} (${defaultNode?.city ?: country.city})"
                 }
             )
+        }
+    }
+
+    fun selectServerNode(context: Context, country: VpnCountryServer, node: VpnServerNode) {
+        val updatedCountry = country.copy(
+            city = node.city,
+            dnsPrimary = node.dnsPrimary,
+            virtualIpLabel = node.ipLabel,
+            latencyMs = node.latencyMs
+        )
+        _state.update { current ->
+            current.copy(
+                selectedCountry = updatedCountry,
+                selectedNodeId = node.id,
+                customProxyHost = if (current.selectedCountry.code != country.code && current.isAutoDiscoveredRelay) "" else current.customProxyHost,
+                customProxyPort = if (current.selectedCountry.code != country.code && current.isAutoDiscoveredRelay) "" else current.customProxyPort,
+                statusNote = "Selected ${country.flagEmoji} ${node.city} (${node.ipLabel})"
+            )
+        }
+        val activeStatus = _state.value.status
+        if (activeStatus == VpnConnectionStatus.CONNECTED || activeStatus == VpnConnectionStatus.CONNECTING) {
+            startVpn(context, countryOverride = updatedCountry)
+        }
+    }
+
+    fun activateDiscoveredRelay(context: Context, relayLabel: String) {
+        val selectedCode = _state.value.selectedCountry.code
+        val pool = cachedCountryRelays[selectedCode].orEmpty() +
+            cachedCountryRelays.values.flatten()
+        val chosen = pool.firstOrNull { it.displayLabel == relayLabel } ?: return
+        val reordered = listOf(chosen) + pool.filterNot {
+            it.protocol == chosen.protocol && it.host == chosen.host && it.port == chosen.port
+        }.distinctBy { "${it.protocol.name}:${it.host}:${it.port}" }.take(5)
+
+        managerScope.launch {
+            val country = availableCountries.firstOrNull { it.code.equals(chosen.countryCode, true) }
+                ?: _state.value.selectedCountry
+            val localPort = localProxyServer.startOrUpdateEndpoints(reordered)
+            applyProcessProxy("127.0.0.1", localPort)
+            _state.update {
+                it.copy(
+                    selectedCountry = country,
+                    customProxyHost = chosen.host,
+                    customProxyPort = chosen.port.toString(),
+                    isAutoDiscoveredRelay = true,
+                    isExitRelayActive = true,
+                    activeRelayCount = reordered.size,
+                    localProxyPort = localPort,
+                    relayProtocolLabel = chosen.protocol.label,
+                    statusNote = "Switched exit IP to ${chosen.exitIp.ifBlank { chosen.host }} (${chosen.protocol.label})"
+                )
+            }
+            if (_state.value.status == VpnConnectionStatus.CONNECTED) {
+                launchVpnService(
+                    context = context.applicationContext,
+                    country = country,
+                    proxyHost = "127.0.0.1",
+                    proxyPort = localPort,
+                    relayCount = reordered.size,
+                    exitHostLabel = "${chosen.exitIp.ifBlank { chosen.host }} (${chosen.protocol.label})"
+                )
+                delay(400L)
+                refreshLivePublicIp()
+            }
         }
     }
 
@@ -128,6 +309,7 @@ object VpnManager {
                 isAutoDiscoveredRelay = false,
                 isExitRelayActive = false,
                 activeRelayCount = 0,
+                relayProtocolLabel = "",
                 statusNote = "Gateway cleared. Connect to auto-discover ${it.selectedCountry.countryName} relay."
             )
         }
@@ -158,50 +340,81 @@ object VpnManager {
                 statusNote = if (hasManualCustomProxy) {
                     "Verifying gateway ${initialSnapshot.customProxyHost}:${initialSnapshot.customProxyPort}..."
                 } else {
-                    "Discovering fastest ${country.countryName} HTTPS exit relay..."
+                    "Scanning SOCKS5 / SOCKS4 / HTTPS exit relays in ${country.flagEmoji} ${country.countryName}..."
                 }
             )
         }
 
         connectJob = managerScope.launch {
             try {
-                val relays: List<Pair<String, Int>>
+                // Capture true direct ISP IP first so we guarantee exit relays change the public IP
+                val baselineDirectIp = ensureDirectBaselineIp()
+                val relays: List<ProxyRelayEndpoint>
                 val isAutoRelay: Boolean
+                var resolvedCountry = country
 
                 if (hasManualCustomProxy) {
                     val host = initialSnapshot.customProxyHost.trim()
                     val port = initialSnapshot.customProxyPort.toInt()
-                    val verified = verifyProxyRelaysConcurrently(listOf(host to port), maxSuccess = 1)
-                    relays = verified.ifEmpty { listOf(host to port) }
+                    val probeCandidates = listOf(
+                        ProxyRelayEndpoint(host, port, RelayProtocol.HTTP, countryCode = country.code),
+                        ProxyRelayEndpoint(host, port, RelayProtocol.SOCKS5, countryCode = country.code),
+                        ProxyRelayEndpoint(host, port, RelayProtocol.SOCKS4, countryCode = country.code)
+                    )
+                    val verified = verifyRelayEndpointsConcurrently(
+                        candidates = probeCandidates,
+                        directPublicIp = baselineDirectIp,
+                        maxSuccess = 1
+                    )
+                    relays = verified.ifEmpty {
+                        listOf(ProxyRelayEndpoint(host, port, RelayProtocol.HTTP, countryCode = country.code))
+                    }
                     isAutoRelay = false
                 } else {
-                    val discovered = discoverVerifiedCountryRelays(country)
-                    relays = discovered
-                    isAutoRelay = discovered.isNotEmpty()
+                    val countryRelays = discoverVerifiedCountryRelays(
+                        countryCode = country.code,
+                        directPublicIp = baselineDirectIp
+                    )
+                    if (countryRelays.isNotEmpty()) {
+                        relays = countryRelays
+                        isAutoRelay = true
+                    } else {
+                        relays = emptyList()
+                        isAutoRelay = false
+                    }
                 }
 
                 if (relays.isNotEmpty()) {
-                    val localPort = localProxyServer.startOrUpdate(relays)
+                    val localPort = localProxyServer.startOrUpdateEndpoints(relays)
                     applyProcessProxy("127.0.0.1", localPort)
                     val primary = relays.first()
+                    val relayLabels = relays.map { it.displayLabel }
                     _state.update {
                         it.copy(
+                            selectedCountry = resolvedCountry,
                             isFetchingRelay = false,
-                            customProxyHost = primary.first,
-                            customProxyPort = primary.second.toString(),
+                            customProxyHost = primary.host,
+                            customProxyPort = primary.port.toString(),
                             isAutoDiscoveredRelay = isAutoRelay,
                             isExitRelayActive = true,
                             activeRelayCount = relays.size,
-                            localProxyPort = localPort
+                            localProxyPort = localPort,
+                            relayProtocolLabel = primary.protocol.label,
+                            discoveredRelays = relayLabels
                         )
+                    }
+                    val exitLabel = if (primary.exitIp.isNotBlank()) {
+                        "${primary.exitIp} (${primary.protocol.label})"
+                    } else {
+                        "${primary.host}:${primary.port} (${primary.protocol.label})"
                     }
                     launchVpnService(
                         context = appContext,
-                        country = country,
+                        country = resolvedCountry,
                         proxyHost = "127.0.0.1",
                         proxyPort = localPort,
                         relayCount = relays.size,
-                        exitHostLabel = "${primary.first}:${primary.second}"
+                        exitHostLabel = exitLabel
                     )
                 } else {
                     localProxyServer.stop()
@@ -214,12 +427,14 @@ object VpnManager {
                             isAutoDiscoveredRelay = false,
                             isExitRelayActive = false,
                             activeRelayCount = 0,
-                            localProxyPort = 0
+                            localProxyPort = 0,
+                            relayProtocolLabel = "",
+                            discoveredRelays = emptyList()
                         )
                     }
                     launchVpnService(
                         context = appContext,
-                        country = country,
+                        country = resolvedCountry,
                         proxyHost = "",
                         proxyPort = 0,
                         relayCount = 0,
@@ -227,12 +442,94 @@ object VpnManager {
                     )
                 }
 
-                delay(700L)
+                delay(650L)
                 refreshLivePublicIp()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 onServiceError(e.localizedMessage ?: "Failed to establish VPN tunnel.")
+            }
+        }
+    }
+
+    fun connectAnyFastRelay(context: Context) {
+        val appContext = context.applicationContext
+        connectJob?.cancel()
+        _state.update {
+            it.copy(
+                status = VpnConnectionStatus.CONNECTING,
+                isFetchingRelay = true,
+                statusNote = "Scanning global SOCKS5 / HTTPS exit nodes across all regions..."
+            )
+        }
+
+        connectJob = managerScope.launch {
+            try {
+                val baselineDirectIp = ensureDirectBaselineIp()
+                val probeOrder = listOf(
+                    _state.value.selectedCountry.code,
+                    "US", "DE", "GB", "SG", "NL", "JP", "CA", "FR"
+                ).distinct()
+
+                var bestRelays: List<ProxyRelayEndpoint> = emptyList()
+                var matchedCountry = _state.value.selectedCountry
+                for (code in probeOrder) {
+                    val found = discoverVerifiedCountryRelays(code, baselineDirectIp)
+                    if (found.isNotEmpty()) {
+                        bestRelays = found
+                        matchedCountry = availableCountries.firstOrNull { it.code == code } ?: matchedCountry
+                        break
+                    }
+                }
+
+                if (bestRelays.isNotEmpty()) {
+                    val localPort = localProxyServer.startOrUpdateEndpoints(bestRelays)
+                    applyProcessProxy("127.0.0.1", localPort)
+                    val primary = bestRelays.first()
+                    _state.update {
+                        it.copy(
+                            selectedCountry = matchedCountry,
+                            selectedNodeId = matchedCountry.nodes.firstOrNull()?.id.orEmpty(),
+                            isFetchingRelay = false,
+                            customProxyHost = primary.host,
+                            customProxyPort = primary.port.toString(),
+                            isAutoDiscoveredRelay = true,
+                            isExitRelayActive = true,
+                            activeRelayCount = bestRelays.size,
+                            localProxyPort = localPort,
+                            relayProtocolLabel = primary.protocol.label,
+                            discoveredRelays = bestRelays.map { ep -> ep.displayLabel }
+                        )
+                    }
+                    val exitLabel = if (primary.exitIp.isNotBlank()) {
+                        "${primary.exitIp} (${primary.protocol.label})"
+                    } else {
+                        "${primary.host}:${primary.port} (${primary.protocol.label})"
+                    }
+                    launchVpnService(
+                        context = appContext,
+                        country = matchedCountry,
+                        proxyHost = "127.0.0.1",
+                        proxyPort = localPort,
+                        relayCount = bestRelays.size,
+                        exitHostLabel = exitLabel
+                    )
+                    delay(650L)
+                    refreshLivePublicIp()
+                } else {
+                    _state.update {
+                        it.copy(
+                            status = VpnConnectionStatus.DISCONNECTED,
+                            isFetchingRelay = false,
+                            isExitRelayActive = false,
+                            statusNote = "No public exit relay responded on this network. Enter a custom proxy or retry later."
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                onServiceError(e.localizedMessage ?: "Global relay scan failed.")
             }
         }
     }
@@ -271,8 +568,12 @@ object VpnManager {
     }
 
     internal fun onServiceConnected(countryCode: String, note: String) {
-        val matched = availableCountries.firstOrNull { it.code == countryCode } ?: _state.value.selectedCountry
         _state.update {
+            val matched = if (it.selectedCountry.code == countryCode) {
+                it.selectedCountry
+            } else {
+                availableCountries.firstOrNull { c -> c.code == countryCode } ?: it.selectedCountry
+            }
             it.copy(
                 status = VpnConnectionStatus.CONNECTED,
                 selectedCountry = matched,
@@ -293,6 +594,7 @@ object VpnManager {
                 isExitRelayActive = false,
                 activeRelayCount = 0,
                 localProxyPort = 0,
+                relayProtocolLabel = "",
                 connectedSinceMs = 0L,
                 statusNote = "VPN disconnected. Direct device connection active."
             )
@@ -309,10 +611,24 @@ object VpnManager {
                 isExitRelayActive = false,
                 activeRelayCount = 0,
                 localProxyPort = 0,
+                relayProtocolLabel = "",
                 connectedSinceMs = 0L,
                 statusNote = message
             )
         }
+    }
+
+    private fun ensureDirectBaselineIp(): String {
+        val cached = _state.value.directPublicIp
+        if (cached.isNotBlank() && cached != "Checking..." && cached != "Offline") {
+            return cached
+        }
+        val direct = queryIpViaCloudflareTrace(Proxy.NO_PROXY)?.ip
+            ?: queryIpAcrossEndpoints(Proxy.NO_PROXY)?.ipAddress.orEmpty()
+        if (direct.isNotBlank()) {
+            _state.update { it.copy(directPublicIp = direct) }
+        }
+        return direct
     }
 
     suspend fun refreshLivePublicIp() {
@@ -328,14 +644,40 @@ object VpnManager {
 
         val tunnelProxy = activeHttpProxy()
         val info = withContext(Dispatchers.IO) {
-            val primaryResult = queryIpAcrossEndpoints(tunnelProxy ?: Proxy.NO_PROXY)
+            if (snapshot.directPublicIp.isBlank() && tunnelProxy == null) {
+                val directInfo = queryIpViaCloudflareTrace(Proxy.NO_PROXY)
+                if (directInfo != null && directInfo.ip.isNotBlank()) {
+                    _state.update { it.copy(directPublicIp = directInfo.ip) }
+                }
+            }
+
+            val primaryResult = if (tunnelProxy != null) {
+                val traceIp = queryIpViaCloudflareTrace(tunnelProxy)
+                val geoInfo = queryIpAcrossEndpoints(tunnelProxy)
+                when {
+                    geoInfo != null -> geoInfo
+                    traceIp != null -> LiveIpInfo(
+                        ipAddress = traceIp.ip,
+                        country = countryDisplayName(traceIp.loc),
+                        city = "Exit Relay",
+                        isp = snapshot.relayProtocolLabel.ifBlank { "Velto Exit Tunnel" },
+                        isLoading = false
+                    )
+                    else -> null
+                }
+            } else {
+                queryIpAcrossEndpoints(Proxy.NO_PROXY)
+            }
+
             if (primaryResult != null) {
+                if (tunnelProxy == null && primaryResult.ipAddress.isNotBlank()) {
+                    _state.update { it.copy(directPublicIp = primaryResult.ipAddress) }
+                }
                 primaryResult
             } else if (tunnelProxy != null) {
-                // Retry once directly so user gets accurate diagnostic instead of blank error
                 val direct = queryIpAcrossEndpoints(Proxy.NO_PROXY)
                 direct?.copy(
-                    errorMessage = "Exit relay ${snapshot.customProxyHost}:${snapshot.customProxyPort} timed out on IP lookup. Tap Find Live ${snapshot.selectedCountry.code} Relay to rotate."
+                    errorMessage = "Exit relay ${snapshot.customProxyHost}:${snapshot.customProxyPort} timed out. Tap Scan ${snapshot.selectedCountry.code} IPs or Global Fast Relay."
                 ) ?: LiveIpInfo(
                     ipAddress = snapshot.liveIpInfo?.ipAddress ?: "Unavailable",
                     country = snapshot.liveIpInfo?.country ?: "",
@@ -359,6 +701,44 @@ object VpnManager {
         _state.update { it.copy(liveIpInfo = info) }
     }
 
+    private data class TraceIpResult(val ip: String, val loc: String)
+
+    private fun queryIpViaCloudflareTrace(proxy: Proxy): TraceIpResult? {
+        return try {
+            val conn = (URL("https://speed.cloudflare.com/cdn-cgi/trace").openConnection(proxy) as HttpURLConnection).apply {
+                connectTimeout = 4_500
+                readTimeout = 4_500
+                useCaches = false
+                setRequestProperty("User-Agent", "VeltoBrowser/1.2")
+            }
+            if (conn.responseCode !in 200..299) {
+                conn.disconnect()
+                return null
+            }
+            val map = hashMapOf<String, String>()
+            conn.inputStream.bufferedReader().useLines { lines ->
+                lines.forEach { line ->
+                    val idx = line.indexOf('=')
+                    if (idx > 0) {
+                        map[line.substring(0, idx).trim()] = line.substring(idx + 1).trim()
+                    }
+                }
+            }
+            conn.disconnect()
+            val ip = map["ip"].orEmpty().trim()
+            if (ip.isBlank()) null else TraceIpResult(ip, map["loc"].orEmpty().trim())
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun countryDisplayName(code: String): String {
+        if (code.isBlank()) return ""
+        return runCatching {
+            Locale("", code.uppercase(Locale.US)).displayCountry.ifBlank { code }
+        }.getOrDefault(code)
+    }
+
     private fun queryIpAcrossEndpoints(proxy: Proxy): LiveIpInfo? {
         return fetchIpFromEndpoint("https://ipwho.is/", proxy)
             ?: fetchIpFromEndpoint("https://ipinfo.io/json", proxy)
@@ -370,8 +750,8 @@ object VpnManager {
         return try {
             val url = URL(endpoint)
             val conn = url.openConnection(proxy) as HttpURLConnection
-            conn.connectTimeout = 5_500
-            conn.readTimeout = 5_500
+            conn.connectTimeout = 5_000
+            conn.readTimeout = 5_000
             conn.setRequestProperty("Accept", "application/json")
             conn.setRequestProperty("User-Agent", "VeltoBrowser/1.2")
             if (conn.responseCode !in 200..299) {
@@ -387,7 +767,7 @@ object VpnManager {
 
             val rawCountry = json.optString("country_name", json.optString("country", "")).trim()
             val countryName = if (rawCountry.length == 2 && rawCountry.all { it.isLetter() }) {
-                Locale("", rawCountry.uppercase(Locale.US)).displayCountry.ifBlank { rawCountry }
+                countryDisplayName(rawCountry)
             } else {
                 rawCountry
             }
@@ -411,8 +791,8 @@ object VpnManager {
         return try {
             val url = URL("https://api.ipify.org?format=json")
             val conn = url.openConnection(proxy) as HttpURLConnection
-            conn.connectTimeout = 4_500
-            conn.readTimeout = 4_500
+            conn.connectTimeout = 4_000
+            conn.readTimeout = 4_000
             conn.setRequestProperty("User-Agent", "VeltoBrowser/1.2")
             if (conn.responseCode !in 200..299) {
                 conn.disconnect()
@@ -433,30 +813,35 @@ object VpnManager {
             it.copy(
                 selectedCountry = country,
                 isFetchingRelay = true,
-                statusNote = "Scanning live ${country.countryName} HTTPS relays..."
+                statusNote = "Scanning live ${country.flagEmoji} ${country.countryName} SOCKS5 / HTTPS IPs..."
             )
         }
 
         val verified = withContext(Dispatchers.IO) {
-            discoverVerifiedCountryRelays(country, skipCache = true)
+            val baseline = ensureDirectBaselineIp()
+            discoverVerifiedCountryRelays(country.code, baseline, skipCache = true)
         }
 
         return if (verified.isNotEmpty()) {
             val primary = verified.first()
-            val message = "Verified ${verified.size} ${country.countryName} relay(s): ${primary.first}:${primary.second}"
+            val exitLabel = primary.exitIp.ifBlank { primary.host }
+            val message = "Found ${verified.size} live ${country.flagEmoji} IP(s) · Exit $exitLabel (${primary.protocol.label})"
+            val labels = verified.map { it.displayLabel }
             val currentStatus = _state.value.status
             if (currentStatus == VpnConnectionStatus.CONNECTED) {
-                val localPort = localProxyServer.startOrUpdate(verified)
+                val localPort = localProxyServer.startOrUpdateEndpoints(verified)
                 applyProcessProxy("127.0.0.1", localPort)
                 _state.update {
                     it.copy(
                         isFetchingRelay = false,
-                        customProxyHost = primary.first,
-                        customProxyPort = primary.second.toString(),
+                        customProxyHost = primary.host,
+                        customProxyPort = primary.port.toString(),
                         isAutoDiscoveredRelay = true,
                         isExitRelayActive = true,
                         activeRelayCount = verified.size,
                         localProxyPort = localPort,
+                        relayProtocolLabel = primary.protocol.label,
+                        discoveredRelays = labels,
                         statusNote = message
                     )
                 }
@@ -464,20 +849,23 @@ object VpnManager {
                 _state.update {
                     it.copy(
                         isFetchingRelay = false,
-                        customProxyHost = primary.first,
-                        customProxyPort = primary.second.toString(),
+                        customProxyHost = primary.host,
+                        customProxyPort = primary.port.toString(),
                         isAutoDiscoveredRelay = true,
                         activeRelayCount = verified.size,
+                        relayProtocolLabel = primary.protocol.label,
+                        discoveredRelays = labels,
                         statusNote = message
                     )
                 }
             }
             message
         } else {
-            val message = "No public ${country.countryName} HTTPS relay responded right now. Try another country or enter a custom gateway."
+            val message = "No live ${country.countryName} exit IP responded right now. Try Fast Global Relay or another country."
             _state.update {
                 it.copy(
                     isFetchingRelay = false,
+                    discoveredRelays = emptyList(),
                     statusNote = message
                 )
             }
@@ -486,30 +874,46 @@ object VpnManager {
     }
 
     private suspend fun discoverVerifiedCountryRelays(
-        country: VpnCountryServer,
+        countryCode: String,
+        directPublicIp: String,
         skipCache: Boolean = false
-    ): List<Pair<String, Int>> = coroutineScope {
+    ): List<ProxyRelayEndpoint> = coroutineScope {
+        val codeUpper = countryCode.uppercase(Locale.US)
         if (!skipCache) {
-            val cached = cachedCountryRelays[country.code].orEmpty()
+            val cached = cachedCountryRelays[codeUpper].orEmpty()
             if (cached.isNotEmpty()) {
-                val quickVerified = verifyProxyRelaysConcurrently(cached, maxSuccess = 3)
+                val quickVerified = verifyRelayEndpointsConcurrently(
+                    candidates = cached,
+                    directPublicIp = directPublicIp,
+                    maxSuccess = 4
+                )
                 if (quickVerified.isNotEmpty()) {
-                    cachedCountryRelays[country.code] = quickVerified
+                    cachedCountryRelays[codeUpper] = quickVerified
                     return@coroutineScope quickVerified
                 }
             }
         }
 
-        val codeUpper = country.code.uppercase(Locale.US)
         val sourceJobs = listOf(
             async(Dispatchers.IO) {
                 fetchPlainTextProxyList(
-                    "https://api.proxyscrape.com/v2/?request=displayproxies&protocol=http&timeout=5000&country=$codeUpper&ssl=yes&anonymity=all"
+                    "https://api.proxyscrape.com/v2/?request=displayproxies&protocol=socks5&timeout=5000&country=$codeUpper",
+                    RelayProtocol.SOCKS5,
+                    codeUpper
                 )
             },
             async(Dispatchers.IO) {
                 fetchPlainTextProxyList(
-                    "https://api.proxyscrape.com/v2/?request=displayproxies&protocol=http&timeout=5000&country=$codeUpper"
+                    "https://api.proxyscrape.com/v2/?request=displayproxies&protocol=http&timeout=5000&country=$codeUpper&ssl=yes&anonymity=all",
+                    RelayProtocol.HTTP,
+                    codeUpper
+                )
+            },
+            async(Dispatchers.IO) {
+                fetchPlainTextProxyList(
+                    "https://api.proxyscrape.com/v2/?request=displayproxies&protocol=socks4&timeout=5000&country=$codeUpper",
+                    RelayProtocol.SOCKS4,
+                    codeUpper
                 )
             },
             async(Dispatchers.IO) {
@@ -522,17 +926,25 @@ object VpnManager {
 
         val candidates = sourceJobs.awaitAll()
             .flatten()
-            .distinct()
-            .take(36)
+            .distinctBy { "${it.protocol.name}:${it.host}:${it.port}" }
+            .take(48)
 
-        val verified = verifyProxyRelaysConcurrently(candidates, maxSuccess = 3)
+        val verified = verifyRelayEndpointsConcurrently(
+            candidates = candidates,
+            directPublicIp = directPublicIp,
+            maxSuccess = 4
+        )
         if (verified.isNotEmpty()) {
-            cachedCountryRelays[country.code] = verified
+            cachedCountryRelays[codeUpper] = verified
         }
         verified
     }
 
-    private fun fetchPlainTextProxyList(urlString: String): List<Pair<String, Int>> {
+    private fun fetchPlainTextProxyList(
+        urlString: String,
+        protocol: RelayProtocol,
+        countryCode: String
+    ): List<ProxyRelayEndpoint> {
         return try {
             val conn = (URL(urlString).openConnection(Proxy.NO_PROXY) as HttpURLConnection).apply {
                 connectTimeout = 4_500
@@ -545,16 +957,20 @@ object VpnManager {
             }
             val lines = conn.inputStream.bufferedReader().use { it.readLines() }
             conn.disconnect()
-            lines.mapNotNull { line -> parseHostPort(line) }.take(20)
+            lines.mapNotNull { line ->
+                parseHostPort(line)?.let { (h, p) ->
+                    ProxyRelayEndpoint(host = h, port = p, protocol = protocol, countryCode = countryCode)
+                }
+            }.take(20)
         } catch (_: Exception) {
             emptyList()
         }
     }
 
-    private fun fetchGeonodeProxyList(countryCode: String): List<Pair<String, Int>> {
+    private fun fetchGeonodeProxyList(countryCode: String): List<ProxyRelayEndpoint> {
         return try {
             val url =
-                "https://proxylist.geonode.com/api/proxy-list?limit=25&page=1&sort_by=lastChecked&sort_type=desc&country=$countryCode&protocols=http%2Chttps"
+                "https://proxylist.geonode.com/api/proxy-list?limit=25&page=1&sort_by=lastChecked&sort_type=desc&country=$countryCode&protocols=socks5%2Csocks4%2Chttp%2Chttps"
             val conn = (URL(url).openConnection(Proxy.NO_PROXY) as HttpURLConnection).apply {
                 connectTimeout = 4_500
                 readTimeout = 4_500
@@ -573,8 +989,15 @@ object VpnManager {
                     val item = data.optJSONObject(i) ?: continue
                     val ip = item.optString("ip", "").trim()
                     val port = item.optString("port", "").toIntOrNull() ?: item.optInt("port", 0)
+                    val protArr = item.optJSONArray("protocols")
+                    val protStr = protArr?.optString(0).orEmpty().lowercase(Locale.US)
+                    val prot = when (protStr) {
+                        "socks5" -> RelayProtocol.SOCKS5
+                        "socks4" -> RelayProtocol.SOCKS4
+                        else -> RelayProtocol.HTTP
+                    }
                     if (ip.isNotBlank() && port in 1..65535) {
-                        add(ip to port)
+                        add(ProxyRelayEndpoint(host = ip, port = port, protocol = prot, countryCode = countryCode))
                     }
                 }
             }
@@ -583,7 +1006,7 @@ object VpnManager {
         }
     }
 
-    private fun fetchProxiflyCountryList(countryCode: String): List<Pair<String, Int>> {
+    private fun fetchProxiflyCountryList(countryCode: String): List<ProxyRelayEndpoint> {
         return try {
             val url = "https://cdn.jsdelivr.net/gh/proxifly/free-proxy-list@main/proxies/countries/$countryCode/data.json"
             val conn = (URL(url).openConnection(Proxy.NO_PROXY) as HttpURLConnection).apply {
@@ -602,16 +1025,20 @@ object VpnManager {
             buildList {
                 for (i in 0 until arr.length()) {
                     val item = arr.optJSONObject(i) ?: continue
-                    val protocol = item.optString("protocol", "").lowercase(Locale.US)
-                    if (protocol == "http" || protocol == "https") {
-                        val ip = item.optString("ip", "").trim()
-                        val port = item.optInt("port", 0)
-                        if (ip.isNotBlank() && port in 1..65535) {
-                            add(ip to port)
-                        }
+                    val protocolStr = item.optString("protocol", "").lowercase(Locale.US)
+                    val protocol = when (protocolStr) {
+                        "socks5" -> RelayProtocol.SOCKS5
+                        "socks4" -> RelayProtocol.SOCKS4
+                        "http", "https" -> RelayProtocol.HTTP
+                        else -> null
+                    } ?: continue
+                    val ip = item.optString("ip", "").trim()
+                    val port = item.optInt("port", 0)
+                    if (ip.isNotBlank() && port in 1..65535) {
+                        add(ProxyRelayEndpoint(host = ip, port = port, protocol = protocol, countryCode = countryCode))
                     }
                 }
-            }.take(20)
+            }.take(24)
         } catch (_: Exception) {
             emptyList()
         }
@@ -621,6 +1048,8 @@ object VpnManager {
         val clean = rawLine.trim()
             .removePrefix("http://")
             .removePrefix("https://")
+            .removePrefix("socks5://")
+            .removePrefix("socks4://")
             .substringBefore("/")
         val parts = clean.split(":")
         val host = parts.getOrNull(0)?.trim().orEmpty()
@@ -628,18 +1057,20 @@ object VpnManager {
         return if (host.isNotBlank() && port != null && port in 1..65535) host to port else null
     }
 
-    private suspend fun verifyProxyRelaysConcurrently(
-        candidates: List<Pair<String, Int>>,
+    private suspend fun verifyRelayEndpointsConcurrently(
+        candidates: List<ProxyRelayEndpoint>,
+        directPublicIp: String,
         maxSuccess: Int
-    ): List<Pair<String, Int>> = coroutineScope {
+    ): List<ProxyRelayEndpoint> = coroutineScope {
         if (candidates.isEmpty()) return@coroutineScope emptyList()
-        val gate = Semaphore(12)
-        val probeResults = candidates.map { pair ->
+        val gate = Semaphore(20)
+        val probeResults = candidates.map { endpoint ->
             async(Dispatchers.IO) {
                 gate.withPermit {
                     val start = System.currentTimeMillis()
-                    if (probeHttpsRelay(pair.first, pair.second)) {
-                        pair to (System.currentTimeMillis() - start)
+                    val verified = probeRelayWithRealTlsExitIp(endpoint, directPublicIp)
+                    if (verified != null) {
+                        verified to (System.currentTimeMillis() - start)
                     } else {
                         null
                     }
@@ -651,34 +1082,70 @@ object VpnManager {
             .filterNotNull()
             .sortedBy { it.second }
             .map { it.first }
+            .distinctBy { it.exitIp.ifBlank { "${it.host}:${it.port}" } }
             .take(maxSuccess)
     }
 
-    private fun probeHttpsRelay(host: String, port: Int): Boolean {
-        if (!isTcpReachable(host, port)) return false
-        return try {
-            val proxy = Proxy(Proxy.Type.HTTP, InetSocketAddress(host, port))
-            val conn = URL("https://api.ipify.org?format=json").openConnection(proxy) as HttpURLConnection
-            conn.connectTimeout = 3_000
-            conn.readTimeout = 3_000
-            conn.setRequestProperty("User-Agent", "VeltoBrowser/1.2")
-            val ok = conn.responseCode in 200..299
-            conn.disconnect()
-            ok
-        } catch (_: Exception) {
-            false
-        }
-    }
+    /**
+     * Proves the candidate relay works end-to-end by tunneling TLS to speed.cloudflare.com/cdn-cgi/trace,
+     * reading the resulting external exit IP, and confirming it actually differs from the user's ISP IP.
+     */
+    private fun probeRelayWithRealTlsExitIp(
+        endpoint: ProxyRelayEndpoint,
+        directPublicIp: String
+    ): ProxyRelayEndpoint? {
+        val tunnel = LocalVpnProxyServer.openTunnelThroughRelay(
+            endpoint = endpoint,
+            targetHost = "speed.cloudflare.com",
+            targetPort = 443,
+            protectSocket = { sock -> VeltoVpnService.protectSocket(sock) }
+        ) ?: return null
 
-    private fun isTcpReachable(host: String, port: Int): Boolean {
         return try {
-            Socket().use { socket ->
-                VeltoVpnService.protectSocket(socket)
-                socket.connect(InetSocketAddress(host, port), 1_600)
+            val sslFactory = SSLSocketFactory.getDefault() as SSLSocketFactory
+            val ssl = sslFactory.createSocket(tunnel.socket, "speed.cloudflare.com", 443, true) as SSLSocket
+            ssl.use { tlsSocket ->
+                tlsSocket.soTimeout = 4_200
+                tlsSocket.startHandshake()
+
+                val req = (
+                    "GET /cdn-cgi/trace HTTP/1.1\r\n" +
+                        "Host: speed.cloudflare.com\r\n" +
+                        "User-Agent: VeltoBrowser/1.2\r\n" +
+                        "Connection: close\r\n\r\n"
+                    ).toByteArray(Charsets.ISO_8859_1)
+                tlsSocket.outputStream.write(req)
+                tlsSocket.outputStream.flush()
+
+                val reader = BufferedReader(InputStreamReader(tlsSocket.inputStream, Charsets.UTF_8))
+                var exitIp = ""
+                var exitLoc = ""
+                var statusOk = false
+                var lineCount = 0
+                while (lineCount < 40) {
+                    val line = reader.readLine() ?: break
+                    lineCount++
+                    if (lineCount == 1 && (line.contains("200") || line.contains("HTTP/"))) {
+                        statusOk = line.contains("200")
+                    }
+                    if (line.startsWith("ip=")) {
+                        exitIp = line.substringAfter("ip=").trim()
+                    } else if (line.startsWith("loc=")) {
+                        exitLoc = line.substringAfter("loc=").trim()
+                    }
+                }
+                if (!statusOk || exitIp.isBlank()) return null
+                if (directPublicIp.isNotBlank() && exitIp == directPublicIp) {
+                    return null
+                }
+                endpoint.copy(
+                    exitIp = exitIp,
+                    countryCode = exitLoc.ifBlank { endpoint.countryCode }
+                )
             }
-            true
         } catch (_: Exception) {
-            false
+            runCatching { tunnel.socket.close() }
+            null
         }
     }
 

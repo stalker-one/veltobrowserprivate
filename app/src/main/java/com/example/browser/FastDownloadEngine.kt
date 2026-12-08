@@ -16,12 +16,15 @@ import com.example.vpn.VpnManager
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.RandomAccessFile
 import java.net.HttpURLConnection
+import java.net.Proxy
 import java.net.URL
 import java.util.Locale
 import java.util.Properties
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicLongArray
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -92,22 +95,24 @@ class FastDownloadEngine(
 
         lateinit var job: Job
         job = scope.launch(start = CoroutineStart.LAZY) {
-            var totalBytes = readMetaTotalBytes(metaFile)
+            val initialMeta = readParallelMeta(metaFile)
+            var totalBytes = initialMeta?.totalBytes ?: -1L
             val downloadedCounter = AtomicLong(currentDownloadedBytes(id, safeName))
             var lastTickBytes = downloadedCounter.get()
             var lastTickTime = System.currentTimeMillis()
-            var latestSpeed = 0L
+            var smoothedSpeed = 0L
 
             val ticker = launch {
                 while (isActive) {
-                    delay(400L)
+                    delay(240L)
                     if (!isActive || pauseRequestedIds.contains(id) || deleteRequestedIds.contains(id)) {
                         break
                     }
                     val now = System.currentTimeMillis()
                     val currentBytes = downloadedCounter.get()
                     val deltaMs = (now - lastTickTime).coerceAtLeast(1L)
-                    latestSpeed = (((currentBytes - lastTickBytes) * 1000L) / deltaMs).coerceAtLeast(0L)
+                    val instantSpeed = (((currentBytes - lastTickBytes) * 1000L) / deltaMs).coerceAtLeast(0L)
+                    smoothedSpeed = if (smoothedSpeed == 0L) instantSpeed else (smoothedSpeed * 35L + instantSpeed * 65L) / 100L
                     lastTickBytes = currentBytes
                     lastTickTime = now
                     onProgress(
@@ -115,7 +120,7 @@ class FastDownloadEngine(
                             id = id,
                             downloadedBytes = currentBytes,
                             totalBytes = totalBytes,
-                            speedBytesPerSec = latestSpeed,
+                            speedBytesPerSec = smoothedSpeed,
                             status = DownloadStatus.DOWNLOADING
                         )
                     )
@@ -123,7 +128,7 @@ class FastDownloadEngine(
             }
 
             try {
-                val probe = probeRemoteFile(url)
+                val probe = probeRemoteFile(url, VpnManager.activeHttpProxy(), withCookies = true)
                 if (probe.contentLength > 0L) {
                     totalBytes = probe.contentLength
                 }
@@ -132,42 +137,63 @@ class FastDownloadEngine(
                 val hasValidParallelState = existingMeta != null &&
                     totalBytes > 0L &&
                     existingMeta.totalBytes == totalBytes &&
-                    partFile.length() == 0L
+                    partFile.exists() &&
+                    partFile.length() == totalBytes
 
-                val canUseParallel = (probe.acceptRanges && totalBytes >= PARALLEL_THRESHOLD_BYTES && partFile.length() == 0L) ||
+                val canUseParallel = (probe.acceptRanges && totalBytes >= PARALLEL_THRESHOLD_BYTES) ||
                     hasValidParallelState
 
                 if (canUseParallel) {
-                    val chunkCount = existingMeta?.chunkCount ?: CHUNK_COUNT
-                    if (!hasValidParallelState) {
-                        clearChunkFiles(id)
-                        writeParallelMeta(metaFile, totalBytes, chunkCount)
+                    val chunkCount = existingMeta?.takeIf { hasValidParallelState }?.chunkCount
+                        ?: adaptiveChunkCount(totalBytes)
+                    val chunkProgress = AtomicLongArray(chunkCount)
+                    if (hasValidParallelState && existingMeta != null) {
+                        for (i in 0 until chunkCount) {
+                            chunkProgress.set(i, existingMeta.chunkDone.getOrElse(i) { 0L })
+                        }
+                    } else {
+                        clearLegacyChunkFiles(id)
+                        RandomAccessFile(partFile, "rw").use { raf ->
+                            raf.setLength(totalBytes)
+                        }
+                        writeParallelMeta(metaFile, totalBytes, chunkCount, chunkProgress)
                     }
-                    downloadedCounter.set(computeChunkDownloadedBytes(id, chunkCount))
-                    downloadParallelChunks(
-                        id = id,
-                        url = url,
-                        totalBytes = totalBytes,
-                        chunkCount = chunkCount,
-                        downloadedCounter = downloadedCounter
-                    )
+
+                    downloadedCounter.set(sumProgress(chunkProgress))
+                    try {
+                        downloadParallelToRandomAccessFile(
+                            url = probe.resolvedUrl.ifBlank { url },
+                            partFile = partFile,
+                            totalBytes = totalBytes,
+                            chunkCount = chunkCount,
+                            chunkProgress = chunkProgress,
+                            downloadedCounter = downloadedCounter,
+                            proxy = VpnManager.activeHttpProxy(),
+                            withCookies = true,
+                            isStopped = { pauseRequestedIds.contains(id) || deleteRequestedIds.contains(id) },
+                            onCheckpoint = {
+                                writeParallelMeta(metaFile, totalBytes, chunkCount, chunkProgress)
+                            }
+                        )
+                    } finally {
+                        if (pauseRequestedIds.contains(id) || !isActive) {
+                            writeParallelMeta(metaFile, totalBytes, chunkCount, chunkProgress)
+                        }
+                    }
+
                     if (pauseRequestedIds.contains(id) || deleteRequestedIds.contains(id) || !isActive) {
                         throw CancellationException("Download paused")
                     }
-                    mergeChunksToPartFile(id, chunkCount, partFile)
-                    clearChunkFiles(id)
                     metaFile.delete()
                 } else {
-                    clearChunkFiles(id)
+                    clearLegacyChunkFiles(id)
                     metaFile.delete()
                     val existingBytes = partFile.length()
                     downloadedCounter.set(existingBytes)
-                    if (totalBytes > 0L && existingBytes >= totalBytes) {
-                        // Already completely downloaded in staging
-                    } else {
+                    if (!(totalBytes > 0L && existingBytes >= totalBytes)) {
                         downloadSequentialResumable(
                             id = id,
-                            url = url,
+                            url = probe.resolvedUrl.ifBlank { url },
                             targetFile = partFile,
                             resumeFromByte = existingBytes,
                             expectedTotalBytes = totalBytes,
@@ -254,18 +280,15 @@ class FastDownloadEngine(
         val safeName = sanitizeFileName(fileName)
         var deletedAnything = false
 
-        // 1. Delete staging part, parallel chunks & metadata
         val partFile = File(stagingDir, "${id}_$safeName.part")
         if (partFile.exists() && partFile.delete()) deletedAnything = true
         val metaFile = File(stagingDir, "${id}.meta")
         if (metaFile.exists() && metaFile.delete()) deletedAnything = true
-        if (clearChunkFiles(id)) deletedAnything = true
+        if (clearLegacyChunkFiles(id)) deletedAnything = true
 
-        // 2. Delete cached APK installer copy if present
         val cachedApk = File(apkCacheDir, safeName)
         if (cachedApk.exists() && cachedApk.delete()) deletedAnything = true
 
-        // 3. Delete published file on mobile device storage
         if (!localFilePath.isNullOrBlank()) {
             when {
                 localFilePath.startsWith("content://") -> {
@@ -291,7 +314,6 @@ class FastDownloadEngine(
             }
         }
 
-        // 4. Fallback cleanup in app-external Download dir or MediaStore by exact display name
         val appDownloadsDir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
         if (appDownloadsDir != null) {
             val fallbackLocal = File(appDownloadsDir, safeName)
@@ -471,21 +493,12 @@ class FastDownloadEngine(
         val metaFile = File(stagingDir, "${id}.meta")
         val meta = readParallelMeta(metaFile)
         if (meta != null) {
-            val chunkSum = computeChunkDownloadedBytes(id, meta.chunkCount)
-            if (chunkSum > 0L) return chunkSum
+            return meta.chunkDone.sum().coerceAtLeast(0L)
         }
         return File(stagingDir, "${id}_$safeName.part").length()
     }
 
-    private fun computeChunkDownloadedBytes(id: String, chunkCount: Int): Long {
-        var total = 0L
-        for (idx in 0 until chunkCount) {
-            total += File(stagingDir, "${id}_chunk_${idx}.part").length()
-        }
-        return total
-    }
-
-    private fun clearChunkFiles(id: String): Boolean {
+    private fun clearLegacyChunkFiles(id: String): Boolean {
         var removed = false
         stagingDir.listFiles { file ->
             file.name.startsWith("${id}_chunk_") && file.name.endsWith(".part")
@@ -495,10 +508,11 @@ class FastDownloadEngine(
         return removed
     }
 
-    private data class ParallelMeta(val totalBytes: Long, val chunkCount: Int)
-
-    private fun readMetaTotalBytes(metaFile: File): Long =
-        readParallelMeta(metaFile)?.totalBytes ?: -1L
+    private data class ParallelMeta(
+        val totalBytes: Long,
+        val chunkCount: Int,
+        val chunkDone: List<Long>
+    )
 
     private fun readParallelMeta(metaFile: File): ParallelMeta? {
         if (!metaFile.exists()) return null
@@ -506,147 +520,32 @@ class FastDownloadEngine(
             val props = Properties()
             metaFile.inputStream().use { props.load(it) }
             val total = props.getProperty("totalBytes")?.toLongOrNull() ?: return null
-            val chunks = props.getProperty("chunkCount")?.toIntOrNull() ?: CHUNK_COUNT
-            if (total > 0L && chunks > 0) ParallelMeta(total, chunks) else null
+            val chunks = props.getProperty("chunkCount")?.toIntOrNull() ?: DEFAULT_CHUNK_COUNT
+            if (total <= 0L || chunks <= 0) return null
+            val doneList = (0 until chunks).map { idx ->
+                props.getProperty("chunkDone_$idx")?.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
+            }
+            ParallelMeta(total, chunks, doneList)
         }.getOrNull()
     }
 
-    private fun writeParallelMeta(metaFile: File, totalBytes: Long, chunkCount: Int) {
-        runCatching {
-            val props = Properties().apply {
-                setProperty("totalBytes", totalBytes.toString())
-                setProperty("chunkCount", chunkCount.toString())
-            }
-            metaFile.outputStream().use { props.store(it, null) }
-        }
-    }
-
-    private data class RemoteProbe(
-        val contentLength: Long,
-        val acceptRanges: Boolean
-    )
-
-    private fun probeRemoteFile(url: String): RemoteProbe {
-        var headLength = -1L
-        var headRanges = false
-        try {
-            val headConn = openConnection(url, method = "HEAD")
-            try {
-                if (headConn.responseCode in 200..299) {
-                    headLength = headConn.contentLengthLong
-                    headRanges = headConn.getHeaderField("Accept-Ranges")
-                        ?.contains("bytes", ignoreCase = true) == true
-                    if (headLength > 0L && headRanges) {
-                        return RemoteProbe(headLength, true)
-                    }
-                }
-            } finally {
-                headConn.disconnect()
-            }
-        } catch (_: Exception) {
-        }
-
-        // Fallback probe with GET Range: bytes=0-0 (works on servers/CDNs that reject HEAD or omit Accept-Ranges)
-        return try {
-            val rangeConn = openConnection(url, method = "GET").apply {
-                setRequestProperty("Range", "bytes=0-0")
-            }
-            try {
-                val code = rangeConn.responseCode
-                if (code == HttpURLConnection.HTTP_PARTIAL) {
-                    val contentRange = rangeConn.getHeaderField("Content-Range")
-                    val parsedTotal = parseContentRangeTotal(contentRange) ?: headLength
-                    RemoteProbe(parsedTotal, acceptRanges = true)
-                } else if (code in 200..299) {
-                    val len = rangeConn.contentLengthLong.takeIf { it > 0L } ?: headLength
-                    val ranges = headRanges ||
-                        rangeConn.getHeaderField("Accept-Ranges")?.contains("bytes", ignoreCase = true) == true
-                    RemoteProbe(len, ranges)
-                } else {
-                    RemoteProbe(headLength, headRanges)
-                }
-            } finally {
-                rangeConn.disconnect()
-            }
-        } catch (_: Exception) {
-            RemoteProbe(headLength, headRanges)
-        }
-    }
-
-    private suspend fun downloadParallelChunks(
-        id: String,
-        url: String,
+    private fun writeParallelMeta(
+        metaFile: File,
         totalBytes: Long,
         chunkCount: Int,
-        downloadedCounter: AtomicLong
-    ) = coroutineScope {
-        val ranges = computeChunkRanges(totalBytes, chunkCount)
-        val jobs = ranges.map { range ->
-            async(Dispatchers.IO) {
-                val chunkFile = File(stagingDir, "${id}_chunk_${range.index}.part")
-                val alreadyDone = chunkFile.length()
-                if (alreadyDone >= range.expectedSize) {
-                    return@async
+        chunkProgress: AtomicLongArray
+    ) {
+        synchronized(metaFile.name.intern()) {
+            runCatching {
+                val props = Properties().apply {
+                    setProperty("totalBytes", totalBytes.toString())
+                    setProperty("chunkCount", chunkCount.toString())
+                    for (i in 0 until chunkCount) {
+                        setProperty("chunkDone_$i", chunkProgress.get(i).toString())
+                    }
                 }
-
-                val requestStart = range.start + alreadyDone
-                val conn = openConnection(url, method = "GET").apply {
-                    setRequestProperty("Range", "bytes=$requestStart-${range.end}")
-                }
-                try {
-                    val code = conn.responseCode
-                    if (code != HttpURLConnection.HTTP_PARTIAL &&
-                        !(code == HttpURLConnection.HTTP_OK && alreadyDone == 0L && range.index == 0 && chunkCount == 1)
-                    ) {
-                        throw IOException("Server returned HTTP $code for chunk ${range.index}")
-                    }
-                    val appendMode = alreadyDone > 0L && code == HttpURLConnection.HTTP_PARTIAL
-                    val buffer = ByteArray(IO_BUFFER_SIZE)
-                    conn.inputStream.use { input ->
-                        FileOutputStream(chunkFile, appendMode).use { output ->
-                            var remaining = range.expectedSize - if (appendMode) alreadyDone else 0L
-                            while (isActive && !pauseRequestedIds.contains(id) && !deleteRequestedIds.contains(id) && remaining > 0L) {
-                                val toRead = minOf(buffer.size.toLong(), remaining).toInt()
-                                val read = input.read(buffer, 0, toRead)
-                                if (read <= 0) break
-                                output.write(buffer, 0, read)
-                                remaining -= read
-                                downloadedCounter.addAndGet(read.toLong())
-                            }
-                            output.flush()
-                        }
-                    }
-                    if (!isActive || pauseRequestedIds.contains(id) || deleteRequestedIds.contains(id)) {
-                        throw CancellationException("Download paused")
-                    }
-                    if (chunkFile.length() < range.expectedSize) {
-                        throw IOException("Incomplete chunk ${range.index}: ${chunkFile.length()} / ${range.expectedSize}")
-                    }
-                } finally {
-                    conn.disconnect()
-                }
+                metaFile.outputStream().use { props.store(it, null) }
             }
-        }
-        jobs.awaitAll()
-    }
-
-    private fun mergeChunksToPartFile(id: String, chunkCount: Int, targetFile: File) {
-        val buffer = ByteArray(IO_BUFFER_SIZE)
-        FileOutputStream(targetFile, false).use { output ->
-            for (idx in 0 until chunkCount) {
-                val chunkFile = File(stagingDir, "${id}_chunk_${idx}.part")
-                if (!chunkFile.exists()) {
-                    throw IOException("Missing chunk $idx during merge")
-                }
-                chunkFile.inputStream().use { input ->
-                    while (true) {
-                        val read = input.read(buffer)
-                        if (read <= 0) break
-                        output.write(buffer, 0, read)
-                    }
-                }
-            }
-            output.flush()
         }
     }
 
@@ -660,7 +559,7 @@ class FastDownloadEngine(
         downloadedCounter: AtomicLong
     ) = coroutineScope {
         val canAttemptResume = resumeFromByte > 0L && acceptRanges
-        val conn = openConnection(url, method = "GET").apply {
+        val conn = openHttpConnection(url, method = "GET", proxy = VpnManager.activeHttpProxy(), withCookies = true).apply {
             if (canAttemptResume) {
                 setRequestProperty("Range", "bytes=$resumeFromByte-")
             }
@@ -695,26 +594,6 @@ class FastDownloadEngine(
         } finally {
             conn.disconnect()
         }
-    }
-
-    private fun openConnection(url: String, method: String): HttpURLConnection {
-        val activeProxy = VpnManager.activeHttpProxy()
-        val conn = (if (activeProxy != null) {
-            URL(url).openConnection(activeProxy)
-        } else {
-            URL(url).openConnection()
-        }) as HttpURLConnection
-        conn.requestMethod = method
-        conn.connectTimeout = 10_000
-        conn.readTimeout = 15_000
-        conn.instanceFollowRedirects = true
-        conn.setRequestProperty("User-Agent", "VeltoBrowser/1.1 Android")
-        conn.setRequestProperty("Accept-Encoding", "identity")
-        runCatching { CookieManager.getInstance()?.getCookie(url) }
-            .getOrNull()
-            ?.takeIf { it.isNotBlank() }
-            ?.let { conn.setRequestProperty("Cookie", it) }
-        return conn
     }
 
     private fun publishCompletedFile(partFile: File, fileName: String, mimeType: String): String {
@@ -754,9 +633,314 @@ class FastDownloadEngine(
         raw.replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "download.bin" }
 
     companion object {
-        private const val CHUNK_COUNT = 4
-        private const val IO_BUFFER_SIZE = 64 * 1024
-        private const val PARALLEL_THRESHOLD_BYTES = 1024L * 1024L
+        private const val DEFAULT_CHUNK_COUNT = 8
+        private const val IO_BUFFER_SIZE = 256 * 1024
+        private const val PARALLEL_THRESHOLD_BYTES = 512L * 1024L
+
+        fun adaptiveChunkCount(totalBytes: Long): Int = when {
+            totalBytes >= 16L * 1024L * 1024L -> 12
+            totalBytes >= 2L * 1024L * 1024L -> 8
+            totalBytes >= PARALLEL_THRESHOLD_BYTES -> 6
+            else -> 1
+        }
+
+        private fun sumProgress(arr: AtomicLongArray): Long {
+            var total = 0L
+            for (i in 0 until arr.length()) {
+                total += arr.get(i)
+            }
+            return total
+        }
+
+        private data class RemoteProbe(
+            val resolvedUrl: String,
+            val contentLength: Long,
+            val acceptRanges: Boolean
+        )
+
+        private fun resolveRedirects(url: String, proxy: Proxy?, withCookies: Boolean): String {
+            var current = url
+            for (step in 0 until 6) {
+                val conn = openRawConnection(current, "HEAD", proxy, withCookies, followRedirects = false)
+                try {
+                    val code = conn.responseCode
+                    if (code in 300..399) {
+                        val loc = conn.getHeaderField("Location")
+                        if (loc.isNullOrBlank()) break
+                        current = URL(URL(current), loc).toString()
+                    } else {
+                        break
+                    }
+                } catch (_: Exception) {
+                    break
+                } finally {
+                    conn.disconnect()
+                }
+            }
+            return current
+        }
+
+        private fun probeRemoteFile(url: String, proxy: Proxy?, withCookies: Boolean): RemoteProbe {
+            val resolvedUrl = resolveRedirects(url, proxy, withCookies)
+            var headLength = -1L
+            var headRanges = false
+            try {
+                val headConn = openHttpConnection(resolvedUrl, method = "HEAD", proxy = proxy, withCookies = withCookies)
+                try {
+                    if (headConn.responseCode in 200..299) {
+                        headLength = headConn.contentLengthLong
+                        headRanges = headConn.getHeaderField("Accept-Ranges")
+                            ?.contains("bytes", ignoreCase = true) == true
+                        if (headLength > 0L && headRanges) {
+                            return RemoteProbe(resolvedUrl, headLength, true)
+                        }
+                    }
+                } finally {
+                    headConn.disconnect()
+                }
+            } catch (_: Exception) {
+            }
+
+            return try {
+                val rangeConn = openHttpConnection(resolvedUrl, method = "GET", proxy = proxy, withCookies = withCookies).apply {
+                    setRequestProperty("Range", "bytes=0-0")
+                }
+                try {
+                    val code = rangeConn.responseCode
+                    if (code == HttpURLConnection.HTTP_PARTIAL) {
+                        val contentRange = rangeConn.getHeaderField("Content-Range")
+                        val parsedTotal = parseContentRangeTotal(contentRange) ?: headLength
+                        RemoteProbe(resolvedUrl, parsedTotal, acceptRanges = true)
+                    } else if (code in 200..299) {
+                        val len = rangeConn.contentLengthLong.takeIf { it > 0L } ?: headLength
+                        val ranges = headRanges ||
+                            rangeConn.getHeaderField("Accept-Ranges")?.contains("bytes", ignoreCase = true) == true
+                        RemoteProbe(resolvedUrl, len, ranges)
+                    } else {
+                        RemoteProbe(resolvedUrl, headLength, headRanges)
+                    }
+                } finally {
+                    rangeConn.disconnect()
+                }
+            } catch (_: Exception) {
+                RemoteProbe(resolvedUrl, headLength, headRanges)
+            }
+        }
+
+        private suspend fun downloadParallelToRandomAccessFile(
+            url: String,
+            partFile: File,
+            totalBytes: Long,
+            chunkCount: Int,
+            chunkProgress: AtomicLongArray,
+            downloadedCounter: AtomicLong,
+            proxy: Proxy?,
+            withCookies: Boolean,
+            isStopped: () -> Boolean,
+            onCheckpoint: () -> Unit = {}
+        ) = coroutineScope {
+            val ranges = computeChunkRanges(totalBytes, chunkCount)
+            val checkpointCounter = AtomicLong(0L)
+
+            val jobs = ranges.map { range ->
+                async(Dispatchers.IO) {
+                    var attempt = 0
+                    var lastError: Exception? = null
+                    while (attempt < 3 && isActive && !isStopped()) {
+                        val alreadyDone = chunkProgress.get(range.index)
+                        if (alreadyDone >= range.expectedSize) return@async
+
+                        val requestStart = range.start + alreadyDone
+                        val conn = openHttpConnection(url, method = "GET", proxy = proxy, withCookies = withCookies).apply {
+                            setRequestProperty("Range", "bytes=$requestStart-${range.end}")
+                        }
+                        try {
+                            val code = conn.responseCode
+                            if (code != HttpURLConnection.HTTP_PARTIAL &&
+                                !(code == HttpURLConnection.HTTP_OK && alreadyDone == 0L && chunkCount == 1)
+                            ) {
+                                throw IOException("Server returned HTTP $code for stream ${range.index}")
+                            }
+
+                            val buffer = ByteArray(IO_BUFFER_SIZE)
+                            var remaining = range.expectedSize - alreadyDone
+                            RandomAccessFile(partFile, "rw").use { raf ->
+                                raf.seek(requestStart)
+                                conn.inputStream.use { input ->
+                                    while (isActive && !isStopped() && remaining > 0L) {
+                                        val toRead = minOf(buffer.size.toLong(), remaining).toInt()
+                                        val read = input.read(buffer, 0, toRead)
+                                        if (read <= 0) break
+                                        raf.write(buffer, 0, read)
+                                        remaining -= read
+                                        chunkProgress.addAndGet(range.index, read.toLong())
+                                        downloadedCounter.addAndGet(read.toLong())
+                                        val totalStep = checkpointCounter.addAndGet(read.toLong())
+                                        if (totalStep % (512L * 1024L) < IO_BUFFER_SIZE) {
+                                            onCheckpoint()
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (!isActive || isStopped()) {
+                                throw CancellationException("Download paused")
+                            }
+                            if (chunkProgress.get(range.index) >= range.expectedSize) {
+                                return@async
+                            }
+                            throw IOException("Incomplete stream ${range.index}")
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            lastError = e
+                            attempt++
+                            if (attempt < 3 && isActive && !isStopped()) {
+                                delay(250L * attempt)
+                            }
+                        } finally {
+                            conn.disconnect()
+                        }
+                    }
+                    if (lastError != null && chunkProgress.get(range.index) < range.expectedSize) {
+                        throw lastError
+                    }
+                }
+            }
+            jobs.awaitAll()
+        }
+
+        /**
+         * Shared 10x multi-stream downloader used by the in-app APK Update Modal as well.
+         */
+        suspend fun downloadFileParallelFast(
+            url: String,
+            partFile: File,
+            finalFile: File,
+            proxy: Proxy? = VpnManager.activeHttpProxy(),
+            onProgress: (downloadedBytes: Long, totalBytes: Long, speedBytesPerSec: Long) -> Unit
+        ) = coroutineScope {
+            val probe = probeRemoteFile(url, proxy = proxy, withCookies = false)
+            val totalBytes = probe.contentLength
+            val downloadedCounter = AtomicLong(0L)
+            val stopSignal = java.util.concurrent.atomic.AtomicBoolean(false)
+            val startNs = System.nanoTime()
+            var lastTickBytes = 0L
+            var lastTickNs = startNs
+            var smoothedSpeed = 0L
+
+            val ticker = launch(Dispatchers.IO) {
+                while (isActive && !stopSignal.get()) {
+                    delay(140L)
+                    if (!isActive || stopSignal.get()) break
+                    val nowNs = System.nanoTime()
+                    val cur = downloadedCounter.get()
+                    val dtSec = ((nowNs - lastTickNs) / 1_000_000_000.0).coerceAtLeast(0.04)
+                    val instant = ((cur - lastTickBytes) / dtSec).toLong().coerceAtLeast(0L)
+                    smoothedSpeed = if (smoothedSpeed == 0L) instant else (smoothedSpeed * 35L + instant * 65L) / 100L
+                    lastTickBytes = cur
+                    lastTickNs = nowNs
+                    onProgress(cur, totalBytes, smoothedSpeed)
+                }
+            }
+
+            try {
+                if (partFile.exists()) partFile.delete()
+                if (probe.acceptRanges && totalBytes >= PARALLEL_THRESHOLD_BYTES) {
+                    val chunks = adaptiveChunkCount(totalBytes)
+                    val chunkProgress = AtomicLongArray(chunks)
+                    RandomAccessFile(partFile, "rw").use { it.setLength(totalBytes) }
+                    downloadParallelToRandomAccessFile(
+                        url = probe.resolvedUrl.ifBlank { url },
+                        partFile = partFile,
+                        totalBytes = totalBytes,
+                        chunkCount = chunks,
+                        chunkProgress = chunkProgress,
+                        downloadedCounter = downloadedCounter,
+                        proxy = proxy,
+                        withCookies = false,
+                        isStopped = { !isActive || stopSignal.get() }
+                    )
+                } else {
+                    val conn = openHttpConnection(
+                        probe.resolvedUrl.ifBlank { url },
+                        method = "GET",
+                        proxy = proxy,
+                        withCookies = false
+                    )
+                    try {
+                        val code = conn.responseCode
+                        if (code !in 200..299) {
+                            throw IOException("Download returned HTTP $code.")
+                        }
+                        val buffer = ByteArray(IO_BUFFER_SIZE)
+                        conn.inputStream.use { input ->
+                            FileOutputStream(partFile).use { output ->
+                                while (isActive && !stopSignal.get()) {
+                                    val read = input.read(buffer)
+                                    if (read <= 0) break
+                                    output.write(buffer, 0, read)
+                                    downloadedCounter.addAndGet(read.toLong())
+                                }
+                                output.flush()
+                            }
+                        }
+                    } finally {
+                        conn.disconnect()
+                    }
+                }
+
+                if (finalFile.exists()) finalFile.delete()
+                if (!partFile.renameTo(finalFile)) {
+                    partFile.copyTo(finalFile, overwrite = true)
+                    partFile.delete()
+                }
+            } finally {
+                stopSignal.set(true)
+                ticker.cancel()
+            }
+        }
+
+        private fun openRawConnection(
+            url: String,
+            method: String,
+            proxy: Proxy?,
+            withCookies: Boolean,
+            followRedirects: Boolean
+        ): HttpURLConnection {
+            val conn = (if (proxy != null) {
+                URL(url).openConnection(proxy)
+            } else {
+                URL(url).openConnection()
+            }) as HttpURLConnection
+            conn.requestMethod = method
+            conn.connectTimeout = 10_000
+            conn.readTimeout = 20_000
+            conn.instanceFollowRedirects = followRedirects
+            conn.useCaches = false
+            conn.setRequestProperty("User-Agent", "VeltoBrowser/1.2 Android")
+            conn.setRequestProperty("Accept-Encoding", "identity")
+            if (withCookies) {
+                runCatching { CookieManager.getInstance()?.getCookie(url) }
+                    .getOrNull()
+                    ?.takeIf { it.isNotBlank() }
+                    ?.let { conn.setRequestProperty("Cookie", it) }
+            }
+            return conn
+        }
+
+        private fun openHttpConnection(
+            url: String,
+            method: String,
+            proxy: Proxy?,
+            withCookies: Boolean
+        ): HttpURLConnection = openRawConnection(
+            url = url,
+            method = method,
+            proxy = proxy,
+            withCookies = withCookies,
+            followRedirects = true
+        )
 
         fun parseContentRangeTotal(header: String?): Long? {
             if (header.isNullOrBlank()) return null
@@ -764,7 +948,7 @@ class FastDownloadEngine(
             return slashPart.toLongOrNull()?.takeIf { it > 0L }
         }
 
-        fun computeChunkRanges(totalBytes: Long, chunkCount: Int = CHUNK_COUNT): List<ChunkRange> {
+        fun computeChunkRanges(totalBytes: Long, chunkCount: Int = DEFAULT_CHUNK_COUNT): List<ChunkRange> {
             if (totalBytes <= 0L || chunkCount <= 0) return emptyList()
             val effectiveCount = chunkCount.coerceAtMost(totalBytes.toInt().coerceAtLeast(1))
             val chunkSize = totalBytes / effectiveCount

@@ -1,7 +1,14 @@
 package com.example.ui
 
+import android.Manifest
 import android.app.Application
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import com.example.NotificationNavigationRequest
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
@@ -9,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.Surface
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -78,7 +86,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 @Composable
 fun VeltoBrowserApp(
-    appCheckDebugToken: String? = null
+    appCheckDebugToken: String? = null,
+    notificationNavigationRequest: NotificationNavigationRequest? = null,
+    onConsumeNotificationNavigation: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val engineState = rememberBrowserEngineState()
@@ -90,36 +100,55 @@ fun VeltoBrowserApp(
         }
     )
 
-    // Render Frame 1 (StartPageScreen) immediately; lazy-load caches, WebView UA, Firebase, AppCheck & auto sign-in after first frame.
+    // Render Frame 1 (StartPageScreen) immediately using cached session & settings;
+    // warm WebView independently and resolve Firebase/Google auth without flashing Local Mode.
     LaunchedEffect(Unit) {
         withFrameNanos { }
 
         viewModel.loadLocalCachesAsync()
 
+        // Warm Chromium UA independently so it never delays Firebase Auth or Firestore sync
+        launch(Dispatchers.IO) {
+            WebViewPool.warmUp(context)
+        }
+
         launch {
-            delay(1800L)
+            delay(1600L)
             viewModel.checkForAppUpdates(autoShowModal = true, silentIfUpToDate = true)
         }
 
         val authInstance = withContext(Dispatchers.IO) {
-            WebViewPool.warmUp(context)
             val ready = ensureFirebaseAndAppCheckInitialized(context, appCheckDebugToken)
             if (ready) runCatching { Firebase.auth }.getOrNull() else null
         }
 
         if (authInstance != null) {
-            launch {
-                delay(650L)
-                if (authInstance.currentUser == null) {
-                    withTimeoutOrNull(4_000L) {
+            val cachedSignedIn = viewModel.uiState.value.isSignedIn
+            var silentSignInSettled = authInstance.currentUser != null
+
+            if (!silentSignInSettled) {
+                if (cachedSignedIn) {
+                    // Hold optimistic signed-in UI until silent sign-in resolves (prevents 2-3s guest flash)
+                    withTimeoutOrNull(3_000L) {
                         attemptAutoSignIn(context)
+                    }
+                    silentSignInSettled = true
+                } else {
+                    launch {
+                        withTimeoutOrNull(3_500L) {
+                            attemptAutoSignIn(context)
+                        }
+                        silentSignInSettled = true
                     }
                 }
             }
 
-            var wasGuestSession = authInstance.currentUser == null
+            var wasGuestSession = !cachedSignedIn && authInstance.currentUser == null
             authInstance.authStateFlow().collect { signedUser ->
                 if (signedUser == null) {
+                    if (!silentSignInSettled && cachedSignedIn) {
+                        return@collect
+                    }
                     wasGuestSession = true
                     viewModel.attachCloudSession(
                         firestore = null,
@@ -129,6 +158,7 @@ fun VeltoBrowserApp(
                         isSignedIn = false
                     )
                 } else {
+                    silentSignInSettled = true
                     val db = withContext(Dispatchers.IO) {
                         runCatching {
                             val dbId = context.getString(R.string.firestore_database_id)
@@ -162,14 +192,18 @@ fun VeltoBrowserApp(
 
     AuthenticatedVeltoBrowser(
         viewModel = viewModel,
-        engineState = engineState
+        engineState = engineState,
+        notificationNavigationRequest = notificationNavigationRequest,
+        onConsumeNotificationNavigation = onConsumeNotificationNavigation
     )
 }
 
 @Composable
 private fun AuthenticatedVeltoBrowser(
     viewModel: BrowserViewModel,
-    engineState: BrowserEngineState
+    engineState: BrowserEngineState,
+    notificationNavigationRequest: NotificationNavigationRequest?,
+    onConsumeNotificationNavigation: () -> Unit
 ) {
     val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -177,6 +211,43 @@ private fun AuthenticatedVeltoBrowser(
     var initializedLayout by rememberSaveable { mutableStateOf(false) }
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
+    var askedNotificationPermission by rememberSaveable { mutableStateOf(false) }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (!granted) {
+            viewModel.showToast("Downloads continue in background, but notifications are disabled.")
+        }
+    }
+
+    LaunchedEffect(uiState.activeDownloadCount) {
+        if (uiState.activeDownloadCount > 0 &&
+            !askedNotificationPermission &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            askedNotificationPermission = true
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    LaunchedEffect(notificationNavigationRequest?.requestNonce) {
+        val req = notificationNavigationRequest ?: return@LaunchedEffect
+        val targetPage = req.navigatePage?.takeIf { it.isNotBlank() } ?: "velto://downloads"
+        engineState.navigateToUrl(
+            url = targetPage,
+            customTitle = "Downloads",
+            httpsOnlyEnabled = latestUiState.settings.httpsOnlyEnabled
+        )
+        req.openDownloadId?.takeIf { it.isNotBlank() }?.let { downloadId ->
+            viewModel.openDownloadedFile(downloadId)
+        }
+        req.shareDownloadId?.takeIf { it.isNotBlank() }?.let { downloadId ->
+            viewModel.shareDownloadedFileExternallyById(downloadId)
+        }
+        onConsumeNotificationNavigation()
+    }
 
     val activeTab = engineState.activeTab
     val tabCount = engineState.tabCount
@@ -334,11 +405,14 @@ private fun AuthenticatedVeltoBrowser(
                 )
             }
         ) {
-            BoxWithConstraints(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.background)
+            Surface(
+                modifier = Modifier.fillMaxSize(),
+                color = MaterialTheme.colorScheme.background,
+                contentColor = MaterialTheme.colorScheme.onBackground
             ) {
+                BoxWithConstraints(
+                    modifier = Modifier.fillMaxSize()
+                ) {
                 val isWideScreen = maxWidth >= 760.dp
                 LaunchedEffect(isWideScreen) {
                     if (!initializedLayout) {
@@ -450,6 +524,7 @@ private fun AuthenticatedVeltoBrowser(
                         .align(Alignment.BottomCenter)
                         .padding(bottom = 86.dp)
                 )
+                }
             }
         }
 
@@ -685,7 +760,8 @@ private fun VeltoPageViewport(
                     onStartUrlDownload = viewModel::startDirectUrlDownload,
                     onOpenHtmlInTab = { url, title -> navigateUrl(url, title) },
                     onShowToast = viewModel::showToast,
-                    mimeTypeForFileName = viewModel::mimeTypeForFileName
+                    mimeTypeForFileName = viewModel::mimeTypeForFileName,
+                    onConsumePendingViewDownload = viewModel::consumePendingViewDownload
                 )
             }
             is VeltoPage.Extensions -> {

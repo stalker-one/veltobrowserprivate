@@ -88,13 +88,9 @@ object LocalApkUpdater {
             val tagName = json.optString("tag_name", "").ifBlank { "v${BuildConfig.VERSION_NAME}" }
             val releaseTitle = json.optString("name", "").ifBlank { "Velto-Browser $tagName" }
             val rawBody = json.optString("body", "")
-                .ifBlank { "Latest automated Android APK build for Velto-Browser." }
+                .ifBlank { "Latest Android performance, VPN, and browser enhancements." }
                 .trim()
-            val releaseNotes = rawBody
-                .lines()
-                .map { it.trim().removePrefix("- ").removePrefix("* ").replace("`", "") }
-                .filter { it.isNotBlank() }
-                .joinToString("\n")
+            val releaseNotes = cleanWhatsNewNotes(rawBody)
             val publishedAt = json.optString("published_at", "").take(10)
             val htmlUrl = json.optString("html_url", releasesFallbackUrl)
 
@@ -156,6 +152,71 @@ object LocalApkUpdater {
         } finally {
             connection?.disconnect()
         }
+    }
+
+    internal fun cleanWhatsNewNotes(rawBody: String): String {
+        val ignoredFragments = listOf(
+            "velto-browser automated release",
+            "automated multi-platform release",
+            "windows desktop",
+            "velto-browser-windows.exe",
+            "velto-browser.apk",
+            "webview2",
+            "dpapi",
+            "firebase & google sign-in configured",
+            "apk signing key",
+            "sha-1 matched",
+            "sha-1",
+            "sha-256",
+            "google-services.json",
+            "signing sha-1",
+            "signing sha-256",
+            "checksum"
+        )
+        val hexFingerprintRegex = Regex("([0-9A-Fa-f]{2}:){3,}[0-9A-Fa-f]{2}")
+
+        val items = mutableListOf<String>()
+        rawBody.lines().forEach { original ->
+            val stripped = original.trim()
+                .trimStart('#', ' ')
+                .removePrefix("- ")
+                .removePrefix("* ")
+                .removePrefix("• ")
+                .replace("**", "")
+                .replace("`", "")
+                .trim()
+
+            if (stripped.isBlank()) return@forEach
+            val lower = stripped.lowercase()
+            if (lower == "what's new" || lower == "whats new" || lower == "changelog") return@forEach
+            if (ignoredFragments.any { it in lower } || hexFingerprintRegex.containsMatchIn(stripped)) {
+                return@forEach
+            }
+            if (lower.startsWith("android apk") && lower.endsWith(".apk")) {
+                return@forEach
+            }
+
+            val cleanedLine = stripped
+                .replace(Regex("^Android APK\\s*\\([^)]*\\)\\s*:\\s*", RegexOption.IGNORE_CASE), "")
+                .replace(Regex("^Android\\s*:\\s*", RegexOption.IGNORE_CASE), "")
+                .trim()
+
+            if (cleanedLine.isBlank()) return@forEach
+            if (!cleanedLine.startsWith("•")) {
+                items.add("• $cleanedLine")
+            } else {
+                items.add(cleanedLine)
+            }
+        }
+
+        if (items.isEmpty()) {
+            return listOf(
+                "• Faster parallel downloads & instant cold startup",
+                "• Live Network Speed Test UI & throughput improvements",
+                "• Enhanced VPN country switching, IP relays & stability fixes"
+            ).joinToString("\n")
+        }
+        return items.distinct().take(8).joinToString("\n")
     }
 
     internal fun isRemoteVersionNewer(

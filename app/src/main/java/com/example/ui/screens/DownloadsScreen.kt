@@ -44,6 +44,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -83,11 +84,23 @@ fun DownloadsScreen(
     onStartUrlDownload: (String) -> Unit,
     onOpenHtmlInTab: (String, String) -> Unit,
     onShowToast: (String) -> Unit,
-    mimeTypeForFileName: (String) -> String
+    mimeTypeForFileName: (String) -> String,
+    onConsumePendingViewDownload: () -> Unit = {}
 ) {
     var showUrlDialog by rememberSaveable { mutableStateOf(false) }
     var directUrl by rememberSaveable { mutableStateOf("") }
     var viewingItem by remember { mutableStateOf<DownloadItem?>(null) }
+
+    val pendingId = uiState.pendingViewDownloadId
+    LaunchedEffect(pendingId, uiState.downloads) {
+        if (!pendingId.isNullOrBlank()) {
+            val match = uiState.downloads.firstOrNull { it.id == pendingId }
+            if (match != null) {
+                viewingItem = match
+            }
+            onConsumePendingViewDownload()
+        }
+    }
 
     val filtered = remember(uiState.downloads, selectedFilter) {
         when (selectedFilter) {
@@ -133,7 +146,7 @@ fun DownloadsScreen(
                         Spacer(Modifier.width(4.dp))
                         Text(
                             text = if (uiState.activeDownloadCount > 0) {
-                                "${uiState.activeDownloadCount} active · 4-stream turbo · Tap to pause"
+                                "${uiState.activeDownloadCount} active · 12-stream turbo · Continues in background"
                             } else {
                                 "Opens all files in-app · APKs install directly"
                             },

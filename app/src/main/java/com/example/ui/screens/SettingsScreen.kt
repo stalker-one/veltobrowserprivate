@@ -545,11 +545,18 @@ fun SettingsScreen(
                                         }
 
                                         if (info.releaseNotes.isNotBlank()) {
-                                            Spacer(Modifier.height(8.dp))
+                                            Spacer(Modifier.height(10.dp))
+                                            Text(
+                                                text = "WHAT'S NEW",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = statusColor
+                                            )
+                                            Spacer(Modifier.height(4.dp))
                                             Text(
                                                 text = info.releaseNotes,
                                                 style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                color = MaterialTheme.colorScheme.onSurface
                                             )
                                         }
 
@@ -574,29 +581,6 @@ fun SettingsScreen(
                                                 Icon(Icons.Filled.CloudDownload, null, modifier = Modifier.size(17.dp))
                                                 Spacer(Modifier.width(6.dp))
                                                 Text("Update Modal")
-                                            }
-                                        }
-
-                                        if (info.windowsExeDownloadUrl != null) {
-                                            val exeSizeLabel = info.windowsExeSizeMb?.let {
-                                                String.format(Locale.US, " · %.1f MB", it)
-                                            }.orEmpty()
-                                            Spacer(Modifier.height(8.dp))
-                                            OutlinedButton(
-                                                onClick = {
-                                                    onDownloadUpdateApk(
-                                                        info.windowsExeDownloadUrl,
-                                                        info.windowsExeFileName
-                                                    )
-                                                },
-                                                shape = MaterialTheme.shapes.small,
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .testTag("settings_download_windows_exe_button")
-                                            ) {
-                                                Icon(Icons.Filled.CloudDownload, null, modifier = Modifier.size(17.dp))
-                                                Spacer(Modifier.width(6.dp))
-                                                Text("Windows Desktop (.exe)$exeSizeLabel")
                                             }
                                         }
                                     }

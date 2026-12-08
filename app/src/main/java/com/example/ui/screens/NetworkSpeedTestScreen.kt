@@ -35,10 +35,8 @@ import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.NetworkPing
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Router
-import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Button
@@ -114,14 +112,14 @@ fun NetworkSpeedTestScreen(
 
     LazyColumn(
         horizontalAlignment = Alignment.CenterHorizontally,
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
         item(key = "speed_header") {
-            SpeedTestHeaderCard(
+            SpeedTestHeaderBar(
                 state = state,
                 phaseAccent = phaseAccent,
                 onRefreshDiagnostics = {
@@ -131,12 +129,10 @@ fun NetworkSpeedTestScreen(
         }
 
         item(key = "speed_gauge") {
-            SpeedometerHeroCard(
+            SpeedometerPrecisionHudCard(
                 state = state,
                 phaseAccent = phaseAccent,
-                onStart = {
-                    NetworkSpeedTestEngine.startTest(context)
-                },
+                onStart = { NetworkSpeedTestEngine.startTest(context) },
                 onStop = {
                     NetworkSpeedTestEngine.stopTest()
                     onShowToast("Speed test stopped")
@@ -152,16 +148,6 @@ fun NetworkSpeedTestScreen(
             LiveConnectionDiagnosticsCard(state = state)
         }
 
-        if (state.downloadSamplesMbps.isNotEmpty() || state.uploadSamplesMbps.isNotEmpty()) {
-            item(key = "speed_waveform") {
-                LiveThroughputChartCard(
-                    downloadSamples = state.downloadSamplesMbps,
-                    uploadSamples = state.uploadSamplesMbps,
-                    bytesTransferredMb = state.bytesTransferredMb
-                )
-            }
-        }
-
         if (state.history.isNotEmpty()) {
             item(key = "history_header") {
                 Row(
@@ -169,7 +155,7 @@ fun NetworkSpeedTestScreen(
                     modifier = Modifier
                         .widthIn(max = 820.dp)
                         .fillMaxWidth()
-                        .padding(top = 4.dp)
+                        .padding(top = 4.dp, start = 4.dp)
                 ) {
                     Text(
                         text = "RECENT SPEED TESTS",
@@ -191,15 +177,16 @@ fun NetworkSpeedTestScreen(
 }
 
 @Composable
-private fun SpeedTestHeaderCard(
+private fun SpeedTestHeaderBar(
     state: NetworkSpeedTestState,
     phaseAccent: Color,
     onRefreshDiagnostics: () -> Unit
 ) {
     val isWifi = state.networkTypeLabel.contains("Wi-Fi", ignoreCase = true)
     Surface(
-        shape = MaterialTheme.shapes.large,
+        shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         modifier = Modifier
             .widthIn(max = 820.dp)
@@ -208,7 +195,7 @@ private fun SpeedTestHeaderCard(
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
-            modifier = Modifier.padding(14.dp)
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -217,7 +204,7 @@ private fun SpeedTestHeaderCard(
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .size(42.dp)
+                        .size(40.dp)
                         .clip(CircleShape)
                         .background(phaseAccent.copy(alpha = 0.14f))
                 ) {
@@ -225,7 +212,7 @@ private fun SpeedTestHeaderCard(
                         imageVector = if (isWifi) Icons.Filled.Wifi else Icons.Filled.CellTower,
                         contentDescription = null,
                         tint = phaseAccent,
-                        modifier = Modifier.size(22.dp)
+                        modifier = Modifier.size(21.dp)
                     )
                 }
                 Spacer(Modifier.width(12.dp))
@@ -233,6 +220,7 @@ private fun SpeedTestHeaderCard(
                     Text(
                         text = "Network Speed Test",
                         style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
@@ -249,6 +237,21 @@ private fun SpeedTestHeaderCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                    contentColor = MaterialTheme.colorScheme.onSurface
+                ) {
+                    Text(
+                        text = state.publicIp,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                    )
+                }
                 if (state.isFetchingDiagnostics) {
                     CircularProgressIndicator(
                         modifier = Modifier.size(16.dp),
@@ -269,37 +272,13 @@ private fun SpeedTestHeaderCard(
                         )
                     }
                 }
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = phaseAccent.copy(alpha = 0.14f),
-                    border = BorderStroke(1.dp, phaseAccent.copy(alpha = 0.35f))
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Public,
-                            contentDescription = null,
-                            tint = phaseAccent,
-                            modifier = Modifier.size(13.dp)
-                        )
-                        Spacer(Modifier.width(5.dp))
-                        Text(
-                            text = if (state.isRunning) "LIVE" else "NATIVE",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = phaseAccent,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
             }
         }
     }
 }
 
 @Composable
-private fun SpeedometerHeroCard(
+private fun SpeedometerPrecisionHudCard(
     state: NetworkSpeedTestState,
     phaseAccent: Color,
     onStart: () -> Unit,
@@ -310,13 +289,14 @@ private fun SpeedometerHeroCard(
         targetValue = targetSweepFraction,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioLowBouncy,
-            stiffness = Spring.StiffnessLow
+            stiffness = Spring.StiffnessMediumLow
         ),
         label = "gauge_needle"
     )
     val trackColor = MaterialTheme.colorScheme.surfaceVariant
-    val tickColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+    val tickColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
     val needleDotColor = MaterialTheme.colorScheme.onSurface
+    val gridColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
 
     val gaugeColors = when (state.phase) {
         SpeedTestPhase.UPLOAD -> listOf(VeltoIndigo, VeltoCyan)
@@ -326,10 +306,11 @@ private fun SpeedometerHeroCard(
     }
 
     Surface(
-        shape = MaterialTheme.shapes.large,
+        shape = RoundedCornerShape(24.dp),
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-        tonalElevation = 1.dp,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        border = BorderStroke(1.2.dp, phaseAccent.copy(alpha = 0.4f)),
+        tonalElevation = 2.dp,
         modifier = Modifier
             .widthIn(max = 820.dp)
             .fillMaxWidth()
@@ -338,19 +319,49 @@ private fun SpeedometerHeroCard(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 18.dp, vertical = 20.dp)
+                .padding(horizontal = 18.dp, vertical = 18.dp)
         ) {
+            // Precision Telemetry Top Strip
+            Row(
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = phaseAccent.copy(alpha = 0.14f)
+                ) {
+                    Text(
+                        text = if (state.isRunning) "● ${state.phase.label.uppercase()}" else state.phase.label.uppercase(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = phaseAccent,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    )
+                }
+                Text(
+                    text = state.serverEdgeNode,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            // Radial Speedometer
             Box(
                 contentAlignment = Alignment.Center,
-                modifier = Modifier.size(236.dp)
+                modifier = Modifier.size(216.dp)
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
-                    val strokePx = 18.dp.toPx()
+                    val strokePx = 17.dp.toPx()
                     val inset = strokePx / 2f + 10.dp.toPx()
                     val arcSize = Size(size.width - inset * 2f, size.height - inset * 2f)
                     val topLeft = Offset(inset, inset)
                     val startAngle = 150f
                     val maxSweep = 240f
+                    val center = Offset(size.width / 2f, size.height / 2f)
 
                     drawArc(
                         color = trackColor,
@@ -362,11 +373,10 @@ private fun SpeedometerHeroCard(
                         style = Stroke(width = strokePx, cap = StrokeCap.Round)
                     )
 
-                    val center = Offset(size.width / 2f, size.height / 2f)
                     val outerRadius = arcSize.width / 2f - strokePx * 0.85f
                     val innerRadius = outerRadius - 8.dp.toPx()
-                    for (step in 0..8) {
-                        val deg = startAngle + (maxSweep / 8f) * step
+                    for (step in 0..12) {
+                        val deg = startAngle + (maxSweep / 12f) * step
                         val rad = deg * (PI / 180.0)
                         val startPt = Offset(
                             center.x + (innerRadius * cos(rad)).toFloat(),
@@ -380,13 +390,27 @@ private fun SpeedometerHeroCard(
                             color = tickColor,
                             start = startPt,
                             end = endPt,
-                            strokeWidth = if (step % 2 == 0) 2.5.dp.toPx() else 1.5.dp.toPx(),
+                            strokeWidth = if (step % 3 == 0) 2.5.dp.toPx() else 1.2.dp.toPx(),
                             cap = StrokeCap.Round
                         )
                     }
 
                     val activeSweep = (maxSweep * animatedFraction).coerceIn(0f, maxSweep)
                     if (activeSweep > 0.5f) {
+                        // Outer soft glow halo
+                        drawArc(
+                            brush = Brush.sweepGradient(
+                                colors = gaugeColors.map { it.copy(alpha = 0.22f) } + gaugeColors.first().copy(alpha = 0.22f),
+                                center = center
+                            ),
+                            startAngle = startAngle,
+                            sweepAngle = activeSweep,
+                            useCenter = false,
+                            topLeft = topLeft,
+                            size = arcSize,
+                            style = Stroke(width = strokePx + 9.dp.toPx(), cap = StrokeCap.Round)
+                        )
+
                         drawArc(
                             brush = Brush.sweepGradient(
                                 colors = gaugeColors + gaugeColors.first(),
@@ -408,12 +432,12 @@ private fun SpeedometerHeroCard(
                         )
                         drawCircle(
                             color = Color.White,
-                            radius = 6.dp.toPx(),
+                            radius = 5.5.dp.toPx(),
                             center = tipOffset
                         )
                         drawCircle(
-                            color = needleDotColor.copy(alpha = 0.25f),
-                            radius = 9.dp.toPx(),
+                            color = needleDotColor.copy(alpha = 0.28f),
+                            radius = 8.5.dp.toPx(),
                             center = tipOffset,
                             style = Stroke(width = 2.dp.toPx())
                         )
@@ -422,16 +446,8 @@ private fun SpeedometerHeroCard(
 
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.padding(top = 12.dp)
+                    modifier = Modifier.padding(top = 10.dp)
                 ) {
-                    Text(
-                        text = state.phase.label.uppercase(),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = phaseAccent,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.8.sp
-                    )
-                    Spacer(Modifier.height(4.dp))
                     val displayNumber = when {
                         state.phase == SpeedTestPhase.PING -> state.pingMs?.toString() ?: "…"
                         state.phase == SpeedTestPhase.IDLE && state.downloadMbps != null ->
@@ -452,10 +468,114 @@ private fun SpeedometerHeroCard(
                     Text(
                         text = displayUnit,
                         style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontWeight = FontWeight.SemiBold
+                        color = phaseAccent,
+                        fontWeight = FontWeight.Bold
                     )
                 }
+            }
+
+            // Live Peak & Data Transferred pills
+            if (state.peakDownloadMbps > 0.0 || state.peakUploadMbps > 0.0 || state.bytesTransferredMb > 0.0) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    if (state.peakDownloadMbps > 0.0) {
+                        TelemetryMiniPill(
+                            label = "Peak ↓ ${NetworkSpeedTestEngine.formatMbps(state.peakDownloadMbps)} Mbps",
+                            color = ShieldEmerald
+                        )
+                    }
+                    if (state.peakUploadMbps > 0.0) {
+                        TelemetryMiniPill(
+                            label = "Peak ↑ ${NetworkSpeedTestEngine.formatMbps(state.peakUploadMbps)} Mbps",
+                            color = VeltoIndigo
+                        )
+                    }
+                    TelemetryMiniPill(
+                        label = String.format(Locale.US, "%.1f MB", state.bytesTransferredMb),
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+            }
+
+            // Embedded Real-Time Gradient Area Waveform
+            if (state.downloadSamplesMbps.size >= 2 || state.uploadSamplesMbps.size >= 2) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.background.copy(alpha = 0.55f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(10.dp)) {
+                        Canvas(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(68.dp)
+                        ) {
+                            val maxSample = maxOf(
+                                state.downloadSamplesMbps.maxOrNull() ?: 1.0,
+                                state.uploadSamplesMbps.maxOrNull() ?: 1.0,
+                                5.0
+                            )
+
+                            listOf(0.33f, 0.66f).forEach { ratio ->
+                                val y = size.height * ratio
+                                drawLine(
+                                    color = gridColor,
+                                    start = Offset(0f, y),
+                                    end = Offset(size.width, y),
+                                    strokeWidth = 0.8.dp.toPx()
+                                )
+                            }
+
+                            fun drawAreaAndLine(samples: List<Double>, strokeColor: Color) {
+                                if (samples.size < 2) return
+                                val linePath = Path()
+                                val areaPath = Path()
+                                val stepX = size.width / (samples.size - 1).coerceAtLeast(1)
+                                samples.forEachIndexed { idx, value ->
+                                    val x = idx * stepX
+                                    val normY = (value / maxSample).toFloat().coerceIn(0f, 1f)
+                                    val y = size.height - normY * (size.height - 6.dp.toPx()) - 3.dp.toPx()
+                                    if (idx == 0) {
+                                        linePath.moveTo(x, y)
+                                        areaPath.moveTo(x, size.height)
+                                        areaPath.lineTo(x, y)
+                                    } else {
+                                        linePath.lineTo(x, y)
+                                        areaPath.lineTo(x, y)
+                                    }
+                                    if (idx == samples.lastIndex) {
+                                        areaPath.lineTo(x, size.height)
+                                        areaPath.close()
+                                    }
+                                }
+                                drawPath(
+                                    path = areaPath,
+                                    brush = Brush.verticalGradient(
+                                        listOf(strokeColor.copy(alpha = 0.28f), strokeColor.copy(alpha = 0.01f))
+                                    )
+                                )
+                                drawPath(
+                                    path = linePath,
+                                    color = strokeColor,
+                                    style = Stroke(width = 2.4.dp.toPx(), cap = StrokeCap.Round)
+                                )
+                            }
+
+                            drawAreaAndLine(state.downloadSamplesMbps, ShieldEmerald)
+                            drawAreaAndLine(state.uploadSamplesMbps, VeltoIndigo)
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            LegendChip(label = "Download Live Curve", color = ShieldEmerald)
+                            LegendChip(label = "Upload Live Curve", color = VeltoIndigo)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
             }
 
             if (state.isRunning) {
@@ -465,13 +585,10 @@ private fun SpeedometerHeroCard(
                     trackColor = MaterialTheme.colorScheme.surfaceVariant,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp)
                         .height(6.dp)
                         .clip(RoundedCornerShape(4.dp))
                 )
-                Spacer(Modifier.height(14.dp))
-            } else {
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(12.dp))
             }
 
             if (state.errorMessage != null) {
@@ -496,7 +613,7 @@ private fun SpeedometerHeroCard(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontWeight = FontWeight.Medium,
-                    modifier = Modifier.padding(bottom = 14.dp)
+                    modifier = Modifier.padding(bottom = 12.dp)
                 )
             }
 
@@ -543,6 +660,23 @@ private fun SpeedometerHeroCard(
 }
 
 @Composable
+private fun TelemetryMiniPill(label: String, color: Color) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = color.copy(alpha = 0.13f),
+        border = BorderStroke(1.dp, color.copy(alpha = 0.28f))
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = color,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+        )
+    }
+}
+
+@Composable
 private fun SpeedMetricsRow(state: NetworkSpeedTestState) {
     BoxWithConstraints(
         modifier = Modifier
@@ -558,7 +692,9 @@ private fun SpeedMetricsRow(state: NetworkSpeedTestState) {
                     icon = Icons.Filled.ArrowDownward,
                     label = "Download",
                     value = NetworkSpeedTestEngine.formatMbps(state.downloadMbps),
-                    unit = "Mbps",
+                    unit = if (state.peakDownloadMbps > 0.0) {
+                        "Mbps · Peak ${NetworkSpeedTestEngine.formatMbps(state.peakDownloadMbps)}"
+                    } else "Mbps",
                     tint = ShieldEmerald,
                     active = state.phase == SpeedTestPhase.DOWNLOAD,
                     modifier = Modifier.weight(1f)
@@ -567,7 +703,9 @@ private fun SpeedMetricsRow(state: NetworkSpeedTestState) {
                     icon = Icons.Filled.ArrowUpward,
                     label = "Upload",
                     value = NetworkSpeedTestEngine.formatMbps(state.uploadMbps),
-                    unit = "Mbps",
+                    unit = if (state.peakUploadMbps > 0.0) {
+                        "Mbps · Peak ${NetworkSpeedTestEngine.formatMbps(state.peakUploadMbps)}"
+                    } else "Mbps",
                     tint = VeltoIndigo,
                     active = state.phase == SpeedTestPhase.UPLOAD,
                     modifier = Modifier.weight(1f)
@@ -576,7 +714,7 @@ private fun SpeedMetricsRow(state: NetworkSpeedTestState) {
                     icon = Icons.Filled.NetworkPing,
                     label = "Ping",
                     value = state.pingMs?.toString() ?: "—",
-                    unit = "ms",
+                    unit = "ms RTT",
                     tint = WarningAmber,
                     active = state.phase == SpeedTestPhase.PING,
                     modifier = Modifier.weight(1f)
@@ -604,7 +742,9 @@ private fun SpeedMetricsRow(state: NetworkSpeedTestState) {
                         icon = Icons.Filled.ArrowDownward,
                         label = "Download",
                         value = NetworkSpeedTestEngine.formatMbps(state.downloadMbps),
-                        unit = "Mbps",
+                        unit = if (state.peakDownloadMbps > 0.0) {
+                            "Mbps · Peak ${NetworkSpeedTestEngine.formatMbps(state.peakDownloadMbps)}"
+                        } else "Mbps",
                         tint = ShieldEmerald,
                         active = state.phase == SpeedTestPhase.DOWNLOAD,
                         modifier = Modifier.weight(1f)
@@ -613,7 +753,9 @@ private fun SpeedMetricsRow(state: NetworkSpeedTestState) {
                         icon = Icons.Filled.ArrowUpward,
                         label = "Upload",
                         value = NetworkSpeedTestEngine.formatMbps(state.uploadMbps),
-                        unit = "Mbps",
+                        unit = if (state.peakUploadMbps > 0.0) {
+                            "Mbps · Peak ${NetworkSpeedTestEngine.formatMbps(state.peakUploadMbps)}"
+                        } else "Mbps",
                         tint = VeltoIndigo,
                         active = state.phase == SpeedTestPhase.UPLOAD,
                         modifier = Modifier.weight(1f)
@@ -627,7 +769,7 @@ private fun SpeedMetricsRow(state: NetworkSpeedTestState) {
                         icon = Icons.Filled.NetworkPing,
                         label = "Ping",
                         value = state.pingMs?.toString() ?: "—",
-                        unit = "ms",
+                        unit = "ms RTT",
                         tint = WarningAmber,
                         active = state.phase == SpeedTestPhase.PING,
                         modifier = Modifier.weight(1f)
@@ -652,6 +794,7 @@ private fun LiveConnectionDiagnosticsCard(state: NetworkSpeedTestState) {
     Surface(
         shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         modifier = Modifier
             .widthIn(max = 820.dp)
@@ -769,6 +912,7 @@ private fun MetricTile(
     Surface(
         shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
         border = BorderStroke(
             width = if (active) 1.5.dp else 1.dp,
             color = if (active) tint else MaterialTheme.colorScheme.outline
@@ -807,103 +951,10 @@ private fun MetricTile(
                     text = unit,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(bottom = 3.dp)
                 )
-            }
-        }
-    }
-}
-
-@Composable
-private fun LiveThroughputChartCard(
-    downloadSamples: List<Double>,
-    uploadSamples: List<Double>,
-    bytesTransferredMb: Double
-) {
-    val gridColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
-    Surface(
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-        modifier = Modifier
-            .widthIn(max = 820.dp)
-            .fillMaxWidth()
-    ) {
-        Column(modifier = Modifier.padding(14.dp)) {
-            Row(
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        Icons.Filled.Speed,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(17.dp)
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = "Throughput Stability",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-                Text(
-                    text = String.format(Locale.US, "%.1f MB transferred", bytesTransferredMb),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
-            Spacer(Modifier.height(10.dp))
-
-            Canvas(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(82.dp)
-            ) {
-                val maxSample = maxOf(
-                    downloadSamples.maxOrNull() ?: 1.0,
-                    uploadSamples.maxOrNull() ?: 1.0,
-                    5.0
-                )
-
-                listOf(0.25f, 0.5f, 0.75f).forEach { ratio ->
-                    val y = size.height * ratio
-                    drawLine(
-                        color = gridColor,
-                        start = Offset(0f, y),
-                        end = Offset(size.width, y),
-                        strokeWidth = 1.dp.toPx()
-                    )
-                }
-
-                fun drawSeries(samples: List<Double>, strokeColor: Color) {
-                    if (samples.size < 2) return
-                    val path = Path()
-                    val stepX = size.width / (samples.size - 1).coerceAtLeast(1)
-                    samples.forEachIndexed { idx, value ->
-                        val x = idx * stepX
-                        val normY = (value / maxSample).toFloat().coerceIn(0f, 1f)
-                        val y = size.height - normY * (size.height - 6.dp.toPx()) - 3.dp.toPx()
-                        if (idx == 0) path.moveTo(x, y) else path.lineTo(x, y)
-                    }
-                    drawPath(
-                        path = path,
-                        color = strokeColor,
-                        style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round)
-                    )
-                }
-
-                drawSeries(downloadSamples, ShieldEmerald)
-                drawSeries(uploadSamples, VeltoIndigo)
-            }
-
-            Spacer(Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                LegendChip(label = "Download", color = ShieldEmerald)
-                LegendChip(label = "Upload", color = VeltoIndigo)
             }
         }
     }
@@ -932,6 +983,7 @@ private fun SpeedTestHistoryCard(entry: SpeedTestHistoryEntry) {
     Surface(
         shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         modifier = Modifier
             .widthIn(max = 820.dp)
@@ -946,6 +998,7 @@ private fun SpeedTestHistoryCard(entry: SpeedTestHistoryEntry) {
                 Text(
                     text = entry.networkLabel,
                     style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis

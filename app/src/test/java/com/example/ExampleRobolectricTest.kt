@@ -256,4 +256,71 @@ class ExampleRobolectricTest {
     assertTrue(engineState.reopenLastClosedTab())
     assertEquals("https://github.com", engineState.activeTab.url)
   }
+
+  @Test
+  fun `release notes cleaner outputs crisp whats new bullets and filters metadata`() {
+    val raw = """
+      ## Velto-Browser Automated Release (`v1.1.33`)
+      - **Android APK (`com.aistudio.veltobrowser.k7m2px`):** `Velto-Browser.apk`
+      - **Windows Desktop EXE:** `Velto-Browser-Windows.exe`
+      - **APK Signing Key Match:** true
+      - **SHA-256 Fingerprint:** `AB:CD:EF:12`
+      ### What's New
+      - **10x Turbo Downloader** with adaptive parallel streams
+      - Fixed **Dark Mode** text contrast
+    """.trimIndent()
+    val cleaned = LocalApkUpdater.cleanWhatsNewNotes(raw)
+    assertFalse(cleaned.contains("**"))
+    assertFalse(cleaned.contains("Windows Desktop"))
+    assertFalse(cleaned.contains("APK Signing Key"))
+    assertFalse(cleaned.contains("SHA-256"))
+    assertTrue(cleaned.contains("• 10x Turbo Downloader with adaptive parallel streams"))
+    assertTrue(cleaned.contains("• Fixed Dark Mode text contrast"))
+  }
+
+  @Test
+  fun `vpn countries include flags and multiple selectable IP nodes and fast downloader scales streams`() {
+    val us = VpnManager.availableCountries.first { it.code == "US" }
+    assertTrue(us.flagEmoji.isNotBlank())
+    assertTrue(us.nodes.size >= 3)
+    val ctx = ApplicationProvider.getApplicationContext<Application>()
+    VpnManager.selectServerNode(ctx, us, us.nodes[1])
+    assertEquals(us.nodes[1].id, VpnManager.state.value.selectedNodeId)
+    assertEquals(us.nodes[1].ipLabel, VpnManager.state.value.selectedCountry.virtualIpLabel)
+
+    assertEquals(12, com.example.browser.FastDownloadEngine.adaptiveChunkCount(25L * 1024L * 1024L))
+    assertEquals(8, com.example.browser.FastDownloadEngine.adaptiveChunkCount(4L * 1024L * 1024L))
+    assertEquals(6, com.example.browser.FastDownloadEngine.adaptiveChunkCount(1024L * 1024L))
+  }
+
+  @Test
+  fun `download notification builder builds active pause resume and complete notifications`() {
+    val ctx = ApplicationProvider.getApplicationContext<Application>()
+    val activeItem = com.example.model.DownloadItem(
+      id = "dl_notif_1",
+      systemDownloadId = -1L,
+      fileName = "VeltoUpdate.apk",
+      url = "https://example.com/VeltoUpdate.apk",
+      totalMb = 40f,
+      downloadedMb = 12f,
+      status = com.example.model.DownloadStatus.DOWNLOADING,
+      fileType = "APK",
+      speedLabel = "8.5 MB/s"
+    )
+    val activeNotif = com.example.browser.VeltoDownloadNotifications.buildActiveForegroundNotification(
+      ctx,
+      listOf(activeItem)
+    )
+    assertTrue(activeNotif.actions?.any { it.title == "Pause" } == true)
+
+    com.example.browser.VeltoDownloadManager.ensureInitialized(ctx, "test_bg_user")
+    assertEquals(
+      com.example.browser.VeltoDownloadManager.mimeTypeForFileName("VeltoUpdate.apk"),
+      "application/vnd.android.package-archive"
+    )
+    assertTrue(
+      com.example.browser.VeltoDownloadNotifications.itemNotificationId("dl_a") !=
+        com.example.browser.VeltoDownloadNotifications.itemNotificationId("dl_b")
+    )
+  }
 }

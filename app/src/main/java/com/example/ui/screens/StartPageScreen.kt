@@ -122,6 +122,11 @@ fun StartPageScreen(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize().alpha(0.32f)
                 )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.background.copy(alpha = 0.44f))
+                )
             }
             2 -> {
                 Image(
@@ -129,6 +134,11 @@ fun StartPageScreen(
                     contentDescription = "Horizon wallpaper",
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize().alpha(0.28f)
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.background.copy(alpha = 0.44f))
                 )
             }
             else -> {
@@ -192,7 +202,7 @@ fun StartPageScreen(
                                 Spacer(Modifier.width(5.dp))
                                 Text(
                                     text = if (isVpnOn) {
-                                        "VPN ON · ${vpnState.selectedCountry.code}"
+                                        "VPN ${vpnState.selectedCountry.flagEmoji} ${vpnState.selectedCountry.code}"
                                     } else {
                                         "VPN Off"
                                     },
@@ -275,6 +285,7 @@ fun StartPageScreen(
                         Surface(
                             shape = RoundedCornerShape(20.dp),
                             color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                            contentColor = MaterialTheme.colorScheme.onSurface,
                             border = androidx.compose.foundation.BorderStroke(
                                 1.dp,
                                 MaterialTheme.colorScheme.outline
@@ -296,7 +307,11 @@ fun StartPageScreen(
                                 )
                                 if (isDesktopMode) {
                                     Spacer(Modifier.width(6.dp))
-                                    Text("Wallpaper", style = MaterialTheme.typography.labelMedium)
+                                    Text(
+                                        text = "Wallpaper",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
                                 }
                             }
                         }
@@ -439,6 +454,7 @@ fun StartPageScreen(
                                 Surface(
                                     shape = RoundedCornerShape(12.dp),
                                     color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                                    contentColor = MaterialTheme.colorScheme.onSurface,
                                     border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(12.dp))
@@ -458,6 +474,7 @@ fun StartPageScreen(
                                         Text(
                                             text = label,
                                             style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.onSurface,
                                             fontWeight = FontWeight.SemiBold
                                         )
                                     }
@@ -490,6 +507,7 @@ fun StartPageScreen(
                             Text(
                                 text = "Speed Dial & Favorites",
                                 style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onBackground,
                                 fontWeight = FontWeight.SemiBold
                             )
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -565,6 +583,7 @@ private fun SpeedDialTileCard(
     Surface(
         shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
+        contentColor = MaterialTheme.colorScheme.onSurface,
         tonalElevation = 1.dp,
         border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         modifier = modifier
@@ -590,6 +609,7 @@ private fun SpeedDialTileCard(
                 Text(
                     text = item.title,
                     style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,

@@ -107,9 +107,9 @@ class VeltoVpnService : VpnService() {
                 vpnInterface = descriptor
                 val note = if (hasValidProxy || relayCount > 0) {
                     val label = exitHostLabel.ifBlank { "$proxyHost:$proxyPort" }
-                    "Exit IP masked via $countryName ($city) · $label"
+                    "Exit IP active via $countryName ($city) · $label"
                 } else {
-                    "DNS Shield active ($countryName · $dnsPrimary). No public HTTPS exit relay responded for $countryCode."
+                    "DNS Shield active ($countryName · $dnsPrimary). No public $countryCode exit node responded — tap Scan Relays or Fast Global Relay to change IP."
                 }
                 VpnManager.onServiceConnected(countryCode, note)
             } else {

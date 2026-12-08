@@ -60,12 +60,12 @@ private fun resolveRecaptchaSiteKey(context: Context): String? {
 }
 
 fun ensureFirebaseAndAppCheckInitialized(context: Context, debugToken: String? = null): Boolean {
-    if (appCheckConfigured && debugToken.isNullOrEmpty() && FirebaseApp.getApps(context.applicationContext).isNotEmpty()) {
+    val appContext = context.applicationContext
+    if (appCheckConfigured && debugToken.isNullOrEmpty() && FirebaseApp.getApps(appContext).isNotEmpty()) {
         return true
     }
     synchronized(appCheckInitLock) {
         try {
-            val appContext = context.applicationContext
             if (FirebaseApp.getApps(appContext).isEmpty()) {
                 FirebaseApp.initializeApp(appContext)
             }
@@ -84,6 +84,7 @@ fun ensureFirebaseAndAppCheckInitialized(context: Context, debugToken: String? =
                     "$DEBUG_STORE_PREFIX$persistenceKey",
                     Context.MODE_PRIVATE
                 )
+                // CRITICAL: synchronous commit() so DebugAppCheckProviderFactory reads it immediately.
                 prefs.edit()
                     .putString(DEBUG_SECRET_KEY, debugToken)
                     .commit()
@@ -91,7 +92,7 @@ fun ensureFirebaseAndAppCheckInitialized(context: Context, debugToken: String? =
                     DebugAppCheckProviderFactory.getInstance()
                 )
                 appCheckConfigured = true
-                Log.d(TAG, "App Check debug secret configured lazily.")
+                Log.d(TAG, "App Check debug secret configured.")
                 return true
             }
 
@@ -103,21 +104,21 @@ fun ensureFirebaseAndAppCheckInitialized(context: Context, debugToken: String? =
                     RecaptchaAppCheckProviderFactory.getInstance(recaptchaSiteKey)
                 )
                 appCheckConfigured = true
-                Log.d(TAG, "RecaptchaAppCheckProviderFactory installed lazily.")
+                Log.d(TAG, "RecaptchaAppCheckProviderFactory installed.")
                 return true
             } else if (BuildConfig.DEBUG) {
                 FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
                     DebugAppCheckProviderFactory.getInstance()
                 )
                 appCheckConfigured = true
-                Log.d(TAG, "DebugAppCheckProviderFactory installed lazily.")
+                Log.d(TAG, "DebugAppCheckProviderFactory installed.")
                 return true
             } else {
                 Log.e(TAG, "recaptcha_site_key string resource not found or blank in release build.")
-                return true
+                return false
             }
         } catch (e: Exception) {
-            Log.e(TAG, "Failed to lazily initialize Firebase App Check", e)
+            Log.e(TAG, "Failed to initialize Firebase App Check", e)
             return false
         }
     }

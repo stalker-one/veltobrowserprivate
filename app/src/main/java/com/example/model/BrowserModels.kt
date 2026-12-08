@@ -308,6 +308,15 @@ enum class VpnConnectionStatus(val label: String) {
 }
 
 @Immutable
+data class VpnServerNode(
+    val id: String,
+    val city: String,
+    val ipLabel: String,
+    val dnsPrimary: String,
+    val latencyMs: Int
+)
+
+@Immutable
 data class VpnCountryServer(
     val code: String,
     val countryName: String,
@@ -318,7 +327,8 @@ data class VpnCountryServer(
     val virtualIpLabel: String,
     val latencyMs: Int,
     val proxyHost: String = "",
-    val proxyPort: Int = 0
+    val proxyPort: Int = 0,
+    val nodes: List<VpnServerNode> = emptyList()
 )
 
 @Immutable
@@ -335,6 +345,7 @@ data class LiveIpInfo(
 data class VpnState(
     val status: VpnConnectionStatus = VpnConnectionStatus.DISCONNECTED,
     val selectedCountry: VpnCountryServer,
+    val selectedNodeId: String = "",
     val connectedSinceMs: Long = 0L,
     val customProxyHost: String = "",
     val customProxyPort: String = "",
@@ -343,7 +354,10 @@ data class VpnState(
     val activeRelayCount: Int = 0,
     val localProxyPort: Int = 0,
     val isAutoDiscoveredRelay: Boolean = false,
-    val statusNote: String = "Select any country to route DNS & IP via Velto VPN",
+    val directPublicIp: String = "",
+    val relayProtocolLabel: String = "",
+    val discoveredRelays: List<String> = emptyList(),
+    val statusNote: String = "Select any country & server IP node to mask your browser exit IP",
     val liveIpInfo: LiveIpInfo? = null
 )
 
@@ -372,6 +386,8 @@ data class NetworkSpeedTestState(
     val phase: SpeedTestPhase = SpeedTestPhase.IDLE,
     val progress: Float = 0f,
     val liveSpeedMbps: Double = 0.0,
+    val peakDownloadMbps: Double = 0.0,
+    val peakUploadMbps: Double = 0.0,
     val pingMs: Int? = null,
     val jitterMs: Int? = null,
     val packetLossPercent: Int = 0,

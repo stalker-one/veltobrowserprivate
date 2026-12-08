@@ -13,9 +13,9 @@ import androidx.lifecycle.viewModelScope
 import com.example.browser.ApkInstallResult
 import com.example.browser.ApkPreflightResult
 import com.example.browser.ChromeExtensionImporter
-import com.example.browser.DownloadProgressSnapshot
 import com.example.browser.FastDownloadEngine
 import com.example.browser.LocalApkUpdater
+import com.example.browser.VeltoDownloadManager
 import com.example.browser.WebViewPool
 import com.example.data.BrowserRepository
 import com.example.data.OnlineExtensionCatalog
@@ -44,13 +44,12 @@ import com.example.model.UpdateDownloadUiState
 import com.example.model.VeltoPage
 import com.google.firebase.firestore.FirebaseFirestore
 import java.io.File
-import java.io.FileOutputStream
-import java.net.HttpURLConnection
-import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
+import org.json.JSONArray
+import org.json.JSONObject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -93,6 +92,7 @@ data class BrowserUiState(
     val showAiSheet: Boolean = false,
     val aiPromptLabel: String = "",
     val aiUiState: AiUiState = AiUiState.Idle,
+    val pendingViewDownloadId: String? = null,
     val toastMessage: String? = null
 ) {
     val activeDownloadCount: Int
@@ -153,26 +153,58 @@ class BrowserViewModel(
 ) : AndroidViewModel(application) {
 
     private val uiPrefs by lazy {
-        getApplication<Application>().getSharedPreferences("velto_ui_cache", Context.MODE_PRIVATE)
+        application.getSharedPreferences("velto_ui_cache", Context.MODE_PRIVATE)
+    }
+
+    private data class CachedBootstrap(
+        val userId: String,
+        val displayName: String,
+        val email: String,
+        val isSignedIn: Boolean,
+        val settings: BrowserSettings,
+        val speedDial: List<SpeedDialItem>,
+        val totalTrackersBlocked: Int
+    )
+
+    private val initialBootstrap: CachedBootstrap = run {
+        val useCacheIdentity = firestore == null && userId == "local_device"
+        val cachedSignedIn = useCacheIdentity && uiPrefs.getBoolean("cached_is_signed_in", false)
+        val cachedUid = if (cachedSignedIn) {
+            uiPrefs.getString("cached_user_id", null)?.takeIf { it.isNotBlank() }
+        } else null
+        val resolvedUserId = cachedUid ?: userId
+        val resolvedName = if (cachedUid != null) {
+            uiPrefs.getString("cached_display_name", null)?.takeIf { it.isNotBlank() } ?: "Velto User"
+        } else {
+            userDisplayName.ifBlank { "Velto User" }
+        }
+        val resolvedEmail = if (cachedUid != null) {
+            uiPrefs.getString("cached_email", null).orEmpty()
+        } else {
+            userEmail
+        }
+        CachedBootstrap(
+            userId = resolvedUserId,
+            displayName = resolvedName,
+            email = resolvedEmail,
+            isSignedIn = if (cachedUid != null) true else isSignedIn,
+            settings = loadCachedSettings() ?: BrowserSettings(),
+            speedDial = loadCachedSpeedDial() ?: BrowserRepository.defaultSpeedDial(),
+            totalTrackersBlocked = uiPrefs.getInt("cached_trackers_blocked", 0).coerceAtLeast(0)
+        )
     }
 
     @Volatile
     private var repository = BrowserRepository(
         context = application,
         firestore = firestore,
-        userId = userId,
-        userDisplayName = userDisplayName,
-        userEmail = userEmail
+        userId = initialBootstrap.userId,
+        userDisplayName = initialBootstrap.displayName,
+        userEmail = initialBootstrap.email
     )
 
-    private val fastDownloader by lazy {
-        FastDownloadEngine(application) { snapshot ->
-            onFastDownloadProgress(snapshot)
-        }
-    }
-
     private var cloudObserverJob: Job? = null
-    private var currentSessionSignature = Triple(userId, isSignedIn, firestore != null)
+    private var currentSessionSignature = Triple(initialBootstrap.userId, initialBootstrap.isSignedIn, firestore != null)
     private var downloadPollJob: Job? = null
     private var toastJob: Job? = null
     private var aiJob: Job? = null
@@ -181,20 +213,38 @@ class BrowserViewModel(
     private var modalUpdateJob: Job? = null
 
     private val _uiState = MutableStateFlow(
-        BrowserUiState(
-            userId = userId,
-            userDisplayName = userDisplayName.ifBlank { "Velto User" },
-            userEmail = userEmail,
-            isSignedIn = isSignedIn,
-            speedDial = BrowserRepository.defaultSpeedDial(),
-            extensions = BrowserRepository.defaultBuiltInExtensions()
-        )
+        run {
+            VeltoDownloadManager.ensureInitialized(application, initialBootstrap.userId)
+            val savedDownloads = VeltoDownloadManager.downloadsFlow.value
+            val localCustom = repository.loadCustomExtensions()
+            val savedVault = PasswordVaultStore.loadPasswords(application, initialBootstrap.userId)
+            BrowserUiState(
+                userId = initialBootstrap.userId,
+                userDisplayName = initialBootstrap.displayName,
+                userEmail = initialBootstrap.email,
+                isSignedIn = initialBootstrap.isSignedIn,
+                settings = initialBootstrap.settings,
+                speedDial = initialBootstrap.speedDial,
+                downloads = savedDownloads,
+                extensions = mergeExtensionsWithLocalCustom(
+                    BrowserRepository.defaultBuiltInExtensions(),
+                    localCustom
+                ),
+                savedPasswords = savedVault,
+                totalTrackersBlocked = initialBootstrap.totalTrackersBlocked
+            )
+        }
     )
     val uiState: StateFlow<BrowserUiState> = _uiState.asStateFlow()
 
     private var localCachesLoaded = false
 
     init {
+        viewModelScope.launch {
+            VeltoDownloadManager.downloadsFlow.collect { liveDownloads ->
+                _uiState.update { it.copy(downloads = liveDownloads) }
+            }
+        }
         if (firestore != null) {
             startSessionObservers(hasFirestore = true)
         }
@@ -203,34 +253,8 @@ class BrowserViewModel(
     fun loadLocalCachesAsync() {
         if (localCachesLoaded) return
         localCachesLoaded = true
-        viewModelScope.launch(Dispatchers.IO) {
-            val cached = loadCachedSettings()
-            if (cached != null && !_uiState.value.isCloudSynced) {
-                _uiState.update { state ->
-                    if (!state.isCloudSynced) state.copy(settings = cached) else state
-                }
-            }
-            val savedDownloads = repository.loadDownloads()
-            if (savedDownloads.isNotEmpty()) {
-                _uiState.update { state ->
-                    if (state.downloads.isEmpty()) state.copy(downloads = savedDownloads) else state
-                }
-            }
-            if (savedDownloads.any { it.status == DownloadStatus.DOWNLOADING && it.systemDownloadId > 0L }) {
-                startDownloadProgressPolling()
-            }
-            val localCustomExts = repository.loadCustomExtensions()
-            if (localCustomExts.isNotEmpty()) {
-                _uiState.update { state ->
-                    state.copy(extensions = mergeExtensionsWithLocalCustom(state.extensions, localCustomExts))
-                }
-            }
-            val loadedVault = PasswordVaultStore.loadPasswords(getApplication(), _uiState.value.userId)
-            if (loadedVault.isNotEmpty()) {
-                _uiState.update { state ->
-                    if (state.savedPasswords.isEmpty()) state.copy(savedPasswords = loadedVault) else state
-                }
-            }
+        if (_uiState.value.downloads.any { it.status == DownloadStatus.DOWNLOADING && it.systemDownloadId > 0L }) {
+            startDownloadProgressPolling()
         }
     }
 
@@ -255,6 +279,10 @@ class BrowserViewModel(
         )
         repository = currentRepo
 
+        if (isSignedIn && userId != "local_device") {
+            saveCachedAuthSession(userId, displayName, email)
+        }
+
         _uiState.update { state ->
             state.copy(
                 userId = userId,
@@ -267,6 +295,9 @@ class BrowserViewModel(
             )
         }
 
+        viewModelScope.launch {
+            VeltoDownloadManager.ensureInitialized(getApplication(), userId)
+        }
         startSessionObservers(hasFirestore = firestore != null)
     }
 
@@ -276,13 +307,11 @@ class BrowserViewModel(
         val scopeUserId = _uiState.value.userId
         cloudObserverJob = viewModelScope.launch {
             launch {
-                val savedDownloads = withContext(Dispatchers.IO) { activeRepo.loadDownloads() }
-                if (savedDownloads.isNotEmpty()) {
-                    _uiState.update { state ->
-                        if (state.downloads.isEmpty()) state.copy(downloads = savedDownloads) else state
-                    }
+                withContext(Dispatchers.IO) {
+                    VeltoDownloadManager.ensureInitialized(getApplication(), scopeUserId)
                 }
-                if (savedDownloads.any { it.status == DownloadStatus.DOWNLOADING && it.systemDownloadId > 0L }) {
+                val liveDownloads = VeltoDownloadManager.downloadsFlow.value
+                if (liveDownloads.any { it.status == DownloadStatus.DOWNLOADING && it.systemDownloadId > 0L }) {
                     startDownloadProgressPolling()
                 }
                 val vault = withContext(Dispatchers.IO) {
@@ -318,6 +347,9 @@ class BrowserViewModel(
                     }
                     viewModelScope.launch(Dispatchers.IO) {
                         saveCachedSettings(profile.settings)
+                        uiPrefs.edit()
+                            .putInt("cached_trackers_blocked", profile.totalTrackersBlocked)
+                            .apply()
                     }
                 }
             }
@@ -325,6 +357,9 @@ class BrowserViewModel(
                 activeRepo.observeSpeedDial().collect { items ->
                     if (items.isNotEmpty()) {
                         _uiState.update { it.copy(speedDial = items) }
+                        viewModelScope.launch(Dispatchers.IO) {
+                            saveCachedSpeedDial(items)
+                        }
                     }
                 }
             }
@@ -422,6 +457,64 @@ class BrowserViewModel(
         }
     }
 
+    private fun saveCachedAuthSession(uid: String, displayName: String, email: String) {
+        runCatching {
+            uiPrefs.edit()
+                .putBoolean("cached_is_signed_in", true)
+                .putString("cached_user_id", uid)
+                .putString("cached_display_name", displayName.ifBlank { "Velto User" })
+                .putString("cached_email", email)
+                .apply()
+        }
+    }
+
+    private fun clearCachedAuthSession() {
+        runCatching {
+            uiPrefs.edit()
+                .putBoolean("cached_is_signed_in", false)
+                .remove("cached_user_id")
+                .remove("cached_display_name")
+                .remove("cached_email")
+                .apply()
+        }
+    }
+
+    private fun loadCachedSpeedDial(): List<SpeedDialItem>? {
+        val raw = uiPrefs.getString("speed_dial_json", null) ?: return null
+        return runCatching {
+            val arr = JSONArray(raw)
+            if (arr.length() == 0) return@runCatching null
+            (0 until arr.length()).map { idx ->
+                val o = arr.getJSONObject(idx)
+                SpeedDialItem(
+                    id = o.getString("id"),
+                    title = o.getString("title"),
+                    url = o.getString("url"),
+                    badge = o.optString("badge", "WB"),
+                    colorIndex = o.optInt("colorIndex", idx % 8),
+                    sortOrder = o.optInt("sortOrder", idx)
+                )
+            }
+        }.getOrNull()
+    }
+
+    private fun saveCachedSpeedDial(items: List<SpeedDialItem>) {
+        runCatching {
+            val arr = JSONArray()
+            items.forEach { item ->
+                arr.put(JSONObject().apply {
+                    put("id", item.id)
+                    put("title", item.title)
+                    put("url", item.url)
+                    put("badge", item.badge)
+                    put("colorIndex", item.colorIndex)
+                    put("sortOrder", item.sortOrder)
+                })
+            }
+            uiPrefs.edit().putString("speed_dial_json", arr.toString()).apply()
+        }
+    }
+
     fun showToast(message: String) {
         toastJob?.cancel()
         _uiState.update { it.copy(toastMessage = message) }
@@ -443,8 +536,10 @@ class BrowserViewModel(
     }
 
     fun incrementTotalTrackersBlocked() {
-        _uiState.update { it.copy(totalTrackersBlocked = it.totalTrackersBlocked + 1) }
-        viewModelScope.launch {
+        val nextCount = _uiState.value.totalTrackersBlocked + 1
+        _uiState.update { it.copy(totalTrackersBlocked = nextCount) }
+        viewModelScope.launch(Dispatchers.IO) {
+            uiPrefs.edit().putInt("cached_trackers_blocked", nextCount).apply()
             repository.incrementTrackersBlocked()
         }
     }
@@ -470,7 +565,11 @@ class BrowserViewModel(
             colorIndex = _uiState.value.speedDial.size % 8,
             sortOrder = (_uiState.value.speedDial.maxOfOrNull { it.sortOrder } ?: 0) + 1
         )
-        _uiState.update { it.copy(speedDial = it.speedDial + item) }
+        _uiState.update {
+            val updated = it.speedDial + item
+            saveCachedSpeedDial(updated)
+            it.copy(speedDial = updated)
+        }
         viewModelScope.launch {
             repository.addSpeedDial(item).onFailure {
                 showToast("Failed to sync Speed Dial item")
@@ -481,7 +580,9 @@ class BrowserViewModel(
 
     fun removeSpeedDialShortcut(id: String) {
         _uiState.update { state ->
-            state.copy(speedDial = state.speedDial.filterNot { it.id == id })
+            val updated = state.speedDial.filterNot { it.id == id }
+            saveCachedSpeedDial(updated)
+            state.copy(speedDial = updated)
         }
         viewModelScope.launch {
             repository.removeSpeedDial(id)
@@ -575,25 +676,17 @@ class BrowserViewModel(
             android.webkit.WebStorage.getInstance().deleteAllData()
         }
         var toDelete = emptyList<DownloadItem>()
-        _uiState.update { state ->
-            val updatedHistory = if (clearHistory) emptyList() else state.history
-            val updatedDownloads = if (clearDownloads) {
-                toDelete = state.downloads.filter { it.status != DownloadStatus.DOWNLOADING }
-                val filtered = state.downloads.filter { it.status == DownloadStatus.DOWNLOADING }
-                repository.saveDownloads(filtered)
-                filtered
-            } else {
-                state.downloads
-            }
-            state.copy(history = updatedHistory, downloads = updatedDownloads)
+        if (clearDownloads) {
+            toDelete = VeltoDownloadManager.clearInactiveDownloads(getApplication())
+        }
+        if (clearHistory) {
+            _uiState.update { it.copy(history = emptyList()) }
+            viewModelScope.launch { repository.clearAllHistory() }
         }
         if (toDelete.isNotEmpty()) {
             viewModelScope.launch(Dispatchers.IO) {
-                toDelete.forEach { fastDownloader.deleteFiles(it.id, it.fileName, it.localFilePath) }
+                toDelete.forEach { VeltoDownloadManager.deleteFilesOnDisk(getApplication(), it) }
             }
-        }
-        if (clearHistory) {
-            viewModelScope.launch { repository.clearAllHistory() }
         }
         showToast("Selected browsing data cleared")
     }
@@ -624,65 +717,25 @@ class BrowserViewModel(
             return
         }
         val safeName = fileName.ifBlank { "velto_download.bin" }
-        val ext = safeName.substringAfterLast('.', "FILE").uppercase().take(4)
-        val id = "dl_${UUID.randomUUID().toString().take(8)}"
-        val newItem = DownloadItem(
-            id = id,
-            systemDownloadId = -1L,
-            fileName = safeName,
-            url = url,
-            totalMb = 0f,
-            downloadedMb = 0f,
-            status = DownloadStatus.DOWNLOADING,
-            fileType = ext,
-            speedLabel = "Connecting..."
-        )
-        _uiState.update { state ->
-            val updated = listOf(newItem) + state.downloads
-            repository.saveDownloads(updated)
-            state.copy(downloads = updated)
-        }
-        fastDownloader.startOrResume(
-            id = id,
+        VeltoDownloadManager.enqueue(
+            context = getApplication(),
+            userId = _uiState.value.userId,
             url = url,
             fileName = safeName,
             mimeType = mimeType.ifBlank { mimeTypeForFileName(safeName) }
         )
-        showToast("Downloading $safeName (Tap card anytime to pause)")
+        showToast("Downloading $safeName in background")
     }
 
     fun togglePauseResumeDownload(id: String) {
         val target = _uiState.value.downloads.firstOrNull { it.id == id } ?: return
         when (target.status) {
             DownloadStatus.DOWNLOADING -> {
-                fastDownloader.pause(id)
-                _uiState.update { state ->
-                    val updated = state.downloads.map { item ->
-                        if (item.id == id) {
-                            item.copy(status = DownloadStatus.PAUSED, speedLabel = "Paused")
-                        } else item
-                    }
-                    repository.saveDownloads(updated)
-                    state.copy(downloads = updated)
-                }
+                VeltoDownloadManager.pause(getApplication(), id)
                 showToast("Paused ${target.fileName}")
             }
             DownloadStatus.PAUSED, DownloadStatus.FAILED -> {
-                _uiState.update { state ->
-                    val updated = state.downloads.map { item ->
-                        if (item.id == id) {
-                            item.copy(status = DownloadStatus.DOWNLOADING, speedLabel = "Resuming...")
-                        } else item
-                    }
-                    repository.saveDownloads(updated)
-                    state.copy(downloads = updated)
-                }
-                fastDownloader.startOrResume(
-                    id = target.id,
-                    url = target.url,
-                    fileName = target.fileName,
-                    mimeType = mimeTypeForFileName(target.fileName)
-                )
+                VeltoDownloadManager.resume(getApplication(), id)
                 showToast("Resuming ${target.fileName}")
             }
             DownloadStatus.COMPLETED -> openDownloadedFile(id)
@@ -693,13 +746,24 @@ class BrowserViewModel(
         val target = _uiState.value.downloads.firstOrNull { it.id == id } ?: return
         if (target.fileName.endsWith(".apk", ignoreCase = true)) {
             installDownloadedApk(target)
+        } else {
+            _uiState.update { it.copy(pendingViewDownloadId = id) }
         }
+    }
+
+    fun consumePendingViewDownload() {
+        _uiState.update { it.copy(pendingViewDownloadId = null) }
+    }
+
+    fun shareDownloadedFileExternallyById(id: String) {
+        val target = _uiState.value.downloads.firstOrNull { it.id == id } ?: return
+        shareDownloadedFileExternally(target)
     }
 
     fun installDownloadedApk(item: DownloadItem) {
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
-                fastDownloader.installApk(item.localFilePath, item.fileName)
+                VeltoDownloadManager.installApk(getApplication(), item.localFilePath, item.fileName)
             }
             when (result) {
                 com.example.browser.ApkInstallResult.Launched -> Unit
@@ -717,7 +781,8 @@ class BrowserViewModel(
     }
 
     fun shareDownloadedFileExternally(item: DownloadItem) {
-        val launched = fastDownloader.shareOrOpenExternally(
+        val launched = VeltoDownloadManager.shareOrOpenExternally(
+            context = getApplication(),
             localFilePath = item.localFilePath,
             fileName = item.fileName,
             mimeType = mimeTypeForFileName(item.fileName)
@@ -729,67 +794,16 @@ class BrowserViewModel(
 
     fun deleteDownload(id: String) {
         val target = _uiState.value.downloads.firstOrNull { it.id == id }
-        _uiState.update { state ->
-            val updated = state.downloads.filterNot { it.id == id }
-            repository.saveDownloads(updated)
-            state.copy(downloads = updated)
+        viewModelScope.launch(Dispatchers.IO) {
+            VeltoDownloadManager.deleteDownload(getApplication(), id)
         }
         if (target != null) {
-            viewModelScope.launch(Dispatchers.IO) {
-                fastDownloader.deleteFiles(target.id, target.fileName, target.localFilePath)
-                if (target.systemDownloadId > 0L) {
-                    runCatching {
-                        val dm = getApplication<Application>().getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-                        dm.remove(target.systemDownloadId)
-                    }
-                }
-            }
             showToast("Deleted ${target.fileName} from device")
         }
     }
 
-    private fun onFastDownloadProgress(snapshot: DownloadProgressSnapshot) {
-        _uiState.update { state ->
-            var changed = false
-            val updated = state.downloads.map { item ->
-                if (item.id == snapshot.id) {
-                    // Prevent delayed DOWNLOADING ticker ticks from overriding an immediate PAUSED state
-                    if (snapshot.status == DownloadStatus.DOWNLOADING && item.status == DownloadStatus.PAUSED) {
-                        item
-                    } else {
-                        changed = true
-                        val speedText = when (snapshot.status) {
-                            DownloadStatus.DOWNLOADING ->
-                                FastDownloadEngine.formatSpeed(snapshot.speedBytesPerSec)
-                                    .ifBlank { "Downloading..." }
-                            DownloadStatus.PAUSED -> "Paused"
-                            DownloadStatus.COMPLETED -> "Completed"
-                            DownloadStatus.FAILED -> "Failed · Tap to retry"
-                        }
-                        item.copy(
-                            downloadedMb = snapshot.downloadedBytes / (1024f * 1024f),
-                            totalMb = if (snapshot.totalBytes > 0L) {
-                                snapshot.totalBytes / (1024f * 1024f)
-                            } else item.totalMb,
-                            status = snapshot.status,
-                            speedLabel = speedText,
-                            localFilePath = snapshot.localFilePath ?: item.localFilePath
-                        )
-                    }
-                } else item
-            }
-            if (changed && snapshot.status != DownloadStatus.DOWNLOADING) {
-                repository.saveDownloads(updated)
-            }
-            state.copy(downloads = updated)
-        }
-    }
-
-    fun mimeTypeForFileName(fileName: String): String {
-        val ext = fileName.substringAfterLast('.', "").lowercase()
-        if (ext == "apk") return "application/vnd.android.package-archive"
-        return MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "*/*"
-    }
+    fun mimeTypeForFileName(fileName: String): String =
+        VeltoDownloadManager.mimeTypeForFileName(fileName)
 
     private fun startDownloadProgressPolling() {
         if (downloadPollJob?.isActive == true) return
@@ -831,11 +845,7 @@ class BrowserViewModel(
                 }
 
                 if (updatedMap.isNotEmpty()) {
-                    _uiState.update { state ->
-                        val updated = state.downloads.map { updatedMap[it.id] ?: it }
-                        repository.saveDownloads(updated)
-                        state.copy(downloads = updated)
-                    }
+                    VeltoDownloadManager.updateLegacySystemDownloads(getApplication(), updatedMap)
                 }
                 delay(1000L)
             }
@@ -1231,76 +1241,26 @@ class BrowserViewModel(
             }
             val partFile = File(stageDir, "$safeName.part")
             val finalFile = File(stageDir, safeName)
-            var conn: HttpURLConnection? = null
             try {
-                var currentUrl = apkUrl
-                var redirects = 0
-                while (redirects < 6) {
-                    val candidate = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
-                        instanceFollowRedirects = false
-                        connectTimeout = 15_000
-                        readTimeout = 25_000
-                        setRequestProperty("User-Agent", "Velto-Browser-Updater/1.0")
+                FastDownloadEngine.downloadFileParallelFast(
+                    url = apkUrl,
+                    partFile = partFile,
+                    finalFile = finalFile
+                ) { downloadedBytes, totalBytes, speedBps ->
+                    val dlMb = downloadedBytes / (1024f * 1024f)
+                    val totalMb = if (totalBytes > 0L) totalBytes / (1024f * 1024f) else 0f
+                    val prog = if (totalBytes > 0L) (downloadedBytes.toFloat() / totalBytes).coerceIn(0f, 1f) else 0f
+                    val speedStr = FastDownloadEngine.formatSpeed(speedBps).ifBlank { "10x Turbo..." }
+                    _uiState.update { state ->
+                        state.copy(
+                            updateDownloadUiState = UpdateDownloadUiState.Downloading(
+                                progress = prog,
+                                downloadedMb = dlMb,
+                                totalMb = totalMb,
+                                speedLabel = speedStr
+                            )
+                        )
                     }
-                    val code = candidate.responseCode
-                    if (code in 300..399) {
-                        val loc = candidate.getHeaderField("Location")
-                        candidate.disconnect()
-                        if (loc.isNullOrBlank()) throw IllegalStateException("Redirect missing location.")
-                        currentUrl = URL(URL(currentUrl), loc).toString()
-                        redirects++
-                    } else {
-                        conn = candidate
-                        break
-                    }
-                }
-                val activeConn = conn ?: throw IllegalStateException("Too many redirects while fetching APK.")
-                val status = activeConn.responseCode
-                if (status !in 200..299) {
-                    throw IllegalStateException("Download returned HTTP $status.")
-                }
-
-                val totalBytes = activeConn.contentLengthLong
-                val totalMb = if (totalBytes > 0L) totalBytes / (1024f * 1024f) else 0f
-                var downloadedBytes = 0L
-                val startNs = System.nanoTime()
-                var lastEmitMs = 0L
-
-                if (partFile.exists()) partFile.delete()
-                activeConn.inputStream.use { input ->
-                    FileOutputStream(partFile).use { output ->
-                        val buffer = ByteArray(16 * 1024)
-                        while (true) {
-                            val read = input.read(buffer)
-                            if (read < 0) break
-                            output.write(buffer, 0, read)
-                            downloadedBytes += read
-                            val nowMs = System.currentTimeMillis()
-                            if (nowMs - lastEmitMs >= 160L) {
-                                lastEmitMs = nowMs
-                                val elapsedSec = ((System.nanoTime() - startNs) / 1_000_000_000.0).coerceAtLeast(0.15)
-                                val mbps = (downloadedBytes * 8.0) / (elapsedSec * 1_000_000.0)
-                                val dlMb = downloadedBytes / (1024f * 1024f)
-                                val prog = if (totalBytes > 0L) (downloadedBytes.toFloat() / totalBytes).coerceIn(0f, 1f) else 0f
-                                _uiState.update { state ->
-                                    state.copy(
-                                        updateDownloadUiState = UpdateDownloadUiState.Downloading(
-                                            progress = prog,
-                                            downloadedMb = dlMb,
-                                            totalMb = totalMb,
-                                            speedLabel = String.format(Locale.US, "%.1f Mbps", mbps)
-                                        )
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                if (finalFile.exists()) finalFile.delete()
-                if (!partFile.renameTo(finalFile)) {
-                    partFile.copyTo(finalFile, overwrite = true)
-                    partFile.delete()
                 }
                 if (!finalFile.exists() || finalFile.length() <= 0L) {
                     throw IllegalStateException("Downloaded APK file is empty.")
@@ -1366,8 +1326,6 @@ class BrowserViewModel(
                         )
                     )
                 }
-            } finally {
-                conn?.disconnect()
             }
         }
     }
@@ -1442,7 +1400,7 @@ class BrowserViewModel(
                 is ApkPreflightResult.Compatible -> Unit
             }
 
-            when (val result = fastDownloader.installApk(ready.localPath, ready.fileName)) {
+            when (val result = VeltoDownloadManager.installApk(getApplication(), ready.localPath, ready.fileName)) {
                 is ApkInstallResult.Launched -> {
                     showToast("Opening Android installer for ${ready.fileName}")
                 }
@@ -1562,6 +1520,7 @@ class BrowserViewModel(
     }
 
     fun signOut(context: Context) {
+        clearCachedAuthSession()
         viewModelScope.launch {
             signOutGoogle(context)
             showToast("Signed out. Switched to local mode.")

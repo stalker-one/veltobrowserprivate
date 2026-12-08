@@ -33,9 +33,9 @@ object ChromeExtensionImporter {
                 .removePrefix("*://")
                 .removePrefix("https://")
                 .removePrefix("http://")
-                .removePrefix("*.")
-                .removeSuffix("/*")
-                .removeSuffix("*")
+                .substringBefore("/*")
+                .trimStart('*', '.')
+                .trimEnd('*', '/')
                 .trim()
             if (stripped.isEmpty()) true else lowerUrl.contains(stripped)
         }

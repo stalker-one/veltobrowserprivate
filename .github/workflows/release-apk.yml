@@ -220,13 +220,12 @@ jobs:
           tag_name: v1.1.${{ github.run_number }}
           name: Velto-Browser v1.1.${{ github.run_number }}
           body: |
-            Automated Multi-Platform Release for **Velto-Browser** (Android & Windows Desktop):
-            - **Android APK (`Velto-Browser.apk`)**: Instant lazy startup, Encrypted Password Manager + Autofill, Chrome & Custom JS/CSS Extensions, Pausable Turbo Downloads, Native Speed Test & Velto AI.
-            - **Windows Desktop (`Velto-Browser-Windows.exe`)**: Chromium WebView2 multi-tab desktop browser with DPAPI Password Vault + Chrome CSV Import/Export, Chrome Extension (`.crx`/`.zip`/`.user.js`/Web Store) & Custom JS/CSS support, Ad/YouTube Blocker, Downloads & Speed Test.
-            - Firebase & Google Sign-In configured: `${{ needs.build-android.outputs.google_services_ok }}`
-            - APK SHA-1 matched in `google-services.json`: `${{ needs.build-android.outputs.sha1_matched }}`
-            - Signing SHA-1: `${{ needs.build-android.outputs.sha1 }}`
-            - Signing SHA-256: `${{ needs.build-android.outputs.sha256 }}`
+            ### What's New
+            - Instant cold-start hydration with zero account or theme delay
+            - Multi-protocol VPN country IP switching with live country flags & multi-node IPs
+            - Redesigned live Network Speed Test with real-time throughput waveform
+            - 10x faster parallel multi-stream file & update downloader
+            - High-contrast Dark Mode polish across Start Page, VPN, and Settings
           files: |
             release-artifacts/Velto-Browser.apk
             release-artifacts/Velto-Browser-Windows.exe

@@ -155,6 +155,8 @@ object NetworkSpeedTestEngine {
                 phase = SpeedTestPhase.PING,
                 progress = 0.02f,
                 liveSpeedMbps = 0.0,
+                peakDownloadMbps = 0.0,
+                peakUploadMbps = 0.0,
                 pingMs = null,
                 jitterMs = null,
                 packetLossPercent = 0,
@@ -168,7 +170,7 @@ object NetworkSpeedTestEngine {
                 linkSpecsLabel = localNet.linkSpecsLabel,
                 deviceName = deviceName,
                 deviceOsLabel = deviceOs,
-                protocolLabel = if (proxy != null) "HTTPS · Velto VPN Proxy" else "HTTPS · Direct Multi-Stream",
+                protocolLabel = if (proxy != null) "HTTPS · Velto VPN Proxy" else "HTTPS · 6-Stream Turbo",
                 isFetchingDiagnostics = true,
                 serverLabel = "Cloudflare Edge Anycast",
                 serverHost = "speed.cloudflare.com",
@@ -607,15 +609,16 @@ object NetworkSpeedTestEngine {
         val totalBytes = AtomicLong(0L)
         val stopSignal = AtomicBoolean(false)
         val startNs = System.nanoTime()
-        val durationMs = 6_500L
-        val warmUpMs = 700L
+        val durationMs = 6_000L
+        val warmUpMs = 550L
         var steadyStartNs = 0L
         var steadyStartBytes = 0L
+        var peakMbps = 0.0
         val samples = mutableListOf<Double>()
 
-        val workerJobs = (0 until 3).map { workerIdx ->
+        val workerJobs = (0 until 6).map { workerIdx ->
             async(Dispatchers.IO) {
-                val buffer = ByteArray(32 * 1024)
+                val buffer = ByteArray(64 * 1024)
                 while (isActive && !stopSignal.get()) {
                     var conn: HttpURLConnection? = null
                     try {
@@ -654,7 +657,7 @@ object NetworkSpeedTestEngine {
         var prevTickNs = startNs
         var prevTickBytes = 0L
         while (isActive) {
-            delay(140L)
+            delay(75L)
             val nowNs = System.nanoTime()
             val elapsedMs = (nowNs - startNs) / 1_000_000L
             val curBytes = totalBytes.get()
@@ -664,17 +667,18 @@ object NetworkSpeedTestEngine {
                 steadyStartBytes = curBytes
             }
 
-            val intervalSec = ((nowNs - prevTickNs) / 1_000_000_000.0).coerceAtLeast(0.05)
+            val intervalSec = ((nowNs - prevTickNs) / 1_000_000_000.0).coerceAtLeast(0.035)
             val deltaBytes = (curBytes - prevTickBytes).coerceAtLeast(0L)
             val instantMbps = (deltaBytes * 8.0) / intervalSec / 1_000_000.0
 
             val smoothedMbps = if (samples.isEmpty()) {
                 instantMbps
             } else {
-                samples.last() * 0.45 + instantMbps * 0.55
+                samples.last() * 0.30 + instantMbps * 0.70
             }
             if (curBytes > 0L) {
                 samples.add(smoothedMbps)
+                if (smoothedMbps > peakMbps) peakMbps = smoothedMbps
             }
 
             prevTickNs = nowNs
@@ -684,11 +688,12 @@ object NetworkSpeedTestEngine {
             _state.update {
                 it.copy(
                     liveSpeedMbps = smoothedMbps,
+                    peakDownloadMbps = maxOf(it.peakDownloadMbps, peakMbps),
                     progress = 0.14f + fraction * 0.42f,
                     bytesTransferredMb = curBytes / (1024.0 * 1024.0),
                     serverLabel = serverLabel,
                     serverHost = serverHost,
-                    downloadSamplesMbps = samples.takeLast(45)
+                    downloadSamplesMbps = samples.takeLast(60)
                 )
             }
 
@@ -732,16 +737,17 @@ object NetworkSpeedTestEngine {
         val totalSentBytes = AtomicLong(0L)
         val stopSignal = AtomicBoolean(false)
         val startNs = System.nanoTime()
-        val durationMs = 5_800L
-        val warmUpMs = 600L
+        val durationMs = 5_500L
+        val warmUpMs = 500L
         var steadyStartNs = 0L
         var steadyStartBytes = 0L
+        var peakMbps = 0.0
         val samples = mutableListOf<Double>()
 
-        val chunk = ByteArray(32 * 1024) { idx -> (idx * 31 + 7).toByte() }
-        val burstBytes = 512 * 1024
+        val chunk = ByteArray(64 * 1024) { idx -> (idx * 31 + 7).toByte() }
+        val burstBytes = 1024 * 1024
 
-        val workerJobs = (0 until 2).map {
+        val workerJobs = (0 until 4).map {
             async(Dispatchers.IO) {
                 while (isActive && !stopSignal.get()) {
                     var conn: HttpURLConnection? = null
@@ -785,7 +791,7 @@ object NetworkSpeedTestEngine {
         val baseTransferredMb = _state.value.bytesTransferredMb
 
         while (isActive) {
-            delay(140L)
+            delay(75L)
             val nowNs = System.nanoTime()
             val elapsedMs = (nowNs - startNs) / 1_000_000L
             val curBytes = totalSentBytes.get()
@@ -795,17 +801,18 @@ object NetworkSpeedTestEngine {
                 steadyStartBytes = curBytes
             }
 
-            val intervalSec = ((nowNs - prevTickNs) / 1_000_000_000.0).coerceAtLeast(0.05)
+            val intervalSec = ((nowNs - prevTickNs) / 1_000_000_000.0).coerceAtLeast(0.035)
             val deltaBytes = (curBytes - prevTickBytes).coerceAtLeast(0L)
             val instantMbps = (deltaBytes * 8.0) / intervalSec / 1_000_000.0
 
             val smoothedMbps = if (samples.isEmpty()) {
                 instantMbps
             } else {
-                samples.last() * 0.45 + instantMbps * 0.55
+                samples.last() * 0.30 + instantMbps * 0.70
             }
             if (curBytes > 0L) {
                 samples.add(smoothedMbps)
+                if (smoothedMbps > peakMbps) peakMbps = smoothedMbps
             }
 
             prevTickNs = nowNs
@@ -815,9 +822,10 @@ object NetworkSpeedTestEngine {
             _state.update {
                 it.copy(
                     liveSpeedMbps = smoothedMbps,
+                    peakUploadMbps = maxOf(it.peakUploadMbps, peakMbps),
                     progress = 0.58f + fraction * 0.40f,
                     bytesTransferredMb = baseTransferredMb + curBytes / (1024.0 * 1024.0),
-                    uploadSamplesMbps = samples.takeLast(45)
+                    uploadSamplesMbps = samples.takeLast(60)
                 )
             }
 

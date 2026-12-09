@@ -323,4 +323,44 @@ class ExampleRobolectricTest {
         com.example.browser.VeltoDownloadNotifications.itemNotificationId("dl_b")
     )
   }
+
+  @Test
+  fun `password vault stores encrypted payload without cleartext and enforces master pin`() {
+    val ctx = ApplicationProvider.getApplicationContext<Application>()
+    val scope = "test_vault_scope_v2"
+    val entry = com.example.model.SavedPasswordItem(
+      id = "pw_enc_1",
+      siteName = "GitHub",
+      siteUrl = "https://github.com/login",
+      username = "velto_dev",
+      password = "SuperSecret#VaultPassword99",
+      notes = "CI release account",
+      updatedAtLabel = "Dec 9, 2026"
+    )
+
+    assertTrue(com.example.data.PasswordVaultStore.savePasswords(ctx, scope, listOf(entry)))
+
+    val prefs = ctx.getSharedPreferences("velto_vault_$scope", android.content.Context.MODE_PRIVATE)
+    assertFalse(prefs.contains("vault_plain_fallback"))
+    val storedCipher = prefs.getString("vault_cipher_v2", null)
+    assertNotNull(storedCipher)
+    assertFalse(storedCipher!!.contains("SuperSecret#VaultPassword99"))
+
+    val restored = com.example.data.PasswordVaultStore.loadPasswords(ctx, scope)
+    assertEquals(1, restored.size)
+    assertEquals("SuperSecret#VaultPassword99", restored.first().password)
+    assertEquals(1, com.example.data.PasswordVaultStore.savedEntryCount(ctx, scope))
+
+    // Master Vault PIN lifecycle
+    assertFalse(com.example.data.PasswordVaultStore.hasVaultPin(ctx, scope))
+    assertFalse(com.example.data.PasswordVaultStore.setVaultPin(ctx, scope, "123"))
+    assertTrue(com.example.data.PasswordVaultStore.setVaultPin(ctx, scope, "849201"))
+    assertTrue(com.example.data.PasswordVaultStore.hasVaultPin(ctx, scope))
+    assertFalse(com.example.data.PasswordVaultStore.verifyVaultPin(ctx, scope, "000000"))
+    assertTrue(com.example.data.PasswordVaultStore.verifyVaultPin(ctx, scope, "849201"))
+    assertFalse(com.example.data.PasswordVaultStore.removeVaultPin(ctx, scope, "wrong"))
+    assertTrue(com.example.data.PasswordVaultStore.hasVaultPin(ctx, scope))
+    assertTrue(com.example.data.PasswordVaultStore.removeVaultPin(ctx, scope, "849201"))
+    assertFalse(com.example.data.PasswordVaultStore.hasVaultPin(ctx, scope))
+  }
 }

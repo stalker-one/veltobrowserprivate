@@ -24,6 +24,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
@@ -33,6 +35,8 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shield
@@ -71,6 +75,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
@@ -93,7 +99,11 @@ fun PasswordsScreen(
     onDeletePassword: (String) -> Unit,
     onImportPasswordsCsv: (String) -> Unit,
     onOpenWebsite: (String, String?) -> Unit,
-    onShowToast: (String) -> Unit
+    onShowToast: (String) -> Unit,
+    onSetVaultPin: (String) -> Boolean = { false },
+    onUnlockVault: (String) -> Boolean = { false },
+    onLockVault: () -> Unit = {},
+    onRemoveVaultPin: (String) -> Boolean = { false }
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -102,6 +112,123 @@ fun PasswordsScreen(
     var editingItem by remember { mutableStateOf<SavedPasswordItem?>(null) }
     var showAddDialog by rememberSaveable { mutableStateOf(false) }
     var showGeneratorDialog by rememberSaveable { mutableStateOf(false) }
+    var showSetPinDialog by rememberSaveable { mutableStateOf(false) }
+    var showRemovePinDialog by rememberSaveable { mutableStateOf(false) }
+    var unlockPin by remember { mutableStateOf("") }
+    var unlockError by remember { mutableStateOf<String?>(null) }
+    var unlockShowChars by remember { mutableStateOf(false) }
+
+    if (uiState.isVaultPinEnabled && !uiState.isVaultUnlocked) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(20.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                tonalElevation = 2.dp,
+                modifier = Modifier
+                    .widthIn(max = 460.dp)
+                    .fillMaxWidth()
+                    .testTag("vault_pin_unlock_card")
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.padding(24.dp)
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(56.dp)
+                            .clip(CircleShape)
+                            .background(VeltoBlue.copy(alpha = 0.14f))
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Lock,
+                            contentDescription = "Encrypted Vault Locked",
+                            tint = VeltoBlue,
+                            modifier = Modifier.size(28.dp)
+                        )
+                    }
+                    Text(
+                        text = "Encrypted Password Vault",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center
+                    )
+                    Text(
+                        text = "Protected with Keystore AES-256-GCM + Master PIN (${uiState.vaultEntryCount} encrypted logins). Enter your PIN to view or autofill passwords.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                    val submitUnlock = {
+                        if (onUnlockVault(unlockPin)) {
+                            unlockPin = ""
+                            unlockError = null
+                        } else {
+                            unlockError = "Incorrect Vault PIN. Please try again."
+                        }
+                    }
+                    OutlinedTextField(
+                        value = unlockPin,
+                        onValueChange = {
+                            unlockPin = it
+                            unlockError = null
+                        },
+                        label = { Text("Enter Master PIN") },
+                        singleLine = true,
+                        isError = unlockError != null,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Password,
+                            imeAction = ImeAction.Done
+                        ),
+                        keyboardActions = KeyboardActions(onDone = {
+                            if (unlockPin.isNotBlank()) submitUnlock()
+                        }),
+                        visualTransformation = if (unlockShowChars) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { unlockShowChars = !unlockShowChars }) {
+                                Icon(
+                                    imageVector = if (unlockShowChars) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                    contentDescription = if (unlockShowChars) "Hide PIN" else "Show PIN"
+                                )
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("vault_unlock_pin_input")
+                    )
+                    if (unlockError != null) {
+                        Text(
+                            text = unlockError!!,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = DangerRose
+                        )
+                    }
+                    Button(
+                        onClick = submitUnlock,
+                        enabled = unlockPin.isNotBlank(),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = VeltoBlue),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("vault_unlock_button")
+                    ) {
+                        Icon(Icons.Filled.LockOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Unlock Vault")
+                    }
+                }
+            }
+        }
+        return
+    }
 
     val csvImportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -170,17 +297,79 @@ fun PasswordsScreen(
                             )
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                text = "${uiState.savedPasswords.size} saved logins · AES-256 encrypted vault · Auto-save & Autofill",
+                                text = "${uiState.savedPasswords.size} saved logins · AES-256-GCM vault · ${if (uiState.isVaultPinEnabled) "PIN Locked Protection" else "Auto-save & Autofill"}",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = Color.White.copy(alpha = 0.92f)
                             )
                         }
                         Icon(
-                            Icons.Filled.Key,
+                            if (uiState.isVaultPinEnabled) Icons.Filled.Lock else Icons.Filled.Key,
                             contentDescription = null,
                             tint = Color.White.copy(alpha = 0.9f),
                             modifier = Modifier.size(36.dp)
                         )
+                    }
+                }
+            }
+
+            item(key = "pw_security_controls") {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Shield,
+                            contentDescription = null,
+                            tint = ShieldEmerald,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = if (uiState.isVaultPinEnabled) {
+                                "Master PIN Active · Keystore AES-256-GCM"
+                            } else {
+                                "Encrypted with Keystore AES-256-GCM"
+                            },
+                            style = MaterialTheme.typography.labelLarge,
+                            modifier = Modifier.weight(1f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (!uiState.isVaultPinEnabled) {
+                            OutlinedButton(
+                                onClick = { showSetPinDialog = true },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.testTag("passwords_set_pin_button")
+                            ) {
+                                Icon(Icons.Filled.Lock, null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Set Vault PIN")
+                            }
+                        } else {
+                            OutlinedButton(
+                                onClick = onLockVault,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.testTag("passwords_lock_vault_button")
+                            ) {
+                                Icon(Icons.Filled.Lock, null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Lock")
+                            }
+                            TextButton(
+                                onClick = { showRemovePinDialog = true },
+                                modifier = Modifier.testTag("passwords_remove_pin_button")
+                            ) {
+                                Text("Remove PIN")
+                            }
+                        }
                     }
                 }
             }
@@ -457,6 +646,26 @@ fun PasswordsScreen(
             onCopy = { generated ->
                 clipboard.setText(AnnotatedString(generated))
                 onShowToast("Generated password copied to clipboard")
+            }
+        )
+    }
+
+    if (showSetPinDialog) {
+        SetVaultPinDialog(
+            onDismiss = { showSetPinDialog = false },
+            onConfirm = { newPin ->
+                if (onSetVaultPin(newPin)) {
+                    showSetPinDialog = false
+                }
+            }
+        )
+    }
+
+    if (showRemovePinDialog) {
+        RemoveVaultPinDialog(
+            onDismiss = { showRemovePinDialog = false },
+            onConfirm = { currentPin ->
+                onRemoveVaultPin(currentPin)
             }
         )
     }
@@ -760,6 +969,121 @@ private fun PasswordGeneratorDialog(
             TextButton(onClick = { regenerate() }) {
                 Text("Regenerate")
             }
+        }
+    )
+}
+
+@Composable
+private fun SetVaultPinDialog(
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit
+) {
+    var pin by remember { mutableStateOf("") }
+    var confirmPin by remember { mutableStateOf("") }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Protect Vault with Master PIN") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Set a 4+ character PIN or passphrase. Saved logins stay hidden & cannot be autofilled until unlocked.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = pin,
+                    onValueChange = { pin = it; errorMsg = null },
+                    label = { Text("New PIN (min 4 chars)") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = confirmPin,
+                    onValueChange = { confirmPin = it; errorMsg = null },
+                    label = { Text("Confirm PIN") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (errorMsg != null) {
+                    Text(errorMsg!!, style = MaterialTheme.typography.labelSmall, color = DangerRose)
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val trimmed = pin.trim()
+                    when {
+                        trimmed.length < 4 -> errorMsg = "Use at least 4 characters"
+                        trimmed != confirmPin.trim() -> errorMsg = "PINs do not match"
+                        else -> onConfirm(trimmed)
+                    }
+                }
+            ) {
+                Text("Enable PIN")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
+
+@Composable
+private fun RemoveVaultPinDialog(
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Boolean
+) {
+    var currentPin by remember { mutableStateOf("") }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Remove Master Vault PIN") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Enter your current Master PIN to remove the vault lock.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = currentPin,
+                    onValueChange = { currentPin = it; errorMsg = null },
+                    label = { Text("Current PIN") },
+                    singleLine = true,
+                    isError = errorMsg != null,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (errorMsg != null) {
+                    Text(errorMsg!!, style = MaterialTheme.typography.labelSmall, color = DangerRose)
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (onConfirm(currentPin)) {
+                        onDismiss()
+                    } else {
+                        errorMsg = "Incorrect PIN"
+                    }
+                },
+                enabled = currentPin.isNotBlank()
+            ) {
+                Text("Remove PIN")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
         }
     )
 }

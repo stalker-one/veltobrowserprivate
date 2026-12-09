@@ -11,16 +11,126 @@ namespace VeltoBrowser.Windows;
 public static class PasswordVaultManager
 {
     private static string VaultPath => Path.Combine(VeltoStorage.AppDataDirectory, "vault.dat");
+    private static string LockPath => Path.Combine(VeltoStorage.AppDataDirectory, "vault_lock.dat");
+
+    private static readonly byte[] V2Magic = Encoding.ASCII.GetBytes("VLT2");
+    private static readonly byte[] VaultKeyPurpose = Encoding.UTF8.GetBytes("VeltoVaultKeyV2");
+    private static readonly byte[] LockPurpose = Encoding.UTF8.GetBytes("VeltoVaultPinV1");
+
+    private static bool _pinVerifiedThisSession;
+
+    public static bool HasMasterPin => File.Exists(LockPath);
+
+    public static bool IsUnlocked => !HasMasterPin || _pinVerifiedThisSession;
+
+    public static bool SetMasterPin(string pin)
+    {
+        if (string.IsNullOrWhiteSpace(pin) || pin.Trim().Length < 4) return false;
+        string clean = pin.Trim();
+        byte[] salt = RandomNumberGenerator.GetBytes(16);
+        byte[] hash = Rfc2898DeriveBytes.Pbkdf2(clean, salt, 120_000, HashAlgorithmName.SHA256, 32);
+        byte[] blob = new byte[48];
+        Buffer.BlockCopy(salt, 0, blob, 0, 16);
+        Buffer.BlockCopy(hash, 0, blob, 16, 32);
+        try
+        {
+            byte[] protectedBlob = ProtectedData.Protect(blob, LockPurpose, DataProtectionScope.CurrentUser);
+            File.WriteAllBytes(LockPath, protectedBlob);
+            _pinVerifiedThisSession = true;
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+        finally
+        {
+            Array.Clear(salt);
+            Array.Clear(hash);
+            Array.Clear(blob);
+        }
+    }
+
+    public static bool UnlockWithPin(string pin)
+    {
+        if (!HasMasterPin)
+        {
+            _pinVerifiedThisSession = true;
+            return true;
+        }
+        if (string.IsNullOrWhiteSpace(pin)) return false;
+        string clean = pin.Trim();
+        try
+        {
+            byte[] protectedBlob = File.ReadAllBytes(LockPath);
+            byte[] blob = ProtectedData.Unprotect(protectedBlob, LockPurpose, DataProtectionScope.CurrentUser);
+            if (blob.Length != 48) return false;
+
+            byte[] salt = new byte[16];
+            byte[] expectedHash = new byte[32];
+            Buffer.BlockCopy(blob, 0, salt, 0, 16);
+            Buffer.BlockCopy(blob, 16, expectedHash, 0, 32);
+
+            byte[] actualHash = Rfc2898DeriveBytes.Pbkdf2(clean, salt, 120_000, HashAlgorithmName.SHA256, 32);
+            bool ok = CryptographicOperations.FixedTimeEquals(actualHash, expectedHash);
+            Array.Clear(blob);
+            Array.Clear(salt);
+            Array.Clear(expectedHash);
+            Array.Clear(actualHash);
+
+            if (ok) _pinVerifiedThisSession = true;
+            return ok;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public static void LockVault()
+    {
+        if (HasMasterPin)
+        {
+            _pinVerifiedThisSession = false;
+        }
+    }
+
+    public static bool RemoveMasterPin(string currentPin)
+    {
+        if (!HasMasterPin) return true;
+        if (!UnlockWithPin(currentPin)) return false;
+        try
+        {
+            if (File.Exists(LockPath)) File.Delete(LockPath);
+            _pinVerifiedThisSession = true;
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
 
     public static List<SavedPasswordEntry> LoadPasswords()
     {
         try
         {
             if (!File.Exists(VaultPath)) return new List<SavedPasswordEntry>();
-            byte[] protectedBytes = File.ReadAllBytes(VaultPath);
-            byte[] plainBytes = ProtectedData.Unprotect(protectedBytes, null, DataProtectionScope.CurrentUser);
+            byte[] raw = File.ReadAllBytes(VaultPath);
+            if (raw.Length > 4 && raw.AsSpan(0, 4).SequenceEqual(V2Magic))
+            {
+                return DecryptV2(raw);
+            }
+
+            // Legacy DPAPI v1 transparent migration -> upgrade cleanly to AES-256-GCM + DPAPI
+            byte[] plainBytes = ProtectedData.Unprotect(raw, null, DataProtectionScope.CurrentUser);
             string json = Encoding.UTF8.GetString(plainBytes);
-            return JsonSerializer.Deserialize<List<SavedPasswordEntry>>(json) ?? new List<SavedPasswordEntry>();
+            var migrated = JsonSerializer.Deserialize<List<SavedPasswordEntry>>(json) ?? new List<SavedPasswordEntry>();
+            if (migrated.Count > 0)
+            {
+                SavePasswords(migrated);
+            }
+            return migrated;
         }
         catch
         {
@@ -30,16 +140,81 @@ public static class PasswordVaultManager
 
     public static void SavePasswords(List<SavedPasswordEntry> items)
     {
+        byte[]? dek = null;
+        byte[]? plainBytes = null;
         try
         {
             string json = JsonSerializer.Serialize(items);
-            byte[] plainBytes = Encoding.UTF8.GetBytes(json);
-            byte[] protectedBytes = ProtectedData.Protect(plainBytes, null, DataProtectionScope.CurrentUser);
-            File.WriteAllBytes(VaultPath, protectedBytes);
+            plainBytes = Encoding.UTF8.GetBytes(json);
+
+            dek = RandomNumberGenerator.GetBytes(32);
+            byte[] nonce = RandomNumberGenerator.GetBytes(12);
+            byte[] cipher = new byte[plainBytes.Length];
+            byte[] tag = new byte[16];
+
+            using (var gcm = new AesGcm(dek, 16))
+            {
+                gcm.Encrypt(nonce, plainBytes, cipher, tag, V2Magic);
+            }
+
+            byte[] wrappedKey = ProtectedData.Protect(dek, VaultKeyPurpose, DataProtectionScope.CurrentUser);
+            using var ms = new MemoryStream();
+            using var bw = new BinaryWriter(ms);
+            bw.Write(V2Magic);
+            bw.Write(wrappedKey.Length);
+            bw.Write(wrappedKey);
+            bw.Write(nonce);
+            bw.Write(tag);
+            bw.Write(cipher);
+            bw.Flush();
+
+            File.WriteAllBytes(VaultPath, ms.ToArray());
         }
         catch
         {
-            // Ignore write error cleanly
+            // Never silently write unencrypted credentials to disk
+        }
+        finally
+        {
+            if (dek != null) Array.Clear(dek);
+            if (plainBytes != null) Array.Clear(plainBytes);
+        }
+    }
+
+    private static List<SavedPasswordEntry> DecryptV2(byte[] raw)
+    {
+        byte[]? dek = null;
+        byte[]? plain = null;
+        try
+        {
+            using var ms = new MemoryStream(raw);
+            using var br = new BinaryReader(ms);
+            byte[] magic = br.ReadBytes(4);
+            if (!magic.AsSpan().SequenceEqual(V2Magic)) return new List<SavedPasswordEntry>();
+
+            int wrappedLen = br.ReadInt32();
+            if (wrappedLen <= 0 || wrappedLen > 8192) return new List<SavedPasswordEntry>();
+            byte[] wrappedKey = br.ReadBytes(wrappedLen);
+            byte[] nonce = br.ReadBytes(12);
+            byte[] tag = br.ReadBytes(16);
+            int cipherLen = (int)(ms.Length - ms.Position);
+            if (cipherLen < 0) return new List<SavedPasswordEntry>();
+            byte[] cipher = br.ReadBytes(cipherLen);
+
+            dek = ProtectedData.Unprotect(wrappedKey, VaultKeyPurpose, DataProtectionScope.CurrentUser);
+            plain = new byte[cipher.Length];
+            using (var gcm = new AesGcm(dek, 16))
+            {
+                gcm.Decrypt(nonce, cipher, tag, plain, V2Magic);
+            }
+
+            string json = Encoding.UTF8.GetString(plain);
+            return JsonSerializer.Deserialize<List<SavedPasswordEntry>>(json) ?? new List<SavedPasswordEntry>();
+        }
+        finally
+        {
+            if (dek != null) Array.Clear(dek);
+            if (plain != null) Array.Clear(plain);
         }
     }
 
@@ -173,23 +348,96 @@ public static class PasswordVaultManager
         string userJson = JsonSerializer.Serialize(username);
         string passJson = JsonSerializer.Serialize(password);
         return $@"(function() {{
+            function isVis(el) {{ return el && (el.offsetParent !== null || el.getClientRects().length > 0); }}
+            function pick(sel) {{
+                var all = Array.prototype.slice.call(document.querySelectorAll(sel));
+                return all.find(isVis) || all[0] || null;
+            }}
             function setVal(el, v) {{
-                if (!el) return;
+                if (!el || !v) return;
+                el.focus();
                 var d = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value');
                 if (d && d.set) d.set.call(el, v); else el.value = v;
                 el.dispatchEvent(new Event('input', {{ bubbles: true }}));
                 el.dispatchEvent(new Event('change', {{ bubbles: true }}));
+                el.dispatchEvent(new Event('blur', {{ bubbles: true }}));
             }}
-            var u = document.querySelector('input[type=""email""], input[autocomplete=""username""], input[name*=""user"" i], input[name*=""email"" i], input[name*=""login"" i], input[type=""text""]');
-            var p = document.querySelector('input[type=""password""]');
+            var u = pick('input[autocomplete=""username""], input[type=""email""], input[name*=""user"" i], input[name*=""email"" i], input[name*=""login"" i], input[type=""text""]');
+            var p = pick('input[type=""password""]');
             setVal(u, {userJson});
             setVal(p, {passJson});
+            var pop = document.getElementById('velto-inline-autofill-bar');
+            if (pop) pop.remove();
+        }})();";
+    }
+
+    public static string BuildInlineAutofillBannerScript(string domain, List<SavedPasswordEntry> matches, bool vaultLocked)
+    {
+        var items = vaultLocked
+            ? Array.Empty<object>()
+            : matches.Take(4).Select(m => (object)new { id = m.Id, user = m.Username, site = m.SiteName }).ToArray();
+        string itemsJson = JsonSerializer.Serialize(items);
+        string domainJson = JsonSerializer.Serialize(domain);
+        string lockedJs = vaultLocked ? "true" : "false";
+
+        return $@"(function() {{
+            if (document.getElementById('velto-inline-autofill-bar')) return;
+            var host = document.createElement('div');
+            host.id = 'velto-inline-autofill-bar';
+            host.style.cssText = 'position:fixed;right:18px;top:16px;z-index:2147483647;font-family:Segoe UI,system-ui,sans-serif;';
+            var shadow = host.attachShadow({{ mode: 'closed' }});
+            var items = {itemsJson};
+            var locked = {lockedJs};
+            var domain = {domainJson};
+            var box = document.createElement('div');
+            box.style.cssText = 'background:#111827;color:#f8fafc;border:1px solid rgba(56,189,248,0.42);border-radius:14px;padding:10px 12px;box-shadow:0 16px 38px rgba(0,0,0,0.45);min-width:240px;max-width:320px;';
+            var hdr = document.createElement('div');
+            hdr.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px;font-size:12px;font-weight:700;color:#38bdf8;';
+            hdr.textContent = locked ? ('Vault Locked (' + domain + ')') : ('Velto Vault · ' + domain);
+            var cls = document.createElement('button');
+            cls.textContent = '✕';
+            cls.style.cssText = 'background:transparent;border:none;color:#94a3b8;cursor:pointer;font-size:13px;padding:0 4px;';
+            cls.onclick = function() {{ host.remove(); }};
+            hdr.appendChild(cls);
+            box.appendChild(hdr);
+            if (locked) {{
+                var ub = document.createElement('button');
+                ub.textContent = 'Unlock Vault PIN to Autofill';
+                ub.style.cssText = 'width:100%;border:none;border-radius:9px;padding:8px 10px;background:linear-gradient(135deg,#2563eb,#06b6d4);color:#fff;font-weight:700;font-size:12px;cursor:pointer;';
+                ub.onclick = function() {{
+                    window.chrome && window.chrome.webview && window.chrome.webview.postMessage(JSON.stringify({{ type: 'velto_nav', url: 'velto://passwords' }}));
+                    host.remove();
+                }};
+                box.appendChild(ub);
+            }} else {{
+                items.forEach(function(it) {{
+                    var btn = document.createElement('button');
+                    btn.style.cssText = 'width:100%;text-align:left;border:1px solid rgba(255,255,255,0.12);border-radius:9px;padding:7px 10px;margin-top:5px;background:rgba(30,41,59,0.9);color:#f8fafc;cursor:pointer;display:flex;justify-content:space-between;align-items:center;font-size:12px;';
+                    var u = document.createElement('span');
+                    u.textContent = it.user || it.site;
+                    u.style.cssText = 'font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+                    var tag = document.createElement('span');
+                    tag.textContent = 'Autofill';
+                    tag.style.cssText = 'color:#34d399;font-weight:700;margin-left:8px;';
+                    btn.appendChild(u);
+                    btn.appendChild(tag);
+                    btn.onclick = function() {{
+                        window.chrome && window.chrome.webview && window.chrome.webview.postMessage(JSON.stringify({{ type: 'velto_pw_autofill_pick', id: it.id }}));
+                        host.remove();
+                    }};
+                    box.appendChild(btn);
+                }});
+            }}
+            shadow.appendChild(box);
+            (document.body || document.documentElement).appendChild(host);
+            setTimeout(function() {{ if (host.parentNode) host.remove(); }}, 9000);
         }})();";
     }
 
     public const string PasswordCaptureScript = @"(function() {
         if (window.__veltoPwHookInstalled) return;
         window.__veltoPwHookInstalled = true;
+        var lastFocusPost = 0;
         function reportCreds(root) {
             var scope = root || document;
             var pwEl = scope.querySelector('input[type=""password""]');
@@ -205,6 +453,25 @@ public static class PasswordVaultManager
                 }));
             }
         }
+        document.addEventListener('focusin', function(e) {
+            var el = e.target;
+            if (!el || el.tagName !== 'INPUT') return;
+            var t = (el.type || '').toLowerCase();
+            var ac = (el.autocomplete || '').toLowerCase();
+            var nm = ((el.name || '') + ' ' + (el.id || '')).toLowerCase();
+            var isLoginField = t === 'password' || t === 'email' || ac === 'username' || ac === 'current-password' || nm.indexOf('user') >= 0 || nm.indexOf('login') >= 0 || nm.indexOf('email') >= 0;
+            if (!isLoginField) return;
+            var now = Date.now();
+            if (now - lastFocusPost < 1200) return;
+            lastFocusPost = now;
+            if (window.chrome && window.chrome.webview) {
+                window.chrome.webview.postMessage(JSON.stringify({
+                    type: 'velto_pw_focus',
+                    url: location.href,
+                    isPassword: t === 'password'
+                }));
+            }
+        }, true);
         document.addEventListener('submit', function(e) {
             try { reportCreds(e.target); } catch (_) {}
         }, true);

@@ -205,7 +205,8 @@ data class PendingPasswordSavePrompt(
     val siteUrl: String,
     val domain: String,
     val username: String,
-    val password: String
+    val password: String,
+    val isUpdate: Boolean = false
 )
 
 enum class SettingsSection(val label: String) {

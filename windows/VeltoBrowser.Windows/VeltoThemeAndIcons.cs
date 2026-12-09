@@ -44,7 +44,9 @@ public enum VeltoIconKind
     BrandCompass,
     BrandCompassPlain,
     Palette,
-    ImageUpload
+    ImageUpload,
+    Unlock,
+    Sidebar
 }
 
 public sealed class VeltoThemePalette
@@ -689,6 +691,23 @@ public static class VeltoVectorIcons
                     new PointF(b.X + w * 0.80f, b.Y + h * 0.62f)
                 });
                 break;
+
+            case VeltoIconKind.Unlock:
+                g.DrawArc(pen, b.X + w * 0.34f, b.Y + h * 0.14f, w * 0.38f, h * 0.36f, 180, 175);
+                g.DrawLine(pen, b.X + w * 0.34f, b.Y + h * 0.32f, b.X + w * 0.34f, b.Y + h * 0.44f);
+                using (var uBody = VeltoGeometry.RoundedRect(new RectangleF(b.X + w * 0.22f, b.Y + h * 0.44f, w * 0.56f, h * 0.40f), 2.5f))
+                {
+                    g.DrawPath(pen, uBody);
+                }
+                break;
+
+            case VeltoIconKind.Sidebar:
+                using (var sFrame = VeltoGeometry.RoundedRect(new RectangleF(b.X + w * 0.14f, b.Y + h * 0.18f, w * 0.72f, h * 0.64f), 2.5f))
+                {
+                    g.DrawPath(pen, sFrame);
+                }
+                g.DrawLine(pen, b.X + w * 0.38f, b.Y + h * 0.19f, b.X + w * 0.38f, b.Y + h * 0.81f);
+                break;
         }
     }
 }
@@ -1003,7 +1022,7 @@ public sealed class VeltoChromeTabStrip : Control
             ControlStyles.OptimizedDoubleBuffer,
             true);
         DoubleBuffered = true;
-        Height = 44;
+        Height = 42;
         Resize += (_, _) => RecalculateLayout();
     }
 
@@ -1151,28 +1170,26 @@ public sealed class VeltoChromeTabStrip : Control
             if (active)
             {
                 using var fill = new SolidBrush(Palette.ToolbarBg);
-                using var path = VeltoGeometry.RoundedRect(rect, 10f);
+                using var path = VeltoGeometry.RoundedRect(rect, 9f);
                 g.FillPath(fill, path);
 
-                // Luminous gradient border around active tab matching Velto neon aesthetic
-                using var borderGrad = new LinearGradientBrush(
-                    new PointF(rect.Left, rect.Top),
-                    new PointF(rect.Right, rect.Bottom),
-                    Palette.Accent,
-                    Palette.Cyan);
-                using var borderPen = new Pen(borderGrad, 1.55f);
+                // Crisp Chrome/Arc-inspired border + subtle top accent highlight pill
+                using var borderPen = new Pen(Color.FromArgb(140, Palette.Accent), 1.15f);
                 g.DrawPath(borderPen, path);
 
-                // Soft outer aura highlight
-                using var innerGlowPen = new Pen(Color.FromArgb(45, Palette.Cyan), 1f);
-                var innerRect = new RectangleF(rect.X + 1.5f, rect.Y + 1.5f, rect.Width - 3f, rect.Height - 3f);
-                using var innerPath = VeltoGeometry.RoundedRect(innerRect, 8.5f);
-                g.DrawPath(innerGlowPen, innerPath);
+                var topBarRect = new RectangleF(rect.X + 12f, rect.Y + 1f, Math.Max(14f, rect.Width - 24f), 2.2f);
+                using var topGrad = new LinearGradientBrush(
+                    new PointF(topBarRect.Left, topBarRect.Top),
+                    new PointF(topBarRect.Right, topBarRect.Bottom),
+                    Palette.Accent,
+                    Palette.Cyan);
+                using var topPath = VeltoGeometry.RoundedRect(topBarRect, 1.1f);
+                g.FillPath(topGrad, topPath);
             }
             else if (hovered)
             {
                 using var fill = new SolidBrush(Palette.HoverOverlay);
-                using var path = VeltoGeometry.RoundedRect(rect, 10f);
+                using var path = VeltoGeometry.RoundedRect(rect, 9f);
                 g.FillPath(fill, path);
             }
 
@@ -1230,6 +1247,135 @@ public sealed class VeltoChromeTabStrip : Control
         }
         var plusIconR = new RectangleF(_addTabRect.X + 8f, _addTabRect.Y + 8f, _addTabRect.Width - 16f, _addTabRect.Height - 16f);
         VeltoVectorIcons.Draw(g, VeltoIconKind.Plus, plusIconR, Palette.TextPrimary, 1.75f);
+    }
+}
+
+public sealed class VeltoStatusBubble : Control
+{
+    private string _statusText = "";
+    private bool _isLoading;
+    private float _pulsePhase;
+    private readonly System.Windows.Forms.Timer _pulseTimer;
+
+    public VeltoThemePalette Palette { get; set; } = VeltoThemePalette.For(true);
+
+    public VeltoStatusBubble()
+    {
+        SetStyle(
+            ControlStyles.UserPaint |
+            ControlStyles.AllPaintingInWmPaint |
+            ControlStyles.OptimizedDoubleBuffer,
+            true);
+        DoubleBuffered = true;
+        Visible = false;
+        Height = 26;
+        Width = 220;
+        _pulseTimer = new System.Windows.Forms.Timer { Interval = 60 };
+        _pulseTimer.Tick += (_, _) =>
+        {
+            _pulsePhase = (_pulsePhase + 0.18f) % ((float)(Math.PI * 2));
+            Invalidate();
+        };
+    }
+
+    public void UpdateStatus(string? text, bool isLoading, int maxContainerWidth)
+    {
+        string clean = (text ?? "").Trim();
+        if (string.IsNullOrEmpty(clean) && !isLoading)
+        {
+            _statusText = "";
+            _isLoading = false;
+            _pulseTimer.Stop();
+            Visible = false;
+            return;
+        }
+
+        if (string.IsNullOrEmpty(clean))
+        {
+            clean = "Loading page...";
+        }
+
+        _statusText = clean;
+        _isLoading = isLoading;
+        if (_isLoading && !_pulseTimer.Enabled) _pulseTimer.Start();
+        else if (!_isLoading && _pulseTimer.Enabled) _pulseTimer.Stop();
+
+        int capWidth = Math.Clamp(maxContainerWidth - 28, 160, 480);
+        int textWidth;
+        using (var font = new Font("Segoe UI", 8.5f, FontStyle.Regular))
+        {
+            textWidth = TextRenderer.MeasureText(clean, font, new Size(capWidth, Height), TextFormatFlags.NoPrefix).Width;
+        }
+        int targetW = Math.Clamp(textWidth + (_isLoading ? 34 : 24), 120, capWidth);
+        if (Width != targetW)
+        {
+            Width = targetW;
+            ApplyRoundedRegion();
+        }
+        BackColor = Palette.ToolbarBg;
+        Visible = true;
+        BringToFront();
+        Invalidate();
+    }
+
+    private void ApplyRoundedRegion()
+    {
+        if (Width <= 4 || Height <= 4) return;
+        using var path = VeltoGeometry.RoundedRect(new RectangleF(0, 0, Width, Height), 9f);
+        var prev = Region;
+        Region = new Region(path);
+        prev?.Dispose();
+    }
+
+    protected override void OnSizeChanged(EventArgs e)
+    {
+        base.OnSizeChanged(e);
+        ApplyRoundedRegion();
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        base.OnPaint(e);
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.Clear(Palette.ToolbarBg);
+
+        var rect = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
+        using var path = VeltoGeometry.RoundedRect(rect, 8.5f);
+        using var bgBrush = new SolidBrush(Palette.CardBg);
+        using var borderPen = new Pen(Palette.Border, 1f);
+        g.FillPath(bgBrush, path);
+        g.DrawPath(borderPen, path);
+
+        int textLeft = 10;
+        if (_isLoading)
+        {
+            int alpha = (int)(135 + 120 * ((Math.Sin(_pulsePhase) + 1.0) * 0.5));
+            using var dotBrush = new SolidBrush(Color.FromArgb(alpha, Palette.Cyan));
+            g.FillEllipse(dotBrush, 9f, (Height - 7f) / 2f, 7f, 7f);
+            textLeft = 21;
+        }
+
+        using var font = new Font("Segoe UI", 8.5f, FontStyle.Regular);
+        var textRect = new Rectangle(textLeft, 0, Math.Max(10, Width - textLeft - 8), Height);
+        TextRenderer.DrawText(
+            g,
+            _statusText,
+            font,
+            textRect,
+            Palette.TextMuted,
+            TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.PathEllipsis | TextFormatFlags.NoPrefix);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            _pulseTimer.Stop();
+            _pulseTimer.Dispose();
+            Region?.Dispose();
+        }
+        base.Dispose(disposing);
     }
 }
 

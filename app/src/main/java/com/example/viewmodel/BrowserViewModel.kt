@@ -79,6 +79,10 @@ data class BrowserUiState(
     val downloads: List<DownloadItem> = emptyList(),
     val extensions: List<ExtensionItem> = emptyList(),
     val savedPasswords: List<SavedPasswordItem> = emptyList(),
+    val vaultEntryCount: Int = 0,
+    val isVaultPinEnabled: Boolean = false,
+    val isVaultUnlocked: Boolean = true,
+    val isLoginFieldFocused: Boolean = false,
     val pendingPasswordSavePrompt: PendingPasswordSavePrompt? = null,
     val onlineCatalog: List<OnlineExtensionCatalogItem> = OnlineExtensionCatalog.defaultCatalog,
     val aiSuggestedExtensions: List<OnlineExtensionCatalogItem> = emptyList(),
@@ -134,7 +138,8 @@ data class BrowserUiState(
         }
 
     fun matchingPasswordsFor(url: String): List<SavedPasswordItem> =
-        PasswordVaultStore.findMatchingCredentials(savedPasswords, url)
+        if (isVaultPinEnabled && !isVaultUnlocked) emptyList()
+        else PasswordVaultStore.findMatchingCredentials(savedPasswords, url)
 
     fun isBookmarked(url: String): Boolean =
         bookmarks.any { it.url.equals(url, ignoreCase = true) }
@@ -217,7 +222,9 @@ class BrowserViewModel(
             VeltoDownloadManager.ensureInitialized(application, initialBootstrap.userId)
             val savedDownloads = VeltoDownloadManager.downloadsFlow.value
             val localCustom = repository.loadCustomExtensions()
-            val savedVault = PasswordVaultStore.loadPasswords(application, initialBootstrap.userId)
+            val hasPin = PasswordVaultStore.hasVaultPin(application, initialBootstrap.userId)
+            val savedVault = if (hasPin) emptyList() else PasswordVaultStore.loadPasswords(application, initialBootstrap.userId)
+            val entryCount = if (hasPin) PasswordVaultStore.savedEntryCount(application, initialBootstrap.userId) else savedVault.size
             BrowserUiState(
                 userId = initialBootstrap.userId,
                 userDisplayName = initialBootstrap.displayName,
@@ -231,6 +238,9 @@ class BrowserViewModel(
                     localCustom
                 ),
                 savedPasswords = savedVault,
+                vaultEntryCount = entryCount,
+                isVaultPinEnabled = hasPin,
+                isVaultUnlocked = !hasPin,
                 totalTrackersBlocked = initialBootstrap.totalTrackersBlocked
             )
         }
@@ -314,13 +324,35 @@ class BrowserViewModel(
                 if (liveDownloads.any { it.status == DownloadStatus.DOWNLOADING && it.systemDownloadId > 0L }) {
                     startDownloadProgressPolling()
                 }
-                val vault = withContext(Dispatchers.IO) {
-                    val userVault = PasswordVaultStore.loadPasswords(getApplication(), scopeUserId)
-                    if (userVault.isNotEmpty()) userVault
-                    else PasswordVaultStore.loadPasswords(getApplication(), "local_device")
+                val hasPin = withContext(Dispatchers.IO) {
+                    PasswordVaultStore.hasVaultPin(getApplication(), scopeUserId)
                 }
-                if (vault.isNotEmpty()) {
-                    _uiState.update { it.copy(savedPasswords = vault) }
+                if (hasPin) {
+                    val count = withContext(Dispatchers.IO) {
+                        PasswordVaultStore.savedEntryCount(getApplication(), scopeUserId)
+                    }
+                    _uiState.update {
+                        it.copy(
+                            isVaultPinEnabled = true,
+                            isVaultUnlocked = false,
+                            savedPasswords = emptyList(),
+                            vaultEntryCount = count
+                        )
+                    }
+                } else {
+                    val vault = withContext(Dispatchers.IO) {
+                        val userVault = PasswordVaultStore.loadPasswords(getApplication(), scopeUserId)
+                        if (userVault.isNotEmpty()) userVault
+                        else PasswordVaultStore.loadPasswords(getApplication(), "local_device")
+                    }
+                    _uiState.update {
+                        it.copy(
+                            isVaultPinEnabled = false,
+                            isVaultUnlocked = true,
+                            savedPasswords = vault,
+                            vaultEntryCount = vault.size
+                        )
+                    }
                 }
                 val localCustom = withContext(Dispatchers.IO) { activeRepo.loadCustomExtensions() }
                 if (localCustom.isNotEmpty()) {
@@ -647,7 +679,10 @@ class BrowserViewModel(
             group = HistoryGroup.TODAY
         )
         _uiState.update { state ->
-            state.copy(history = (listOf(item) + state.history).take(100))
+            state.copy(
+                history = (listOf(item) + state.history).take(100),
+                isLoginFieldFocused = false
+            )
         }
         viewModelScope.launch {
             repository.addHistory(item)
@@ -1073,7 +1108,7 @@ class BrowserViewModel(
         _uiState.update { state ->
             val updated = listOf(entry) + state.savedPasswords.filterNot { it.id == targetId }
             PasswordVaultStore.savePasswords(getApplication(), state.userId, updated)
-            state.copy(savedPasswords = updated)
+            state.copy(savedPasswords = updated, vaultEntryCount = updated.size)
         }
         showToast(if (id == null) "Saved password for $cleanSite" else "Updated password for $cleanSite")
     }
@@ -1083,12 +1118,16 @@ class BrowserViewModel(
         _uiState.update { state ->
             val updated = state.savedPasswords.filterNot { it.id == id }
             PasswordVaultStore.savePasswords(getApplication(), state.userId, updated)
-            state.copy(savedPasswords = updated)
+            state.copy(savedPasswords = updated, vaultEntryCount = updated.size)
         }
         showToast("Removed saved login for ${target.siteName}")
     }
 
     fun importPasswordsCsv(csvText: String) {
+        if (_uiState.value.isVaultPinEnabled && !_uiState.value.isVaultUnlocked) {
+            showToast("Unlock your Password Vault first")
+            return
+        }
         viewModelScope.launch(Dispatchers.IO) {
             val imported = PasswordVaultStore.parseChromePasswordsCsv(csvText)
             if (imported.isEmpty()) {
@@ -1109,7 +1148,7 @@ class BrowserViewModel(
                 addedCount = newOnes.size
                 val merged = newOnes + state.savedPasswords
                 PasswordVaultStore.savePasswords(getApplication(), state.userId, merged)
-                state.copy(savedPasswords = merged)
+                state.copy(savedPasswords = merged, vaultEntryCount = merged.size)
             }
             withContext(Dispatchers.Main) {
                 showToast("Imported $addedCount passwords from CSV")
@@ -1117,32 +1156,115 @@ class BrowserViewModel(
         }
     }
 
+    fun setVaultPin(pin: String): Boolean {
+        val scope = _uiState.value.userId
+        val ok = PasswordVaultStore.setVaultPin(getApplication(), scope, pin)
+        if (ok) {
+            _uiState.update { it.copy(isVaultPinEnabled = true, isVaultUnlocked = true) }
+            showToast("Master Vault PIN enabled")
+        } else {
+            showToast("PIN must be at least 4 characters")
+        }
+        return ok
+    }
+
+    fun unlockVault(pin: String): Boolean {
+        val scope = _uiState.value.userId
+        val valid = PasswordVaultStore.verifyVaultPin(getApplication(), scope, pin)
+        if (valid) {
+            val decrypted = PasswordVaultStore.loadPasswords(getApplication(), scope).let { userVault ->
+                if (userVault.isNotEmpty()) userVault
+                else PasswordVaultStore.loadPasswords(getApplication(), "local_device")
+            }
+            _uiState.update {
+                it.copy(
+                    isVaultUnlocked = true,
+                    savedPasswords = decrypted,
+                    vaultEntryCount = decrypted.size
+                )
+            }
+            showToast("Password Vault unlocked")
+        }
+        return valid
+    }
+
+    fun lockVault() {
+        if (!_uiState.value.isVaultPinEnabled) return
+        _uiState.update { state ->
+            state.copy(
+                isVaultUnlocked = false,
+                savedPasswords = emptyList(),
+                vaultEntryCount = PasswordVaultStore.savedEntryCount(getApplication(), state.userId)
+                    .coerceAtLeast(state.vaultEntryCount)
+            )
+        }
+        showToast("Password Vault locked")
+    }
+
+    fun removeVaultPin(currentPin: String): Boolean {
+        val scope = _uiState.value.userId
+        val ok = PasswordVaultStore.removeVaultPin(getApplication(), scope, currentPin)
+        if (ok) {
+            val loaded = if (_uiState.value.isVaultUnlocked) {
+                _uiState.value.savedPasswords
+            } else {
+                PasswordVaultStore.loadPasswords(getApplication(), scope)
+            }
+            _uiState.update {
+                it.copy(
+                    isVaultPinEnabled = false,
+                    isVaultUnlocked = true,
+                    savedPasswords = loaded,
+                    vaultEntryCount = loaded.size
+                )
+            }
+            showToast("Master Vault PIN removed")
+        }
+        return ok
+    }
+
+    fun onLoginFieldFocused(url: String, isPasswordField: Boolean) {
+        _uiState.update { it.copy(isLoginFieldFocused = true) }
+    }
+
+    fun clearLoginFieldFocus() {
+        _uiState.update { it.copy(isLoginFieldFocused = false) }
+    }
+
     fun onLoginCredentialsCaptured(url: String, username: String, password: String) {
         if (password.isBlank() || url.isBlank()) return
         val domain = PasswordVaultStore.normalizeDomain(url)
         if (domain.isBlank()) return
         val cleanUser = username.trim()
-        val alreadySaved = _uiState.value.savedPasswords.any { item ->
-            PasswordVaultStore.normalizeDomain(item.siteUrl) == domain &&
-                item.username.equals(cleanUser, ignoreCase = true) &&
-                item.password == password
-        }
-        if (alreadySaved) return
+        val state = _uiState.value
+        val existingMatch = if (!state.isVaultPinEnabled || state.isVaultUnlocked) {
+            state.savedPasswords.firstOrNull { item ->
+                PasswordVaultStore.normalizeDomain(item.siteUrl) == domain &&
+                    item.username.equals(cleanUser, ignoreCase = true)
+            }
+        } else null
+        if (existingMatch != null && existingMatch.password == password) return
         _uiState.update {
             it.copy(
                 pendingPasswordSavePrompt = PendingPasswordSavePrompt(
                     siteUrl = url,
                     domain = domain,
                     username = cleanUser,
-                    password = password
+                    password = password,
+                    isUpdate = existingMatch != null
                 )
             )
         }
     }
 
     fun confirmSavePendingPassword() {
-        val prompt = _uiState.value.pendingPasswordSavePrompt ?: return
-        val existing = _uiState.value.savedPasswords.firstOrNull {
+        val state = _uiState.value
+        if (state.isVaultPinEnabled && !state.isVaultUnlocked) {
+            showToast("Unlock your Password Vault PIN first to save logins")
+            return
+        }
+        val prompt = state.pendingPasswordSavePrompt ?: return
+        val existing = state.savedPasswords.firstOrNull {
             PasswordVaultStore.normalizeDomain(it.siteUrl) == prompt.domain &&
                 it.username.equals(prompt.username, ignoreCase = true)
         }
@@ -1162,7 +1284,12 @@ class BrowserViewModel(
     }
 
     fun autofillTabCredentials(tabId: String, item: SavedPasswordItem) {
+        if (_uiState.value.isVaultPinEnabled && !_uiState.value.isVaultUnlocked) {
+            showToast("Unlock your Password Vault PIN to autofill")
+            return
+        }
         if (WebViewPool.autofillCredentials(tabId, item.username, item.password)) {
+            _uiState.update { it.copy(isLoginFieldFocused = false) }
             showToast("Autofilled ${item.username.ifBlank { item.siteName }}")
         }
     }

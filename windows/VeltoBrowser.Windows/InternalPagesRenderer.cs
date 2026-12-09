@@ -34,6 +34,8 @@ public sealed class VeltoInternalStatePayload
     public UpdateDownloadSnapshot UpdateDownload { get; init; } = new("Idle", 0, 0, 0, null, null);
     public List<BookmarkEntry> Bookmarks { get; init; } = new();
     public List<HistoryEntry> History { get; init; } = new();
+    public bool VaultHasPin { get; init; }
+    public bool VaultUnlocked { get; init; } = true;
     public List<SavedPasswordEntry> Passwords { get; init; } = new();
     public List<BrowserExtensionEntry> Extensions { get; init; } = new();
     public List<DownloadRecord> Downloads { get; init; } = new();
@@ -315,29 +317,62 @@ public static class InternalPagesRenderer
   }
   .btn-danger:hover { background: rgba(225,29,72,0.18); border-color: rgba(225,29,72,0.48); }
 
-  /* START SHELL WITH LEFT QUICK RAIL */
-  .start-shell {
+  /* UNIFIED PERSISTENT SIDEBAR + SHELL (NO WIDTH JUMP ACROSS ROUTES) */
+  .velto-shell {
     min-height: 100vh;
     display: flex;
   }
-  .left-rail {
-    width: 52px;
+  .velto-sidebar {
+    width: 64px;
     flex-shrink: 0;
     background: var(--sidebar);
     backdrop-filter: blur(22px);
     border-right: 1px solid var(--border);
     display: flex;
     flex-direction: column;
-    align-items: center;
-    padding: 14px 6px;
-    gap: 8px;
+    padding: 14px 10px;
+    gap: 6px;
     position: sticky;
     top: 0;
     height: 100vh;
+    overflow-y: auto;
+    overflow-x: hidden;
+    transition: width .18s cubic-bezier(.22,1,.36,1);
+    z-index: 20;
   }
-  .rail-btn {
-    width: 36px;
-    height: 36px;
+  .velto-sidebar.expanded {
+    width: 232px;
+    padding: 16px 12px;
+  }
+  .sb-header-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 2px 2px 10px;
+    border-bottom: 1px solid var(--border);
+    margin-bottom: 6px;
+  }
+  .velto-sidebar:not(.expanded) .sb-header-row {
+    flex-direction: column;
+    justify-content: center;
+    padding-bottom: 10px;
+  }
+  .sb-brand-trigger {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    cursor: pointer;
+    min-width: 0;
+  }
+  .sb-brand-meta { display: none; min-width: 0; }
+  .velto-sidebar.expanded .sb-brand-meta { display: block; }
+  .sb-brand-name { font-weight: 800; font-size: 14.5px; letter-spacing: -0.01em; white-space: nowrap; }
+  .sb-brand-sub { font-size: 11px; color: var(--muted); font-weight: 600; white-space: nowrap; }
+  .sb-toggle-btn {
+    width: 34px;
+    height: 34px;
+    flex-shrink: 0;
     border-radius: 10px;
     border: 1px solid transparent;
     background: transparent;
@@ -346,10 +381,72 @@ public static class InternalPagesRenderer
     align-items: center;
     justify-content: center;
     cursor: pointer;
-    transition: background .15s, color .15s, border-color .15s, transform .15s;
+    transition: background .14s, color .14s, border-color .14s;
   }
-  .rail-btn:hover { background: var(--card-soft); color: var(--text); border-color: var(--border); transform: translateY(-1px); }
-  .rail-divider { width: 22px; height: 1px; background: var(--border); margin: 4px 0; }
+  .sb-toggle-btn:hover { background: var(--card-soft); color: var(--text); border-color: var(--border); }
+  .sb-divider { height: 1px; background: var(--border); margin: 4px 4px; }
+  .sb-nav-item {
+    position: relative;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--muted);
+    border-radius: 11px;
+    height: 40px;
+    padding: 0 11px;
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    text-align: left;
+    white-space: nowrap;
+    transition: background .14s, color .14s, border-color .14s;
+  }
+  .velto-sidebar:not(.expanded) .sb-nav-item {
+    justify-content: center;
+    padding: 0;
+    width: 44px;
+    height: 40px;
+  }
+  .sb-nav-item:hover { background: var(--card-soft); color: var(--text); border-color: var(--border); }
+  .sb-nav-item.active {
+    background: linear-gradient(135deg, rgba(37,99,235,0.20), rgba(6,182,212,0.14));
+    border-color: var(--border-strong);
+    color: var(--accent);
+    font-weight: 700;
+  }
+  .velto-sidebar.expanded .sb-nav-item.active::before {
+    content: "";
+    position: absolute;
+    left: 2px;
+    top: 8px;
+    bottom: 8px;
+    width: 3px;
+    border-radius: 3px;
+    background: linear-gradient(180deg, var(--accent), var(--cyan));
+  }
+  .sb-nav-label { display: none; overflow: hidden; text-overflow: ellipsis; }
+  .velto-sidebar.expanded .sb-nav-label { display: inline; }
+  .sb-nav-badge {
+    display: none;
+    margin-left: auto;
+    font-size: 11px;
+    font-weight: 700;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: var(--card-soft);
+    color: var(--muted);
+  }
+  .velto-sidebar.expanded .sb-nav-badge { display: inline-flex; }
+  .sb-bottom {
+    margin-top: auto;
+    padding-top: 8px;
+    border-top: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
 
   .start-page {
     flex: 1;
@@ -358,7 +455,7 @@ public static class InternalPagesRenderer
     display: flex;
     flex-direction: column;
     justify-content: space-between;
-    padding: 18px 34px 18px;
+    padding: 20px 36px 18px;
   }
   .start-topbar {
     display: flex;
@@ -738,108 +835,10 @@ public static class InternalPagesRenderer
   }
   .start-footer span { display: inline-flex; align-items: center; gap: 6px; }
 
-  /* HUB SHELL FOR MANAGEMENT PAGES */
-  .hub-shell {
-    display: flex;
-    min-height: 100vh;
-  }
-  .sidebar {
-    width: 256px;
-    flex-shrink: 0;
-    background: var(--sidebar);
-    backdrop-filter: blur(20px);
-    border-right: 1px solid var(--border);
-    padding: 20px 14px;
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    position: sticky;
-    top: 0;
-    height: 100vh;
-  }
-  .sb-brand {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    padding: 6px 10px 16px;
-    border-bottom: 1px solid var(--border);
-    margin-bottom: 10px;
-    cursor: pointer;
-  }
-  .sb-brand-name { font-weight: 800; font-size: 16px; letter-spacing: -0.01em; }
-  .sb-brand-sub { font-size: 11px; color: var(--muted); font-weight: 600; }
-  .sb-section {
-    font-size: 10.5px;
-    font-weight: 800;
-    color: var(--muted);
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    padding: 8px 12px 4px;
-  }
-  .nav-item {
-    position: relative;
-    border: none;
-    background: transparent;
-    color: var(--muted);
-    border-radius: 12px;
-    padding: 10px 12px;
-    display: flex;
-    align-items: center;
-    gap: 11px;
-    font-size: 13.5px;
-    font-weight: 600;
-    cursor: pointer;
-    text-align: left;
-    transition: background .14s, color .14s;
-  }
-  .nav-item:hover { background: var(--card-soft); color: var(--text); }
-  .nav-item.active {
-    background: linear-gradient(135deg, rgba(37,99,235,0.16), rgba(6,182,212,0.12));
-    color: var(--accent);
-    font-weight: 700;
-  }
-  .nav-item.active::before {
-    content: "";
-    position: absolute;
-    left: 2px;
-    top: 8px;
-    bottom: 8px;
-    width: 3px;
-    border-radius: 3px;
-    background: linear-gradient(180deg, var(--accent), var(--cyan));
-  }
-  .nav-badge {
-    margin-left: auto;
-    font-size: 11px;
-    font-weight: 700;
-    padding: 2px 8px;
-    border-radius: 999px;
-    background: var(--card-soft);
-    color: var(--muted);
-  }
-  .sb-footer {
-    margin-top: auto;
-    padding-top: 12px;
-    border-top: 1px solid var(--border);
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-  }
-  .sb-version-card {
-    background: var(--card);
-    border: 1px solid var(--border);
-    border-radius: 14px;
-    padding: 11px 12px;
-    margin-top: 4px;
-    cursor: pointer;
-    transition: border-color .15s;
-  }
-  .sb-version-card:hover { border-color: var(--accent); }
-
   .main-pane {
     flex: 1;
     min-width: 0;
-    padding: 30px 38px 54px;
+    padding: 28px 36px 54px;
     max-width: 1180px;
   }
   .page-header {
@@ -1095,25 +1094,12 @@ public static class InternalPagesRenderer
 
   @media (max-width: 900px) {
     .quick-tools { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-    .hub-shell { flex-direction: column; }
-    .sidebar {
-      width: 100%;
-      height: auto;
-      position: static;
-      flex-direction: row;
-      flex-wrap: wrap;
-      align-items: center;
-      border-right: none;
-      border-bottom: 1px solid var(--border);
-      padding: 12px;
-    }
-    .sb-brand { border-bottom: none; padding: 4px 10px; margin: 0; }
-    .sb-section, .sb-footer { display: none; }
     .main-pane { padding: 22px 18px 40px; }
     .speed-hero { grid-template-columns: 1fr; }
   }
   @media (max-width: 720px) {
-    .left-rail { display: none; }
+    .velto-sidebar { width: 54px; padding: 12px 6px; }
+    .velto-sidebar.expanded { width: 204px; }
     .start-page { padding: 16px 18px 18px; }
   }
   @media (max-width: 560px) {
@@ -1200,7 +1186,10 @@ public static class InternalPagesRenderer
       moon: `<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>`,
       palette: `<circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2Z"/>`,
       upload: `<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/>`,
-      cpu: `<rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M15 2v2"/><path d="M15 20v2"/><path d="M2 15h2"/><path d="M20 15h2"/><path d="M9 2v2"/><path d="M9 20v2"/><path d="M2 9h2"/><path d="M20 9h2"/>`
+      cpu: `<rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M15 2v2"/><path d="M15 20v2"/><path d="M2 15h2"/><path d="M20 15h2"/><path d="M9 2v2"/><path d="M9 20v2"/><path d="M2 9h2"/><path d="M20 9h2"/>`,
+      lock: `<rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>`,
+      unlock: `<rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/>`,
+      sidebar: `<rect x="3" y="3" width="18" height="18" rx="3"/><line x1="9" y1="3" x2="9" y2="21"/>`
     };
     return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${map[name] || ""}</svg>`;
   };
@@ -1409,10 +1398,74 @@ public static class InternalPagesRenderer
     `;
   };
 
+  const isSidebarExpanded = () => localStorage.getItem("velto_sb_expanded") === "1";
+
+  const renderUnifiedSidebar = () => {
+    const expanded = isSidebarExpanded();
+    const hasUpdate = !!(state.releaseInfo && state.releaseInfo.isUpdateAvailable);
+    const cur = (state.route === "incognito") ? "start" : state.route;
+    const vaultBadge = (state.vaultHasPin && !state.vaultUnlocked) ? "Locked" : (state.passwords.length || "");
+    const navItems = [
+      { id: "start", label: "Start Page", icon: "home", badge: "" },
+      { id: "passwords", label: "Passwords", icon: "key", badge: vaultBadge },
+      { id: "extensions", label: "Extensions", icon: "ext", badge: state.extensions.filter(e => e.enabled).length || "" },
+      { id: "downloads", label: "Downloads", icon: "dl", badge: state.downloads.length || "" },
+      { id: "bookmarks", label: "Bookmarks", icon: "bm", badge: state.bookmarks.length || "" },
+      { id: "history", label: "History", icon: "hist", badge: state.history.length || "" },
+      { id: "speedtest", label: "Speed Test", icon: "speed", badge: "" },
+      { id: "settings", label: "Settings", icon: "gear", badge: "" }
+    ];
+
+    return `
+      <aside class="velto-sidebar ${expanded ? "expanded" : "compact"}" aria-label="Velto navigation">
+        <div class="sb-header-row">
+          <div class="sb-brand-trigger" onclick="window.__nav('velto://start')" title="Velto-Browser Start">
+            ${veltoBrandSvg(30, true)}
+            <div class="sb-brand-meta">
+              <div class="sb-brand-name">Velto-Browser</div>
+              <div class="sb-brand-sub">${state.isIncognito ? "Incognito Window" : "Desktop Suite"}</div>
+            </div>
+          </div>
+          <button class="sb-toggle-btn" title="${expanded ? "Collapse Sidebar" : "Expand Sidebar"}" onclick="window.__toggleSidebar()">
+            ${iconSvg("sidebar", 16, "currentColor")}
+          </button>
+        </div>
+
+        ${navItems.map(n => `
+          <button class="sb-nav-item ${cur === n.id ? "active" : ""}" title="${n.label}" onclick="window.__nav('velto://${n.id}')">
+            ${iconSvg(n.icon, 16, "currentColor")}
+            <span class="sb-nav-label">${n.label}</span>
+            ${n.badge !== "" ? `<span class="sb-nav-badge">${esc(n.badge)}</span>` : ""}
+          </button>
+        `).join("")}
+
+        <div class="sb-divider"></div>
+        <button class="sb-nav-item" title="Theme Studio & Upload Image" onclick="window.__openThemeStudio()" style="color:var(--accent)">
+          ${iconSvg("palette", 16, "var(--accent)")}
+          <span class="sb-nav-label">Theme Studio</span>
+        </button>
+
+        <div class="sb-bottom">
+          <button class="sb-nav-item" title="Switch Light / Dark Appearance" onclick="send('velto_toggle_theme')">
+            ${iconSvg(state.darkMode ? "sun" : "moon", 16, "currentColor")}
+            <span class="sb-nav-label">${state.darkMode ? "Light Theme" : "Dark Theme"}</span>
+          </button>
+          <button class="sb-nav-item" title="Check & Install Updates In-App" onclick="send('velto_open_update_modal')" style="color:${hasUpdate ? "var(--cyan)" : "var(--muted)"}">
+            ${iconSvg("update", 16, "currentColor")}
+            <span class="sb-nav-label">${hasUpdate ? "Update Ready" : "v" + esc(state.currentVersion)}</span>
+          </button>
+        </div>
+      </aside>
+    `;
+  };
+
   const renderStartPage = () => {
     const activeExt = state.extensions.filter(e => e.enabled).length;
     const hasUpdate = !!(state.releaseInfo && state.releaseInfo.isUpdateAvailable);
     const activeThemeObj = THEME_PRESETS.find(t => t.id === state.themeId) || { name: state.themeId === "custom" ? "Custom Image" : "Aurora Nebula" };
+    const vaultLabel = (state.vaultHasPin && !state.vaultUnlocked)
+      ? "Vault Locked"
+      : `${state.passwords.length} Saved Logins`;
 
     const dialHtml = state.bookmarks.slice(0, 11).map(b => `
       <div class="dial-tile" onclick="window.__nav('${esc(b.url)}')">
@@ -1424,181 +1477,110 @@ public static class InternalPagesRenderer
     `).join("");
 
     return `
-      <div class="start-shell">
-        <aside class="left-rail" aria-label="Quick browser tools">
-          <button class="rail-btn" title="Settings" onclick="window.__nav('velto://settings')">${iconSvg("gear", 17)}</button>
-          <button class="rail-btn" title="Browsing History" onclick="window.__nav('velto://history')">${iconSvg("hist", 17)}</button>
-          <button class="rail-btn" title="Downloads" onclick="window.__nav('velto://downloads')">${iconSvg("dl", 17)}</button>
-          <button class="rail-btn" title="Extensions" onclick="window.__nav('velto://extensions')">${iconSvg("ext", 17)}</button>
-          <button class="rail-btn" title="Bookmarks" onclick="window.__nav('velto://bookmarks')">${iconSvg("bm", 17)}</button>
-          <div class="rail-divider"></div>
-          <button class="rail-btn" title="Theme Studio & Upload PC Image" onclick="window.__openThemeStudio()" style="color:var(--accent)">${iconSvg("palette", 17)}</button>
-          <div style="margin-top:auto"></div>
-          <button class="rail-btn" title="Check & Install Updates In-App" onclick="send('velto_open_update_modal')" style="color:${hasUpdate ? "var(--cyan)" : "var(--muted)"}">${iconSvg("update", 17)}</button>
-        </aside>
-
-        <div class="start-page">
-          <div class="start-topbar">
-            <div class="greet-pill">
-              <span style="width:8px;height:8px;border-radius:50%;background:${state.isIncognito ? "var(--accent)" : "var(--cyan)"}"></span>
-              <span>${state.isIncognito ? "Private Incognito Session" : greetingText() + " · Velto Desktop"}</span>
-            </div>
-            <div class="top-actions">
-              <button class="top-chip ${state.pcInstalled ? "ok" : "alert"}" onclick="${state.pcInstalled ? "window.__nav('velto://settings')" : "send('velto_pc_install')"}">
-                ${iconSvg("desktop", 14, "currentColor")}
-                <span>${state.pcInstalled ? "Installed on PC" : "Install on PC"}</span>
-              </button>
-              <button class="top-chip ${hasUpdate ? "alert" : ""}" onclick="send('velto_open_update_modal')">
-                ${iconSvg("update", 14, "currentColor")}
-                <span>${hasUpdate ? "Update " + esc(state.releaseInfo.tagName) : "v" + esc(state.currentVersion)}</span>
-              </button>
-              <button class="top-chip" onclick="window.__openThemeStudio()" title="Choose Theme or Upload Image from PC">
-                ${iconSvg("palette", 14, "var(--accent)")}
-                <span>${esc(activeThemeObj.name)}</span>
-              </button>
-              <button class="top-chip" onclick="send('velto_theme_upload_image')" title="Upload Wallpaper Image from PC">
-                ${iconSvg("upload", 14, "var(--cyan)")}
-                <span>Upload Image</span>
-              </button>
-              <button class="top-chip" onclick="send('velto_toggle_theme')" title="Switch Light / Dark Theme">
-                ${iconSvg(state.darkMode ? "sun" : "moon", 14, "currentColor")}
-              </button>
-            </div>
+      <div class="start-page">
+        <div class="start-topbar">
+          <div class="greet-pill">
+            <span style="width:8px;height:8px;border-radius:50%;background:${state.isIncognito ? "var(--accent)" : "var(--cyan)"}"></span>
+            <span>${state.isIncognito ? "Private Incognito Window · Isolated Session" : greetingText() + " · Velto Desktop"}</span>
           </div>
-
-          <div class="start-center">
-            <div class="hero-header">
-              <div class="brand-row">
-                ${veltoBrandSvg(58, true)}
-                <div>
-                  <div class="brand-title">${state.isIncognito ? "Velto Incognito" : "Velto-Browser"}</div>
-                  <div class="hero-sub">${state.isIncognito ? "Zero history, isolated cookies & shield active" : "Chromium WebView2 · Built-in Shield, Extensions & Vault"}</div>
-                </div>
-              </div>
-              <div class="hero-badges">
-                <span class="status-pill ok">${iconSvg("shield", 14, "currentColor")} ${state.adBlockerEnabled ? "Velto Shield Active" : "Shield Paused"}</span>
-                <span class="status-pill">${iconSvg("ext", 14, "currentColor")} ${activeExt} Extensions Running</span>
-                <span class="status-pill">${iconSvg("key", 14, "currentColor")} ${state.passwords.length} Saved Logins</span>
-              </div>
-            </div>
-
-            <form class="search-box" onsubmit="event.preventDefault(); window.__search(document.getElementById('start-q').value);">
-              ${iconSvg("search", 18, "var(--muted)")}
-              <input id="start-q" placeholder="Search ${esc(state.searchEngine)} or enter any URL..." autofocus />
-              <span class="kbd-hint">Ctrl+L</span>
-              <select class="engine-select" aria-label="Search engine" onchange="window.__saveSetting('searchEngine', this.value)">
-                ${["Google", "DuckDuckGo", "Brave", "Bing"].map(eng => `<option value="${eng}" ${state.searchEngine === eng ? "selected" : ""}>${eng}</option>`).join("")}
-              </select>
-              <button class="btn-primary" type="submit" style="border-radius:999px;padding:10px 22px">Search</button>
-            </form>
-
-            <div class="quick-tools">
-              <button class="quick-card" onclick="window.__nav('velto://passwords')">
-                <div class="quick-icon" style="background:rgba(217,70,239,0.18)">${iconSvg("key", 18, "var(--accent)")}</div>
-                <div class="quick-card-title">Passwords</div>
-                <div class="quick-card-sub">${state.passwords.length} saved</div>
-              </button>
-              <button class="quick-card" onclick="window.__nav('velto://extensions')">
-                <div class="quick-icon" style="background:rgba(59,130,246,0.18)">${iconSvg("ext", 18, "#60a5fa")}</div>
-                <div class="quick-card-title">Extensions</div>
-                <div class="quick-card-sub">${activeExt} active</div>
-              </button>
-              <button class="quick-card" onclick="window.__nav('velto://downloads')">
-                <div class="quick-icon" style="background:rgba(56,189,248,0.18)">${iconSvg("dl", 18, "var(--cyan)")}</div>
-                <div class="quick-card-title">Downloads</div>
-                <div class="quick-card-sub">${state.downloads.length} files</div>
-              </button>
-              <button class="quick-card" onclick="window.__nav('velto://speedtest')">
-                <div class="quick-icon" style="background:rgba(52,211,153,0.18)">${iconSvg("speed", 18, "var(--emerald)")}</div>
-                <div class="quick-card-title">Speed Test</div>
-                <div class="quick-card-sub">Live Mbps</div>
-              </button>
-              <button class="quick-card" onclick="window.__nav('velto://history')">
-                <div class="quick-icon" style="background:rgba(168,85,247,0.18)">${iconSvg("hist", 18, "#c084fc")}</div>
-                <div class="quick-card-title">History</div>
-                <div class="quick-card-sub">${state.history.length} visits</div>
-              </button>
-              <button class="quick-card" onclick="window.__nav('velto://settings')">
-                <div class="quick-icon" style="background:rgba(251,191,36,0.18)">${iconSvg("gear", 18, "var(--amber)")}</div>
-                <div class="quick-card-title">Settings</div>
-                <div class="quick-card-sub">Preferences</div>
-              </button>
-            </div>
-
-            <div class="section-bar">
-              <span class="section-title">Speed Dial &amp; Pinned Sites</span>
-              <div id="live-telemetry-strip" class="telemetry-strip">
-                ${renderTelemetryStrip(state.pcTelemetry)}
-              </div>
-            </div>
-            <div class="dial-grid">
-              ${dialHtml}
-              <div class="dial-tile add-tile" onclick="window.__openAddShortcut()">
-                <div style="width:44px;height:44px;border-radius:14px;border:1px dashed var(--border);display:flex;align-items:center;justify-content:center">${iconSvg("plus", 20, "currentColor")}</div>
-                <div class="dial-label">+ Add Site</div>
-              </div>
-            </div>
-          </div>
-
-          <div class="start-footer">
-            <span>${iconSvg("shield", 13, "var(--accent)")} Velto-Browser Desktop v${esc(state.currentVersion)} · DPAPI Vault: Active</span>
-            <span>Ctrl+T New Tab · Ctrl+Shift+N Incognito · Ctrl+F Find</span>
+          <div class="top-actions">
+            <button class="top-chip ${state.pcInstalled ? "ok" : "alert"}" onclick="${state.pcInstalled ? "window.__nav('velto://settings')" : "send('velto_pc_install')"}">
+              ${iconSvg("desktop", 14, "currentColor")}
+              <span>${state.pcInstalled ? "Installed on PC" : "Install on PC"}</span>
+            </button>
+            <button class="top-chip ${hasUpdate ? "alert" : ""}" onclick="send('velto_open_update_modal')">
+              ${iconSvg("update", 14, "currentColor")}
+              <span>${hasUpdate ? "Update " + esc(state.releaseInfo.tagName) : "v" + esc(state.currentVersion)}</span>
+            </button>
+            <button class="top-chip" onclick="window.__openThemeStudio()" title="Choose Theme or Upload Image from PC">
+              ${iconSvg("palette", 14, "var(--accent)")}
+              <span>${esc(activeThemeObj.name)}</span>
+            </button>
+            <button class="top-chip" onclick="send('velto_theme_upload_image')" title="Upload Wallpaper Image from PC">
+              ${iconSvg("upload", 14, "var(--cyan)")}
+              <span>Wallpaper</span>
+            </button>
           </div>
         </div>
-      </div>
-    `;
-  };
 
-  const renderHubShell = (bodyHtml) => {
-    const workspaceNav = [
-      { id: "start", label: "Start Page", icon: "home", badge: "" },
-      { id: "passwords", label: "Passwords", icon: "key", badge: state.passwords.length || "" },
-      { id: "extensions", label: "Extensions", icon: "ext", badge: state.extensions.filter(e => e.enabled).length || "" },
-      { id: "downloads", label: "Downloads", icon: "dl", badge: state.downloads.length || "" }
-    ];
-    const browserNav = [
-      { id: "bookmarks", label: "Bookmarks", icon: "bm", badge: state.bookmarks.length || "" },
-      { id: "history", label: "History", icon: "hist", badge: state.history.length || "" },
-      { id: "speedtest", label: "Speed Test", icon: "speed", badge: "" },
-      { id: "settings", label: "Settings", icon: "gear", badge: "" }
-    ];
-    const renderItem = (n) => `
-      <button class="nav-item ${state.route === n.id ? 'active' : ''}" onclick="window.__nav('velto://${n.id}')">
-        ${iconSvg(n.icon, 16, "currentColor")}
-        <span>${n.label}</span>
-        ${n.badge !== "" ? `<span class="nav-badge">${n.badge}</span>` : ""}
-      </button>
-    `;
-
-    return `
-      <div class="hub-shell">
-        <aside class="sidebar">
-          <div class="sb-brand" onclick="window.__nav('velto://start')">
-            ${veltoBrandSvg(36, true)}
-            <div>
-              <div class="sb-brand-name">Velto-Browser</div>
-              <div class="sb-brand-sub">Desktop Suite</div>
-            </div>
-          </div>
-          <div class="sb-section">Workspace</div>
-          ${workspaceNav.map(renderItem).join("")}
-          <div class="sb-section">Browser &amp; Tools</div>
-          ${browserNav.map(renderItem).join("")}
-          <div class="sb-footer">
-            <button class="nav-item" onclick="send('velto_toggle_theme')">
-              ${iconSvg(state.darkMode ? "sun" : "moon", 15, "currentColor")}
-              <span>${state.darkMode ? "Light Appearance" : "Dark Appearance"}</span>
-            </button>
-            <div class="sb-version-card" onclick="send('velto_open_update_modal')">
-              <div style="display:flex;align-items:center;justify-content:space-between;font-size:12px;font-weight:700">
-                <span>Velto v${esc(state.currentVersion)}</span>
-                <span style="color:var(--accent)">${state.releaseInfo && state.releaseInfo.isUpdateAvailable ? "Update Ready" : "Updates"}</span>
+        <div class="start-center">
+          <div class="hero-header">
+            <div class="brand-row">
+              ${veltoBrandSvg(56, true)}
+              <div>
+                <div class="brand-title">${state.isIncognito ? "Velto Incognito" : "Velto-Browser"}</div>
+                <div class="hero-sub">${state.isIncognito ? "Zero browsing history saved · Isolated cookies & shield active" : "Fast Chromium Engine · Built-in Ad Shield, Extensions & Encrypted Vault"}</div>
               </div>
-              <div style="font-size:11px;color:var(--muted);margin-top:2px">Click to check &amp; update in-app</div>
+            </div>
+            <div class="hero-badges">
+              <span class="status-pill ok">${iconSvg("shield", 14, "currentColor")} ${state.adBlockerEnabled ? "Velto Shield Active" : "Shield Paused"}</span>
+              <span class="status-pill">${iconSvg("ext", 14, "currentColor")} ${activeExt} Extensions Active</span>
+              <span class="status-pill">${iconSvg(state.vaultHasPin && !state.vaultUnlocked ? "lock" : "key", 14, "currentColor")} ${esc(vaultLabel)}</span>
             </div>
           </div>
-        </aside>
-        <main class="main-pane">${bodyHtml}</main>
+
+          <form class="search-box" onsubmit="event.preventDefault(); window.__search(document.getElementById('start-q').value);">
+            ${iconSvg("search", 18, "var(--muted)")}
+            <input id="start-q" placeholder="Search ${esc(state.searchEngine)} or enter any URL..." autofocus />
+            <span class="kbd-hint">Ctrl+L</span>
+            <select class="engine-select" aria-label="Search engine" onchange="window.__saveSetting('searchEngine', this.value)">
+              ${["Google", "DuckDuckGo", "Brave", "Bing"].map(eng => `<option value="${eng}" ${state.searchEngine === eng ? "selected" : ""}>${eng}</option>`).join("")}
+            </select>
+            <button class="btn-primary" type="submit" style="border-radius:999px;padding:10px 22px">Search</button>
+          </form>
+
+          <div class="quick-tools">
+            <button class="quick-card" onclick="window.__nav('velto://passwords')">
+              <div class="quick-icon" style="background:rgba(217,70,239,0.18)">${iconSvg("key", 18, "var(--accent)")}</div>
+              <div class="quick-card-title">Passwords</div>
+              <div class="quick-card-sub">${state.vaultHasPin && !state.vaultUnlocked ? "Locked" : state.passwords.length + " saved"}</div>
+            </button>
+            <button class="quick-card" onclick="window.__nav('velto://extensions')">
+              <div class="quick-icon" style="background:rgba(59,130,246,0.18)">${iconSvg("ext", 18, "#60a5fa")}</div>
+              <div class="quick-card-title">Extensions</div>
+              <div class="quick-card-sub">${activeExt} active</div>
+            </button>
+            <button class="quick-card" onclick="window.__nav('velto://downloads')">
+              <div class="quick-icon" style="background:rgba(56,189,248,0.18)">${iconSvg("dl", 18, "var(--cyan)")}</div>
+              <div class="quick-card-title">Downloads</div>
+              <div class="quick-card-sub">${state.downloads.length} files</div>
+            </button>
+            <button class="quick-card" onclick="window.__nav('velto://speedtest')">
+              <div class="quick-icon" style="background:rgba(52,211,153,0.18)">${iconSvg("speed", 18, "var(--emerald)")}</div>
+              <div class="quick-card-title">Speed Test</div>
+              <div class="quick-card-sub">Live Mbps</div>
+            </button>
+            <button class="quick-card" onclick="window.__nav('velto://history')">
+              <div class="quick-icon" style="background:rgba(168,85,247,0.18)">${iconSvg("hist", 18, "#c084fc")}</div>
+              <div class="quick-card-title">History</div>
+              <div class="quick-card-sub">${state.history.length} visits</div>
+            </button>
+            <button class="quick-card" onclick="window.__nav('velto://settings')">
+              <div class="quick-icon" style="background:rgba(251,191,36,0.18)">${iconSvg("gear", 18, "var(--amber)")}</div>
+              <div class="quick-card-title">Settings</div>
+              <div class="quick-card-sub">Preferences</div>
+            </button>
+          </div>
+
+          <div class="section-bar">
+            <span class="section-title">Speed Dial &amp; Pinned Sites</span>
+            <div id="live-telemetry-strip" class="telemetry-strip">
+              ${renderTelemetryStrip(state.pcTelemetry)}
+            </div>
+          </div>
+          <div class="dial-grid">
+            ${dialHtml}
+            <div class="dial-tile add-tile" onclick="window.__openAddShortcut()">
+              <div style="width:44px;height:44px;border-radius:14px;border:1px dashed var(--border);display:flex;align-items:center;justify-content:center">${iconSvg("plus", 20, "currentColor")}</div>
+              <div class="dial-label">+ Add Site</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="start-footer">
+          <span>${iconSvg("shield", 13, "var(--accent)")} Velto-Browser Desktop v${esc(state.currentVersion)} · AES-256-GCM + DPAPI Vault</span>
+          <span>Ctrl+T New Tab · Ctrl+N New Window · Ctrl+Shift+N Incognito</span>
+        </div>
       </div>
     `;
   };
@@ -1642,19 +1624,51 @@ public static class InternalPagesRenderer
   };
 
   const renderPasswords = () => {
+    if (state.vaultHasPin && !state.vaultUnlocked) {
+      return `
+        <div class="page-header">
+          <div>
+            <h1 class="page-title">Password Manager</h1>
+            <p class="page-sub">Protected by AES-256-GCM + Windows DPAPI hardware envelope &amp; Master PIN.</p>
+          </div>
+          <span class="pill accent">${iconSvg("lock", 13, "currentColor")} Encrypted Vault Locked</span>
+        </div>
+
+        <div class="card" style="max-width:460px;margin:28px auto;padding:28px 26px;text-align:center;align-items:center">
+          <div class="quick-icon" style="width:56px;height:56px;border-radius:16px;background:rgba(59,130,246,0.16);margin-bottom:4px">
+            ${iconSvg("lock", 26, "var(--accent)")}
+          </div>
+          <h2 style="margin:0;font-size:20px;font-weight:800">Unlock Encrypted Vault</h2>
+          <p style="margin:4px 0 12px;font-size:13px;color:var(--muted);line-height:1.5">
+            Enter your Master Vault PIN to view credentials, export CSV, or use 1-click autofill across websites.
+          </p>
+          <form style="width:100%;display:flex;flex-direction:column;gap:10px" onsubmit="event.preventDefault(); send('velto_pw_unlock',{pin:document.getElementById('vault-unlock-pin').value});">
+            <input id="vault-unlock-pin" type="password" class="input-field" style="width:100%;text-align:center;font-size:16px;letter-spacing:0.18em" placeholder="Enter Vault PIN" autofocus />
+            <button class="btn-primary" type="submit" style="justify-content:center;padding:11px 18px">
+              ${iconSvg("unlock", 15, "#fff")} Unlock Password Vault
+            </button>
+          </form>
+        </div>
+      `;
+    }
+
     const weakCount = state.passwords.filter(p => strengthOf(p.password).label === "Weak").length;
     const strongCount = state.passwords.filter(p => strengthOf(p.password).label === "Strong").length;
     return `
       <div class="page-header">
         <div>
           <h1 class="page-title">Password Manager</h1>
-          <p class="page-sub">DPAPI hardware-encrypted local vault with automatic form capture &amp; 1-click autofill.</p>
+          <p class="page-sub">AES-256-GCM + DPAPI hardware-encrypted local vault with automatic login capture &amp; inline autofill.</p>
         </div>
         <div style="display:flex;flex-wrap:wrap;gap:8px">
           <button class="btn-primary" onclick="window.__openPwModal(null)">${iconSvg("plus", 15, "#fff")} Add Password</button>
-          <button class="btn-soft" onclick="window.__openPwGenerator()">Password Generator</button>
+          <button class="btn-soft" onclick="window.__openPwGenerator()">Generator</button>
           <button class="btn-soft" onclick="send('velto_pw_import_csv')">Import CSV</button>
           <button class="btn-soft" onclick="send('velto_pw_export_csv')">Export CSV</button>
+          ${state.vaultHasPin
+            ? `<button class="btn-soft" onclick="send('velto_pw_lock')">${iconSvg("lock", 14, "var(--accent)")} Lock Now</button>
+               <button class="btn-danger" onclick="window.__openRemovePinModal()">Remove PIN</button>`
+            : `<button class="btn-soft" onclick="window.__openSetPinModal()">${iconSvg("lock", 14, "var(--emerald)")} Set Vault PIN</button>`}
         </div>
       </div>
 
@@ -1670,6 +1684,10 @@ public static class InternalPagesRenderer
         <div class="kpi-card">
           <div class="quick-icon" style="background:${weakCount > 0 ? "rgba(217,119,6,0.14)" : "rgba(5,150,105,0.14)"}">${iconSvg("eye", 18, weakCount > 0 ? "var(--amber)" : "var(--emerald)")}</div>
           <div><div class="kpi-val">${weakCount}</div><div class="kpi-lbl">Weak / Needs Update</div></div>
+        </div>
+        <div class="kpi-card">
+          <div class="quick-icon" style="background:rgba(168,85,247,0.14)">${iconSvg(state.vaultHasPin ? "lock" : "unlock", 18, "var(--accent)")}</div>
+          <div><div class="kpi-val" style="font-size:16px">${state.vaultHasPin ? "PIN Active" : "DPAPI Auto"}</div><div class="kpi-lbl">AES-256-GCM Guard</div></div>
         </div>
       </div>
 
@@ -2254,9 +2272,9 @@ public static class InternalPagesRenderer
 
   const render = () => {
     applyBodyClass();
-    let html = "";
+    let mainContent = "";
     if (state.route === "start" || state.route === "incognito") {
-      html = renderStartPage();
+      mainContent = renderStartPage();
     } else {
       let body = "";
       if (state.route === "passwords") body = renderPasswords();
@@ -2266,13 +2284,45 @@ public static class InternalPagesRenderer
       else if (state.route === "history") body = renderHistory();
       else if (state.route === "speedtest") body = renderSpeedTest();
       else if (state.route === "settings") body = renderSettings();
-      html = renderHubShell(body);
+      mainContent = `<main class="main-pane">${body}</main>`;
     }
+    const html = `<div class="velto-shell">${renderUnifiedSidebar()}${mainContent}</div>`;
     document.getElementById("app").innerHTML = html;
     renderUpdateModal();
     if (state.route === "speedtest") {
       drawSpeedGauge(state.speedTest.gaugeMbps || 0, !!(state.darkMode || state.isIncognito));
     }
+  };
+
+  window.__toggleSidebar = () => {
+    localStorage.setItem("velto_sb_expanded", isSidebarExpanded() ? "0" : "1");
+    const sb = document.querySelector(".velto-sidebar");
+    if (sb) sb.classList.toggle("expanded", isSidebarExpanded());
+  };
+
+  window.__openSetPinModal = () => {
+    openModal(`
+      <h3 style="margin:0 0 8px">Protect Vault with Master PIN</h3>
+      <p style="margin:0 0 14px;font-size:12.5px;color:var(--muted)">Your passwords remain encrypted with AES-256-GCM + DPAPI. Requiring a PIN prevents unauthorized viewing or autofill.</p>
+      <div class="form-group"><label>New Master PIN (4+ characters)</label><input id="m-pin-1" type="password" class="input-field" placeholder="Enter PIN" autofocus /></div>
+      <div class="form-group"><label>Confirm Master PIN</label><input id="m-pin-2" type="password" class="input-field" placeholder="Repeat PIN" /></div>
+      <div style="display:flex;justify-content:flex-end;gap:8px">
+        <button class="btn-soft" onclick="document.getElementById('modal-root').classList.remove('open')">Cancel</button>
+        <button class="btn-primary" onclick="const p1=document.getElementById('m-pin-1').value, p2=document.getElementById('m-pin-2').value; if(p1.length<4){toast('PIN must be 4+ characters');return;} if(p1!==p2){toast('PINs do not match');return;} send('velto_pw_set_pin',{pin:p1}); document.getElementById('modal-root').classList.remove('open');">Enable Vault PIN</button>
+      </div>
+    `);
+  };
+
+  window.__openRemovePinModal = () => {
+    openModal(`
+      <h3 style="margin:0 0 8px">Remove Master Vault PIN</h3>
+      <p style="margin:0 0 14px;font-size:12.5px;color:var(--muted)">Confirm your current Vault PIN to remove PIN locking. Passwords stay AES-256-GCM + DPAPI encrypted.</p>
+      <div class="form-group"><label>Current Master PIN</label><input id="m-pin-cur" type="password" class="input-field" placeholder="Enter current PIN" autofocus /></div>
+      <div style="display:flex;justify-content:flex-end;gap:8px">
+        <button class="btn-soft" onclick="document.getElementById('modal-root').classList.remove('open')">Cancel</button>
+        <button class="btn-danger" onclick="const p=document.getElementById('m-pin-cur').value; if(p){send('velto_pw_remove_pin',{pin:p}); document.getElementById('modal-root').classList.remove('open');}">Remove PIN</button>
+      </div>
+    `);
   };
 
   window.__nav = (url) => send("velto_nav", { url });

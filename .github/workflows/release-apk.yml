@@ -225,6 +225,7 @@ jobs:
             - Multi-protocol VPN country IP switching with live country flags & multi-node IPs
             - Redesigned live Network Speed Test with real-time throughput waveform
             - 10x faster parallel multi-stream file & update downloader
+            - Background downloads keep running when closed with pause, resume & open notifications
             - High-contrast Dark Mode polish across Start Page, VPN, and Settings
           files: |
             release-artifacts/Velto-Browser.apk

@@ -456,7 +456,10 @@ private fun AuthenticatedVeltoBrowser(
                             onToggleBookmarksBar = viewModel::toggleBookmarksBar,
                             onFindInPage = onOpenFindInPage,
                             onPrintOrPdf = onPrintOrPdf,
-                            onSummarizeAi = onSummarizeActivePage
+                            onSummarizeAi = onSummarizeActivePage,
+                            onAutofillCredential = { item ->
+                                viewModel.autofillTabCredentials(activeTab.id, item)
+                            }
                         ) {
                             VeltoPageViewport(
                                 engineState = engineState,
@@ -647,6 +650,8 @@ private fun VeltoPageViewport(
             onFindStep = engineState::stepFindMatch,
             onCloseFindInPage = { engineState.setFindInPageVisible(false) },
             matchingPasswords = matchingPasswords,
+            isVaultLocked = uiState.isVaultPinEnabled && !uiState.isVaultUnlocked,
+            isLoginFieldFocused = uiState.isLoginFieldFocused,
             pendingPasswordSavePrompt = uiState.pendingPasswordSavePrompt,
             onSaveWebBundle = remember(engineState, activeTab.id) {
                 { bundle -> engineState.saveWebBundle(activeTab.id, bundle) }
@@ -670,6 +675,8 @@ private fun VeltoPageViewport(
             },
             onStartDownload = viewModel::enqueueRealDownload,
             onCredentialsCaptured = viewModel::onLoginCredentialsCaptured,
+            onLoginFieldFocused = viewModel::onLoginFieldFocused,
+            onUnlockVaultPin = viewModel::unlockVault,
             onAutofillCredentials = remember(viewModel, activeTab.id) {
                 { item -> viewModel.autofillTabCredentials(activeTab.id, item) }
             },
@@ -789,7 +796,11 @@ private fun VeltoPageViewport(
                     onDeletePassword = viewModel::deletePassword,
                     onImportPasswordsCsv = viewModel::importPasswordsCsv,
                     onOpenWebsite = navigateUrl,
-                    onShowToast = viewModel::showToast
+                    onShowToast = viewModel::showToast,
+                    onSetVaultPin = viewModel::setVaultPin,
+                    onUnlockVault = viewModel::unlockVault,
+                    onLockVault = viewModel::lockVault,
+                    onRemoveVaultPin = viewModel::removeVaultPin
                 )
             }
             is VeltoPage.Vpn -> {

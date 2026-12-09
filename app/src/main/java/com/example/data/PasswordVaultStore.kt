@@ -8,6 +8,7 @@ import android.security.keystore.KeyProperties
 import android.util.Base64
 import com.example.model.SavedPasswordItem
 import java.security.KeyStore
+import java.security.MessageDigest
 import java.security.SecureRandom
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -16,48 +17,150 @@ import java.util.UUID
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
+import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.PBEKeySpec
+import javax.crypto.spec.SecretKeySpec
 import org.json.JSONArray
 import org.json.JSONObject
 
 object PasswordVaultStore {
     private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
     private const val KEY_ALIAS = "velto_password_vault_aes256"
-    private const val PREF_KEY_CIPHER = "vault_cipher_v1"
-    private const val PREF_KEY_PLAIN_FALLBACK = "vault_plain_fallback"
+    private const val PREF_KEY_CIPHER_V1 = "vault_cipher_v1"
+    private const val PREF_KEY_CIPHER_V2 = "vault_cipher_v2"
+    private const val PREF_KEY_PLAIN_LEGACY = "vault_plain_fallback"
+    private const val PREF_KEY_ENTRY_COUNT = "vault_entry_count"
+    private const val PREF_KEY_PIN_RECORD = "vault_pin_record_v2"
+    private const val PREF_KEY_FALLBACK_WRAP_SEED = "vault_wrap_seed_v2"
+    private const val PREFIX_KEYSTORE_V2 = "K2:"
+    private const val PREFIX_SOFTWARE_V2 = "S2:"
     private const val GCM_TAG_BITS = 128
     private const val GCM_IV_LEN = 12
+    private const val PIN_PBKDF2_ITERATIONS = 120_000
+    private const val PIN_SALT_LEN = 16
+    private const val PIN_HASH_BITS = 256
+    private const val SOFTWARE_KDF_ITERATIONS = 65_536
 
     fun loadPasswords(context: Context, scopeKey: String): List<SavedPasswordItem> {
-        val prefs = context.applicationContext.getSharedPreferences(
-            "velto_vault_${sanitizeScope(scopeKey)}",
-            Context.MODE_PRIVATE
-        )
-        val encrypted = prefs.getString(PREF_KEY_CIPHER, null)
-        val jsonText = if (!encrypted.isNullOrBlank()) {
-            decryptText(encrypted)
-        } else {
-            prefs.getString(PREF_KEY_PLAIN_FALLBACK, null)
-        } ?: return emptyList()
+        val prefs = vaultPrefs(context, scopeKey)
+        val cipherV2 = prefs.getString(PREF_KEY_CIPHER_V2, null)
+        if (!cipherV2.isNullOrBlank()) {
+            val decrypted = decryptPayloadV2(context, scopeKey, cipherV2)
+            return if (!decrypted.isNullOrBlank()) decodeJsonList(decrypted) else emptyList()
+        }
 
-        return decodeJsonList(jsonText)
+        val cipherV1 = prefs.getString(PREF_KEY_CIPHER_V1, null)
+        if (!cipherV1.isNullOrBlank()) {
+            val decryptedV1 = decryptTextV1(cipherV1)
+            if (!decryptedV1.isNullOrBlank()) {
+                val items = decodeJsonList(decryptedV1)
+                savePasswords(context, scopeKey, items)
+                return items
+            }
+        }
+
+        // Migrate any legacy plain fallback from earlier versions immediately to AES-256-GCM and scrub it.
+        val legacyPlain = prefs.getString(PREF_KEY_PLAIN_LEGACY, null)
+        if (!legacyPlain.isNullOrBlank()) {
+            val items = decodeJsonList(legacyPlain)
+            savePasswords(context, scopeKey, items)
+            prefs.edit().remove(PREF_KEY_PLAIN_LEGACY).apply()
+            return items
+        }
+
+        return emptyList()
     }
 
-    fun savePasswords(context: Context, scopeKey: String, items: List<SavedPasswordItem>) {
-        val prefs = context.applicationContext.getSharedPreferences(
-            "velto_vault_${sanitizeScope(scopeKey)}",
-            Context.MODE_PRIVATE
-        )
+    fun savePasswords(context: Context, scopeKey: String, items: List<SavedPasswordItem>): Boolean {
+        val prefs = vaultPrefs(context, scopeKey)
         val rawJson = encodeJsonList(items)
-        val encrypted = encryptText(rawJson)
-        if (encrypted != null) {
-            prefs.edit()
-                .putString(PREF_KEY_CIPHER, encrypted)
-                .remove(PREF_KEY_PLAIN_FALLBACK)
+        val encrypted = encryptPayloadV2(context, scopeKey, rawJson.toByteArray(Charsets.UTF_8))
+            ?: return false
+        prefs.edit()
+            .putString(PREF_KEY_CIPHER_V2, encrypted)
+            .putInt(PREF_KEY_ENTRY_COUNT, items.size)
+            .remove(PREF_KEY_CIPHER_V1)
+            .remove(PREF_KEY_PLAIN_LEGACY)
+            .apply()
+        return true
+    }
+
+    fun savedEntryCount(context: Context, scopeKey: String): Int {
+        val prefs = vaultPrefs(context, scopeKey)
+        return prefs.getInt(PREF_KEY_ENTRY_COUNT, 0).coerceAtLeast(0)
+    }
+
+    fun hasVaultPin(context: Context, scopeKey: String): Boolean {
+        val record = vaultPrefs(context, scopeKey).getString(PREF_KEY_PIN_RECORD, null)
+        return !record.isNullOrBlank()
+    }
+
+    fun setVaultPin(context: Context, scopeKey: String, pin: String): Boolean {
+        val clean = pin.trim()
+        if (clean.length < 4) return false
+        val pinChars = clean.toCharArray()
+        val salt = ByteArray(PIN_SALT_LEN)
+        var hash: ByteArray? = null
+        var packed: ByteArray? = null
+        return try {
+            SecureRandom().nextBytes(salt)
+            hash = derivePinHash(pinChars, salt)
+            packed = ByteArray(1 + salt.size + hash.size)
+            packed[0] = 2 // schema v2
+            System.arraycopy(salt, 0, packed, 1, salt.size)
+            System.arraycopy(hash, 0, packed, 1 + salt.size, hash.size)
+            val blobText = Base64.encodeToString(packed, Base64.NO_WRAP)
+            val encryptedRecord = encryptPayloadV2(context, "$scopeKey|pin", blobText.toByteArray(Charsets.UTF_8))
+                ?: return false
+            vaultPrefs(context, scopeKey).edit()
+                .putString(PREF_KEY_PIN_RECORD, encryptedRecord)
                 .apply()
-        } else {
-            prefs.edit().putString(PREF_KEY_PLAIN_FALLBACK, rawJson).apply()
+            true
+        } catch (_: Exception) {
+            false
+        } finally {
+            pinChars.fill('\u0000')
+            salt.fill(0)
+            hash?.fill(0)
+            packed?.fill(0)
         }
+    }
+
+    fun verifyVaultPin(context: Context, scopeKey: String, pin: String): Boolean {
+        val clean = pin.trim()
+        if (clean.isEmpty()) return false
+        val record = vaultPrefs(context, scopeKey).getString(PREF_KEY_PIN_RECORD, null)
+            ?.takeIf { it.isNotBlank() } ?: return false
+        val blobText = decryptPayloadV2(context, "$scopeKey|pin", record) ?: return false
+        val pinChars = clean.toCharArray()
+        var packed: ByteArray? = null
+        var expectedHash: ByteArray? = null
+        var actualHash: ByteArray? = null
+        return try {
+            packed = Base64.decode(blobText, Base64.NO_WRAP)
+            if (packed.size != 1 + PIN_SALT_LEN + (PIN_HASH_BITS / 8) || packed[0] != 2.toByte()) {
+                return false
+            }
+            val salt = packed.copyOfRange(1, 1 + PIN_SALT_LEN)
+            expectedHash = packed.copyOfRange(1 + PIN_SALT_LEN, packed.size)
+            actualHash = derivePinHash(pinChars, salt)
+            salt.fill(0)
+            MessageDigest.isEqual(expectedHash, actualHash)
+        } catch (_: Exception) {
+            false
+        } finally {
+            pinChars.fill('\u0000')
+            packed?.fill(0)
+            expectedHash?.fill(0)
+            actualHash?.fill(0)
+        }
+    }
+
+    fun removeVaultPin(context: Context, scopeKey: String, currentPin: String): Boolean {
+        if (!verifyVaultPin(context, scopeKey, currentPin)) return false
+        vaultPrefs(context, scopeKey).edit().remove(PREF_KEY_PIN_RECORD).apply()
+        return true
     }
 
     fun normalizeDomain(urlOrHost: String): String {
@@ -281,7 +384,18 @@ object PasswordVaultStore {
         }
     }.getOrDefault(emptyList())
 
-    private fun getOrCreateKey(): SecretKey? {
+    private fun vaultPrefs(context: Context, scopeKey: String) =
+        context.applicationContext.getSharedPreferences(
+            "velto_vault_${sanitizeScope(scopeKey)}",
+            Context.MODE_PRIVATE
+        )
+
+    private fun derivePinHash(pinChars: CharArray, salt: ByteArray): ByteArray {
+        val spec = PBEKeySpec(pinChars, salt, PIN_PBKDF2_ITERATIONS, PIN_HASH_BITS)
+        return SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
+    }
+
+    private fun getOrCreateKeystoreKey(): SecretKey? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return null
         return runCatching {
             val ks = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
@@ -301,31 +415,98 @@ object PasswordVaultStore {
         }.getOrNull()
     }
 
-    private fun encryptText(plainText: String): String? {
-        val key = getOrCreateKey() ?: return null
+    private fun getOrCreateSoftwareEnvelopeKey(context: Context, scopeKey: String): SecretKey {
+        val ksPrefs = context.applicationContext.getSharedPreferences("velto_vault_kdf_wrap", Context.MODE_PRIVATE)
+        val encodedSeed = ksPrefs.getString(PREF_KEY_FALLBACK_WRAP_SEED, null)
+        val seedBytes = if (!encodedSeed.isNullOrBlank()) {
+            Base64.decode(encodedSeed, Base64.NO_WRAP)
+        } else {
+            ByteArray(32).also { fresh ->
+                SecureRandom().nextBytes(fresh)
+                ksPrefs.edit().putString(
+                    PREF_KEY_FALLBACK_WRAP_SEED,
+                    Base64.encodeToString(fresh, Base64.NO_WRAP)
+                ).apply()
+            }
+        }
+        val seedChars = Base64.encodeToString(seedBytes, Base64.NO_WRAP).toCharArray()
+        val salt = "${context.packageName}|${sanitizeScope(scopeKey)}".toByteArray(Charsets.UTF_8)
+        return try {
+            val spec = PBEKeySpec(seedChars, salt, SOFTWARE_KDF_ITERATIONS, 256)
+            val keyBytes = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
+            SecretKeySpec(keyBytes, "AES")
+        } finally {
+            seedBytes.fill(0)
+            seedChars.fill('\u0000')
+        }
+    }
+
+    private fun encryptPayloadV2(context: Context, scopeKey: String, plainBytes: ByteArray): String? {
+        val aad = sanitizeScope(scopeKey).toByteArray(Charsets.UTF_8)
+        val keystoreKey = getOrCreateKeystoreKey()
+        if (keystoreKey != null) {
+            val k2 = runCatching {
+                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                cipher.init(Cipher.ENCRYPT_MODE, keystoreKey)
+                cipher.updateAAD(aad)
+                val iv = cipher.iv
+                val cipherBytes = cipher.doFinal(plainBytes)
+                val combined = ByteArray(iv.size + cipherBytes.size)
+                System.arraycopy(iv, 0, combined, 0, iv.size)
+                System.arraycopy(cipherBytes, 0, combined, iv.size, cipherBytes.size)
+                PREFIX_KEYSTORE_V2 + Base64.encodeToString(combined, Base64.NO_WRAP)
+            }.getOrNull()
+            if (k2 != null) return k2
+        }
+
+        // Software AES-256-GCM fallback only when AndroidKeyStore provider is unavailable (e.g., unit tests).
         return runCatching {
+            val swKey = getOrCreateSoftwareEnvelopeKey(context, scopeKey)
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.ENCRYPT_MODE, key)
-            val iv = cipher.iv
-            val cipherBytes = cipher.doFinal(plainText.toByteArray(Charsets.UTF_8))
+            val iv = ByteArray(GCM_IV_LEN).also { SecureRandom().nextBytes(it) }
+            cipher.init(Cipher.ENCRYPT_MODE, swKey, GCMParameterSpec(GCM_TAG_BITS, iv))
+            cipher.updateAAD(aad)
+            val cipherBytes = cipher.doFinal(plainBytes)
             val combined = ByteArray(iv.size + cipherBytes.size)
             System.arraycopy(iv, 0, combined, 0, iv.size)
             System.arraycopy(cipherBytes, 0, combined, iv.size, cipherBytes.size)
-            Base64.encodeToString(combined, Base64.NO_WRAP)
+            PREFIX_SOFTWARE_V2 + Base64.encodeToString(combined, Base64.NO_WRAP)
         }.getOrNull()
     }
 
-    private fun decryptText(encoded: String): String? {
-        val key = getOrCreateKey() ?: return null
+    private fun decryptPayloadV2(context: Context, scopeKey: String, payload: String): String? {
+        val aad = sanitizeScope(scopeKey).toByteArray(Charsets.UTF_8)
+        return when {
+            payload.startsWith(PREFIX_KEYSTORE_V2) -> {
+                val key = getOrCreateKeystoreKey() ?: return null
+                decryptAesGcmBytes(key, payload.removePrefix(PREFIX_KEYSTORE_V2), aad)
+            }
+            payload.startsWith(PREFIX_SOFTWARE_V2) -> {
+                val swKey = getOrCreateSoftwareEnvelopeKey(context, scopeKey)
+                decryptAesGcmBytes(swKey, payload.removePrefix(PREFIX_SOFTWARE_V2), aad)
+            }
+            else -> decryptTextV1(payload)
+        }
+    }
+
+    private fun decryptAesGcmBytes(key: SecretKey, base64Body: String, aad: ByteArray?): String? {
         return runCatching {
-            val combined = Base64.decode(encoded, Base64.NO_WRAP)
+            val combined = Base64.decode(base64Body, Base64.NO_WRAP)
             if (combined.size <= GCM_IV_LEN) return null
             val iv = combined.copyOfRange(0, GCM_IV_LEN)
             val cipherBytes = combined.copyOfRange(GCM_IV_LEN, combined.size)
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
+            if (aad != null) {
+                cipher.updateAAD(aad)
+            }
             String(cipher.doFinal(cipherBytes), Charsets.UTF_8)
         }.getOrNull()
+    }
+
+    private fun decryptTextV1(encoded: String): String? {
+        val key = getOrCreateKeystoreKey() ?: return null
+        return decryptAesGcmBytes(key, encoded, null)
     }
 
     private fun sanitizeScope(scopeKey: String): String =

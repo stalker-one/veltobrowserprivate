@@ -280,6 +280,17 @@ object WebViewPool {
         (function() {
             if (window.__veltoPwHooked) return;
             window.__veltoPwHooked = true;
+            var lastFocusNotify = 0;
+            function isLoginField(el) {
+                if (!el || el.tagName !== 'INPUT') return false;
+                var t = (el.type || '').toLowerCase();
+                if (t === 'password') return true;
+                var ac = (el.getAttribute('autocomplete') || '').toLowerCase();
+                if (ac === 'username' || ac === 'current-password' || ac === 'new-password' || ac === 'email') return true;
+                if (t === 'email') return true;
+                var hint = ((el.name || '') + ' ' + (el.id || '') + ' ' + (el.placeholder || '')).toLowerCase();
+                return hint.indexOf('user') !== -1 || hint.indexOf('email') !== -1 || hint.indexOf('login') !== -1;
+            }
             function captureFromContainer(root) {
                 try {
                     var passInput = root.querySelector('input[type="password"]');
@@ -291,6 +302,19 @@ object WebViewPool {
                     }
                 } catch (e) {}
             }
+            document.addEventListener('focusin', function(ev) {
+                try {
+                    var el = ev && ev.target;
+                    if (!isLoginField(el)) return;
+                    var now = Date.now();
+                    if (now - lastFocusNotify < 250) return;
+                    lastFocusNotify = now;
+                    var isPass = ((el.type || '').toLowerCase() === 'password');
+                    if (window.VeltoBridge && typeof window.VeltoBridge.onLoginFieldFocused === 'function') {
+                        window.VeltoBridge.onLoginFieldFocused(location.href, isPass);
+                    }
+                } catch (e) {}
+            }, true);
             document.addEventListener('submit', function(ev) {
                 if (ev && ev.target) captureFromContainer(ev.target);
             }, true);
@@ -314,7 +338,8 @@ object WebViewPool {
         onMetadataUpdate: (title: String?, isLoading: Boolean, currentUrl: String?, progress: Int) -> Unit,
         onTrackerBlocked: () -> Unit,
         onStartDownload: (url: String, fileName: String, mimeType: String) -> Unit,
-        onCredentialsCaptured: (url: String, username: String, password: String) -> Unit = { _, _, _ -> }
+        onCredentialsCaptured: (url: String, username: String, password: String) -> Unit = { _, _, _ -> },
+        onLoginFieldFocused: (url: String, isPasswordField: Boolean) -> Unit = { _, _ -> }
     ): WebView {
         val existing = pool[tabId]
         if (existing != null) {
@@ -373,6 +398,11 @@ object WebViewPool {
                                     pw
                                 )
                             }
+                        }
+
+                        @JavascriptInterface
+                        fun onLoginFieldFocused(pageUrl: String?, isPasswordField: Boolean) {
+                            onLoginFieldFocused(pageUrl.orEmpty(), isPasswordField)
                         }
                     },
                     "VeltoBridge"
@@ -607,18 +637,32 @@ object WebViewPool {
         val passJson = JSONObject.quote(password)
         val js = """
             (function() {
+                function pickVisible(selectors) {
+                    var list = document.querySelectorAll(selectors);
+                    var fallback = null;
+                    for (var i = 0; i < list.length; i++) {
+                        var el = list[i];
+                        if (el.disabled || el.readOnly) continue;
+                        if (!fallback) fallback = el;
+                        if (el.offsetParent !== null) return el;
+                    }
+                    return fallback;
+                }
                 function setNativeValue(el, val) {
-                    if (!el) return false;
-                    var setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
-                    if (setter) setter.call(el, val); else el.value = val;
+                    if (!el || !val) return false;
+                    try { el.focus(); } catch (e) {}
+                    var desc = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value');
+                    if (desc && desc.set) desc.set.call(el, val); else el.value = val;
                     el.dispatchEvent(new Event('input', { bubbles: true }));
                     el.dispatchEvent(new Event('change', { bubbles: true }));
+                    el.dispatchEvent(new Event('blur', { bubbles: true }));
                     return true;
                 }
-                var u = document.querySelector('input[type="email"], input[autocomplete="username"], input[name*="user" i], input[name*="email" i], input[name*="login" i], input[type="text"]');
-                var p = document.querySelector('input[type="password"]');
-                setNativeValue(u, $userJson);
-                setNativeValue(p, $passJson);
+                var u = pickVisible('input[autocomplete="username"], input[type="email"], input[name*="user" i], input[name*="email" i], input[name*="login" i], input[id*="user" i], input[id*="email" i], input[type="text"]');
+                var p = pickVisible('input[type="password"]');
+                var filledUser = setNativeValue(u, $userJson);
+                var filledPass = setNativeValue(p, $passJson);
+                return filledUser || filledPass;
             })();
         """.trimIndent()
         wv.evaluateJavascript(js, null)

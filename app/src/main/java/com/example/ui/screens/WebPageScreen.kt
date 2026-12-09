@@ -29,7 +29,11 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -38,6 +42,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -57,6 +62,9 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -83,12 +91,16 @@ fun WebPageScreen(
     onFindStep: (Boolean) -> Unit,
     onCloseFindInPage: () -> Unit,
     matchingPasswords: List<SavedPasswordItem>,
+    isVaultLocked: Boolean = false,
+    isLoginFieldFocused: Boolean = false,
     pendingPasswordSavePrompt: PendingPasswordSavePrompt?,
     onSaveWebBundle: (Bundle) -> Unit,
     onMetadataUpdate: (title: String?, isLoading: Boolean, currentUrl: String?, progress: Int) -> Unit,
     onTrackerBlocked: () -> Unit,
     onStartDownload: (url: String, fileName: String, mimeType: String) -> Unit,
     onCredentialsCaptured: (url: String, username: String, password: String) -> Unit,
+    onLoginFieldFocused: (url: String, isPasswordField: Boolean) -> Unit = { _, _ -> },
+    onUnlockVaultPin: (String) -> Boolean = { false },
     onAutofillCredentials: (SavedPasswordItem) -> Unit,
     onConfirmSavePassword: () -> Unit,
     onDismissSavePassword: () -> Unit,
@@ -99,8 +111,13 @@ fun WebPageScreen(
     val latestTrackerCallback by rememberUpdatedState(onTrackerBlocked)
     val latestDownloadCallback by rememberUpdatedState(onStartDownload)
     val latestCredentialsCallback by rememberUpdatedState(onCredentialsCaptured)
+    val latestLoginFocusCallback by rememberUpdatedState(onLoginFieldFocused)
     val latestSaveBundle by rememberUpdatedState(onSaveWebBundle)
     var showAutofillMenu by remember { mutableStateOf(false) }
+    var showUnlockDialog by remember { mutableStateOf(false) }
+    var unlockPinInput by remember { mutableStateOf("") }
+    var unlockError by remember { mutableStateOf<String?>(null) }
+    var showPinChars by remember { mutableStateOf(false) }
 
     DisposableEffect(tabId) {
         onDispose {
@@ -158,6 +175,9 @@ fun WebPageScreen(
                                 },
                                 onCredentialsCaptured = { pageUrl, username, password ->
                                     latestCredentialsCallback(pageUrl, username, password)
+                                },
+                                onLoginFieldFocused = { pageUrl, isPass ->
+                                    latestLoginFocusCallback(pageUrl, isPass)
                                 }
                             )
                             (webView.parent as? ViewGroup)?.removeView(webView)
@@ -189,7 +209,38 @@ fun WebPageScreen(
             }
         }
 
-        if (!isIncognito && matchingPasswords.isNotEmpty()) {
+        if (!isIncognito && isVaultLocked && isLoginFieldFocused) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(16.dp)
+            ) {
+                SmallFloatingActionButton(
+                    onClick = {
+                        unlockPinInput = ""
+                        unlockError = null
+                        showUnlockDialog = true
+                    },
+                    containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                    modifier = Modifier.testTag("web_unlock_vault_fab")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 12.dp)
+                    ) {
+                        Icon(Icons.Filled.Lock, contentDescription = "Unlock Encrypted Vault", modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "Unlock Vault",
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        } else if (!isIncognito && !isVaultLocked && matchingPasswords.isNotEmpty()) {
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
@@ -203,8 +254,16 @@ fun WebPageScreen(
                             showAutofillMenu = true
                         }
                     },
-                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    containerColor = if (isLoginFieldFocused) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.secondaryContainer
+                    },
+                    contentColor = if (isLoginFieldFocused) {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSecondaryContainer
+                    },
                     modifier = Modifier.testTag("web_autofill_fab")
                 ) {
                     Row(
@@ -253,6 +312,74 @@ fun WebPageScreen(
                 .align(Alignment.BottomEnd)
                 .padding(16.dp)
                 .testTag("web_ai_summarize_fab")
+        )
+    }
+
+    if (showUnlockDialog) {
+        AlertDialog(
+            onDismissRequest = { showUnlockDialog = false },
+            title = { Text("Unlock Password Vault") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Enter your Master Vault PIN to decrypt and autofill saved logins.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = unlockPinInput,
+                        onValueChange = {
+                            unlockPinInput = it
+                            unlockError = null
+                        },
+                        label = { Text("Master PIN") },
+                        singleLine = true,
+                        isError = unlockError != null,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+                        visualTransformation = if (showPinChars) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { showPinChars = !showPinChars }) {
+                                Icon(
+                                    if (showPinChars) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                    contentDescription = "Toggle PIN visibility"
+                                )
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("web_unlock_pin_input")
+                    )
+                    if (unlockError != null) {
+                        Text(
+                            text = unlockError!!,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (onUnlockVaultPin(unlockPinInput)) {
+                            showUnlockDialog = false
+                            unlockPinInput = ""
+                            unlockError = null
+                        } else {
+                            unlockError = "Incorrect Vault PIN"
+                        }
+                    },
+                    enabled = unlockPinInput.isNotBlank(),
+                    modifier = Modifier.testTag("web_unlock_pin_confirm")
+                ) {
+                    Text("Unlock")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showUnlockDialog = false }) {
+                    Text("Cancel")
+                }
+            }
         )
     }
 }
@@ -361,7 +488,11 @@ private fun SavePasswordPromptBanner(
             )
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Save password for ${prompt.domain}?",
+                    text = if (prompt.isUpdate) {
+                        "Update password for ${prompt.domain}?"
+                    } else {
+                        "Save password for ${prompt.domain}?"
+                    },
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
@@ -384,7 +515,7 @@ private fun SavePasswordPromptBanner(
                 onClick = onSave,
                 modifier = Modifier.testTag("confirm_save_password_button")
             ) {
-                Text("Save")
+                Text(if (prompt.isUpdate) "Update" else "Save")
             }
         }
     }

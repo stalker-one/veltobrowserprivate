@@ -18,7 +18,7 @@ public sealed class MainBrowserForm : Form
     private sealed class BrowserTabSession : IDisposable
     {
         public string TabId { get; } = "tab_" + Guid.NewGuid().ToString("N")[..8];
-        public WebView2 WebView { get; } = new() { Dock = DockStyle.Fill, Visible = false };
+        public WebView2 WebView { get; }
         public bool IsIncognito { get; }
         public string CurrentUrl { get; set; } = "velto://start";
         public string PageTitle { get; set; } = "New Tab";
@@ -28,10 +28,19 @@ public sealed class MainBrowserForm : Form
         public Stack<string> BackHistory { get; } = new();
         public Stack<string> ForwardHistory { get; } = new();
 
-        public BrowserTabSession(bool isIncognito)
+        public BrowserTabSession(bool isIncognito, WebView2? prewarmed = null)
         {
             IsIncognito = isIncognito;
             PageTitle = isIncognito ? "Velto Incognito" : "New Tab";
+            if (prewarmed != null)
+            {
+                WebView = prewarmed;
+                Initialized = true;
+            }
+            else
+            {
+                WebView = new WebView2 { Dock = DockStyle.Fill, Visible = false };
+            }
         }
 
         public void Dispose()
@@ -59,9 +68,15 @@ public sealed class MainBrowserForm : Form
     private readonly Stack<ClosedTabRecord> _closedTabs = new();
     private readonly ToolTip _toolTip = new() { InitialDelay = 350, AutoPopDelay = 4000 };
 
+    public bool IsIncognitoWindow { get; }
+
     private BrowserTabSession? _activeTab;
     private CoreWebView2Environment? _sharedEnv;
     private Task<CoreWebView2Environment>? _envPrewarmTask;
+    private WebView2? _warmSpareWebView;
+    private bool _warmSpareReady;
+    private bool _prewarmingSpare;
+    private long _lastShieldSyncMs;
     private VeltoThemePalette _palette;
 
     private NetworkDiagnosticsInfo _diagnostics = VeltoSpeedTestService.GetLocalDiagnostics();
@@ -75,39 +90,42 @@ public sealed class MainBrowserForm : Form
     private CancellationTokenSource? _updateDownloadCts;
 
     // Top chrome controls
-    private readonly BufferedContainerPanel _tabStripRow = new() { Dock = DockStyle.Top, Height = 44 };
+    private readonly BufferedContainerPanel _tabStripRow = new() { Dock = DockStyle.Top, Height = 42 };
     private readonly VeltoChromeTabStrip _tabStrip = new() { Dock = DockStyle.Fill };
-    private readonly FlowLayoutPanel _tabRightActions = new() { Dock = DockStyle.Right, Width = 118, Padding = new Padding(4, 7, 10, 5), WrapContents = false };
+    private readonly FlowLayoutPanel _tabRightActions = new() { Dock = DockStyle.Right, Width = 116, Padding = new Padding(4, 6, 10, 4), WrapContents = false };
     private readonly VeltoIconButton _incognitoQuickBtn = new() { IconKind = VeltoIconKind.Incognito, Size = new Size(32, 30), IconSize = 16 };
     private readonly VeltoIconButton _paletteQuickBtn = new() { IconKind = VeltoIconKind.Palette, Size = new Size(32, 30), IconSize = 16 };
     private readonly VeltoIconButton _themeQuickBtn = new() { IconKind = VeltoIconKind.Moon, Size = new Size(32, 30), IconSize = 16 };
 
     private readonly System.Windows.Forms.Timer _telemetryTimer = new() { Interval = 2500 };
 
-    private readonly BufferedContainerPanel _toolbarRow = new() { Dock = DockStyle.Top, Height = 50, Padding = new Padding(12, 7, 12, 7) };
+    // 56px outer height - 18px top/bottom padding = 38px inner track (prevents any bottom rounding clip!)
+    private readonly BufferedContainerPanel _toolbarRow = new() { Dock = DockStyle.Top, Height = 56, Padding = new Padding(12, 9, 12, 9) };
     private readonly VeltoLoadingBar _loadingBar = new();
-    private readonly BufferedContainerPanel _omniboxPill = new() { Dock = DockStyle.Fill, Margin = new Padding(8, 0, 10, 0), Padding = new Padding(12, 4, 8, 4) };
+    private readonly BufferedContainerPanel _omniboxPill = new() { Dock = DockStyle.Fill, Margin = new Padding(8, 1, 10, 1), Padding = new Padding(9, 3, 9, 3) };
     private readonly TextBox _omnibox = new() { BorderStyle = BorderStyle.None, Dock = DockStyle.Fill, Font = new Font("Segoe UI", 10f) };
+    private readonly Panel _omniboxDivider = new() { Width = 1, Height = 16, Margin = new Padding(2, 7, 4, 7) };
 
-    private readonly VeltoIconButton _backBtn = new() { IconKind = VeltoIconKind.Back, Size = new Size(34, 34), IconSize = 16 };
-    private readonly VeltoIconButton _fwdBtn = new() { IconKind = VeltoIconKind.Forward, Size = new Size(34, 34), IconSize = 16 };
-    private readonly VeltoIconButton _reloadBtn = new() { IconKind = VeltoIconKind.Reload, Size = new Size(34, 34), IconSize = 16 };
-    private readonly VeltoIconButton _homeBtn = new() { IconKind = VeltoIconKind.Home, Size = new Size(34, 34), IconSize = 16 };
-    private readonly VeltoIconButton _securityBtn = new() { IconKind = VeltoIconKind.Lock, Size = new Size(26, 26), IconSize = 15 };
-    private readonly VeltoIconButton _shieldBtn = new() { IconKind = VeltoIconKind.Shield, PillText = "0", Size = new Size(52, 24), IconSize = 14 };
-    private readonly VeltoIconButton _autofillBtn = new() { IconKind = VeltoIconKind.Key, PillText = "Fill", Size = new Size(58, 24), IconSize = 13, Visible = false };
-    private readonly VeltoIconButton _bookmarkBtn = new() { IconKind = VeltoIconKind.Star, Size = new Size(28, 26), IconSize = 15 };
+    private readonly VeltoIconButton _backBtn = new() { IconKind = VeltoIconKind.Back, Size = new Size(34, 34), IconSize = 16, Margin = new Padding(2, 2, 2, 2) };
+    private readonly VeltoIconButton _fwdBtn = new() { IconKind = VeltoIconKind.Forward, Size = new Size(34, 34), IconSize = 16, Margin = new Padding(2, 2, 2, 2) };
+    private readonly VeltoIconButton _reloadBtn = new() { IconKind = VeltoIconKind.Reload, Size = new Size(34, 34), IconSize = 16, Margin = new Padding(2, 2, 2, 2) };
+    private readonly VeltoIconButton _homeBtn = new() { IconKind = VeltoIconKind.Home, Size = new Size(34, 34), IconSize = 16, Margin = new Padding(2, 2, 2, 2) };
+    private readonly VeltoIconButton _securityBtn = new() { IconKind = VeltoIconKind.Lock, Size = new Size(28, 28), IconSize = 15, Margin = new Padding(1, 1, 2, 1) };
+    private readonly VeltoIconButton _shieldBtn = new() { IconKind = VeltoIconKind.Shield, PillText = "0", Size = new Size(52, 26), IconSize = 13, Margin = new Padding(1, 2, 4, 2) };
+    private readonly VeltoIconButton _autofillBtn = new() { IconKind = VeltoIconKind.Key, PillText = "Fill", Size = new Size(62, 26), IconSize = 13, Visible = false, Margin = new Padding(4, 2, 4, 2) };
+    private readonly VeltoIconButton _bookmarkBtn = new() { IconKind = VeltoIconKind.Star, Size = new Size(28, 28), IconSize = 15, Margin = new Padding(2, 1, 1, 1) };
 
-    private readonly VeltoIconButton _passwordsBtn = new() { IconKind = VeltoIconKind.Key, Size = new Size(34, 34), IconSize = 16 };
-    private readonly VeltoIconButton _downloadsBtn = new() { IconKind = VeltoIconKind.Download, Size = new Size(34, 34), IconSize = 16 };
-    private readonly VeltoIconButton _extBtn = new() { IconKind = VeltoIconKind.Extension, Size = new Size(34, 34), IconSize = 16 };
-    private readonly VeltoIconButton _speedTestBtn = new() { IconKind = VeltoIconKind.SpeedTest, Size = new Size(34, 34), IconSize = 16 };
-    private readonly VeltoIconButton _menuBtn = new() { IconKind = VeltoIconKind.MoreDots, Size = new Size(34, 34), IconSize = 16 };
+    private readonly VeltoIconButton _passwordsBtn = new() { IconKind = VeltoIconKind.Key, Size = new Size(34, 34), IconSize = 16, Margin = new Padding(2, 2, 2, 2) };
+    private readonly VeltoIconButton _downloadsBtn = new() { IconKind = VeltoIconKind.Download, Size = new Size(34, 34), IconSize = 16, Margin = new Padding(2, 2, 2, 2) };
+    private readonly VeltoIconButton _extBtn = new() { IconKind = VeltoIconKind.Extension, Size = new Size(34, 34), IconSize = 16, Margin = new Padding(2, 2, 2, 2) };
+    private readonly VeltoIconButton _speedTestBtn = new() { IconKind = VeltoIconKind.SpeedTest, Size = new Size(34, 34), IconSize = 16, Margin = new Padding(2, 2, 2, 2) };
+    private readonly VeltoIconButton _menuBtn = new() { IconKind = VeltoIconKind.MoreDots, Size = new Size(34, 34), IconSize = 16, Margin = new Padding(2, 2, 2, 2) };
 
     private readonly FlowLayoutPanel _bookmarksBar = new() { Dock = DockStyle.Top, Height = 34, Padding = new Padding(14, 4, 14, 4), AutoScroll = false, WrapContents = false };
     private readonly BufferedContainerPanel _findBar = new() { Dock = DockStyle.Top, Height = 40, Visible = false, Padding = new Padding(12, 5, 12, 5) };
     private readonly BufferedContainerPanel _savePasswordBar = new() { Dock = DockStyle.Top, Height = 42, Visible = false, Padding = new Padding(12, 6, 12, 6) };
     private readonly BufferedContainerPanel _contentHost = new() { Dock = DockStyle.Fill };
+    private readonly VeltoStatusBubble _statusBubble = new();
 
     private readonly TextBox _findTxt = new() { Width = 240, PlaceholderText = "Find in page..." };
     private readonly Label _savePwPromptLbl = new() { AutoSize = true, Font = new Font("Segoe UI", 9.5f, FontStyle.Bold) };
@@ -115,23 +133,24 @@ public sealed class MainBrowserForm : Form
     private readonly Button _savePwNoBtn = new() { Text = "Not Now", AutoSize = true };
     private (string Url, string Domain, string User, string Pass)? _pendingPassword;
 
-    public MainBrowserForm(string? initialUrl = null)
+    public MainBrowserForm(string? initialUrl = null, bool isIncognitoWindow = false)
     {
+        IsIncognitoWindow = isIncognitoWindow;
         _settings = VeltoStorage.LoadSettings();
         _bookmarks = VeltoStorage.LoadBookmarks();
         _history = VeltoStorage.LoadHistory();
         _downloads = VeltoStorage.LoadDownloads();
         _extensions = VeltoStorage.LoadExtensions();
         _passwords = PasswordVaultManager.LoadPasswords();
-        _palette = VeltoThemePalette.For(_settings.DarkMode, false, _settings.ThemeId, _settings.AccentPreset);
+        _palette = VeltoThemePalette.For(_settings.DarkMode, isIncognitoWindow, _settings.ThemeId, _settings.AccentPreset);
 
-        // Pre-warm WebView2 environment before form finishes showing for faster launch
+        // Pre-warm WebView2 environment with GPU/QUIC acceleration flags
         _envPrewarmTask = EnsureEnvironmentCoreAsync();
 
         AutoScaleMode = AutoScaleMode.Dpi;
         DoubleBuffered = true;
         Font = new Font("Segoe UI", 9.5f);
-        Text = "Velto-Browser";
+        Text = isIncognitoWindow ? "Velto-Browser (Incognito)" : "Velto-Browser";
         Icon = VeltoThemePalette.LoadAppIcon();
         Size = new Size(1340, 860);
         MinimumSize = new Size(640, 480);
@@ -153,12 +172,16 @@ public sealed class MainBrowserForm : Form
             _telemetryTimer.Dispose();
             _speedTestCts?.Cancel();
             _updateDownloadCts?.Cancel();
+            _warmSpareWebView?.Dispose();
+            _warmSpareWebView = null;
         };
         Shown += async (_, _) =>
         {
             VeltoThemePalette.ApplyWindowTitleBarTheme(this, _palette.IsDark);
             UpdateResponsiveToolbarVisibility();
-            await CreateTabAsync(initialUrl ?? "velto://start");
+            string startUrl = initialUrl ?? (IsIncognitoWindow ? "velto://incognito" : "velto://start");
+            await CreateTabAsync(startUrl, incognito: IsIncognitoWindow);
+            _ = PrewarmSpareWebViewAsync();
             _ = RunStartupUpdateCheckAsync();
         };
     }
@@ -172,7 +195,7 @@ public sealed class MainBrowserForm : Form
         _tabStripRow.Controls.Add(_tabStrip);
         _tabStripRow.Controls.Add(_tabRightActions);
 
-        _toolTip.SetToolTip(_incognitoQuickBtn, "New Incognito Tab (Ctrl+Shift+N)");
+        _toolTip.SetToolTip(_incognitoQuickBtn, "New Incognito Window (Ctrl+Shift+N)");
         _toolTip.SetToolTip(_paletteQuickBtn, "Theme Studio & Upload PC Wallpaper");
         _toolTip.SetToolTip(_themeQuickBtn, "Toggle Light / Dark Theme");
         _toolTip.SetToolTip(_backBtn, "Back");
@@ -188,11 +211,11 @@ public sealed class MainBrowserForm : Form
         _toolTip.SetToolTip(_speedTestBtn, "Network Speed Test");
         _toolTip.SetToolTip(_menuBtn, "Customize and Control Velto-Browser");
 
-        // 2. Omnibox Pill
+        // 2. Omnibox Pill (symmetric all-around capsule, zero bottom clipping)
         var omniboxLayout = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
-            ColumnCount = 5,
+            ColumnCount = 6,
             RowCount = 1,
             Margin = Padding.Empty,
             Padding = Padding.Empty,
@@ -200,41 +223,41 @@ public sealed class MainBrowserForm : Form
         };
         omniboxLayout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         omniboxLayout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        omniboxLayout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         omniboxLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
         omniboxLayout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         omniboxLayout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
 
-        var textHost = new Panel { Dock = DockStyle.Fill, Padding = new Padding(6, 5, 6, 0), BackColor = Color.Transparent };
+        var textHost = new Panel { Dock = DockStyle.Fill, Padding = new Padding(4, 5, 6, 0), BackColor = Color.Transparent };
         textHost.Controls.Add(_omnibox);
-
-        _securityBtn.Margin = new Padding(0, 2, 4, 0);
-        _shieldBtn.Margin = new Padding(0, 2, 4, 0);
-        _autofillBtn.Margin = new Padding(4, 2, 4, 0);
-        _bookmarkBtn.Margin = new Padding(2, 1, 0, 0);
 
         omniboxLayout.Controls.Add(_securityBtn, 0, 0);
         omniboxLayout.Controls.Add(_shieldBtn, 1, 0);
-        omniboxLayout.Controls.Add(textHost, 2, 0);
-        omniboxLayout.Controls.Add(_autofillBtn, 3, 0);
-        omniboxLayout.Controls.Add(_bookmarkBtn, 4, 0);
+        omniboxLayout.Controls.Add(_omniboxDivider, 2, 0);
+        omniboxLayout.Controls.Add(textHost, 3, 0);
+        omniboxLayout.Controls.Add(_autofillBtn, 4, 0);
+        omniboxLayout.Controls.Add(_bookmarkBtn, 5, 0);
         _omniboxPill.Controls.Add(omniboxLayout);
 
+        _omniboxPill.Resize += (_, _) => _omniboxPill.Invalidate();
         _omniboxPill.Paint += (_, e) =>
         {
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            var outer = new RectangleF(0.5f, 0.5f, _omniboxPill.Width - 2f, _omniboxPill.Height - 2f);
             bool focused = _omnibox.Focused;
+            var outer = new RectangleF(1f, 1f, _omniboxPill.Width - 2.5f, _omniboxPill.Height - 2.5f);
+            float radius = outer.Height / 2f;
+
+            using var path = VeltoGeometry.RoundedRect(outer, radius);
+            using var bgBrush = new SolidBrush(focused ? _palette.OmniboxFocusBg : _palette.OmniboxBg);
+            using var borderPen = new Pen(focused ? _palette.Accent : _palette.Border, focused ? 1.5f : 1.0f);
+            e.Graphics.FillPath(bgBrush, path);
             if (focused)
             {
-                using var glowPath = VeltoGeometry.RoundedRect(outer, outer.Height / 2f);
-                using var glowPen = new Pen(Color.FromArgb(65, _palette.Accent), 3f);
-                e.Graphics.DrawPath(glowPen, glowPath);
+                var haloRect = new RectangleF(0.25f, 0.25f, _omniboxPill.Width - 1.0f, _omniboxPill.Height - 1.0f);
+                using var haloPath = VeltoGeometry.RoundedRect(haloRect, haloRect.Height / 2f);
+                using var haloPen = new Pen(Color.FromArgb(48, _palette.Accent), 2f);
+                e.Graphics.DrawPath(haloPen, haloPath);
             }
-            var r = new RectangleF(1f, 1f, _omniboxPill.Width - 3f, _omniboxPill.Height - 3f);
-            using var path = VeltoGeometry.RoundedRect(r, r.Height / 2f);
-            using var bgBrush = new SolidBrush(focused ? _palette.OmniboxFocusBg : _palette.OmniboxBg);
-            using var borderPen = new Pen(focused ? _palette.Accent : _palette.Border, focused ? 1.5f : 1f);
-            e.Graphics.FillPath(bgBrush, path);
             e.Graphics.DrawPath(borderPen, path);
         };
         _omnibox.GotFocus += (_, _) =>
@@ -256,6 +279,7 @@ public sealed class MainBrowserForm : Form
             ColumnCount = 10,
             RowCount = 1,
             Margin = Padding.Empty,
+            Padding = Padding.Empty,
             BackColor = Color.Transparent
         };
         navRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
@@ -314,7 +338,11 @@ public sealed class MainBrowserForm : Form
         _savePwYesBtn.Click += (_, _) => ConfirmSavePendingPassword();
         _savePwNoBtn.Click += (_, _) => { _pendingPassword = null; _savePasswordBar.Visible = false; };
 
-        // 6. Dock Stacking Order (Last added docks closest to top edge)
+        // 6. Content host bottom-left Chrome-style loading/link status pill
+        _contentHost.Controls.Add(_statusBubble);
+        _contentHost.Resize += (_, _) => PositionStatusBubble();
+
+        // 7. Dock Stacking Order (Last added docks closest to top edge)
         Controls.Add(_contentHost);
         Controls.Add(_savePasswordBar);
         Controls.Add(_findBar);
@@ -323,11 +351,11 @@ public sealed class MainBrowserForm : Form
         Controls.Add(_toolbarRow);
         Controls.Add(_tabStripRow);
 
-        // 7. Wire Actions (all internal features render smoothly inside tabs!)
+        // 8. Wire Actions (all internal features render smoothly inside tabs!)
         _tabStrip.TabSelected += SelectTab;
         _tabStrip.TabCloseRequested += CloseTabById;
-        _tabStrip.NewTabRequested += async () => await CreateTabAsync("velto://start");
-        _incognitoQuickBtn.Click += async (_, _) => await CreateTabAsync("velto://incognito", incognito: true);
+        _tabStrip.NewTabRequested += async () => await CreateTabAsync(IsIncognitoWindow ? "velto://incognito" : "velto://start", incognito: IsIncognitoWindow);
+        _incognitoQuickBtn.Click += (_, _) => Program.LaunchWindow("velto://incognito", isIncognito: true);
         _paletteQuickBtn.Click += async (_, _) => await OpenThemeStudioAsync();
         _themeQuickBtn.Click += (_, _) => ToggleDarkMode();
 
@@ -416,6 +444,21 @@ public sealed class MainBrowserForm : Form
         _tabStrip.SetTabs(visuals, _activeTab?.TabId);
     }
 
+    private void PositionStatusBubble()
+    {
+        if (_contentHost.IsDisposed || _statusBubble.IsDisposed) return;
+        _statusBubble.Location = new Point(10, Math.Max(4, _contentHost.ClientSize.Height - _statusBubble.Height - 8));
+        _statusBubble.BringToFront();
+    }
+
+    private void UpdateBottomStatusPill(string? text, bool isLoading)
+    {
+        if (IsDisposed || _contentHost.IsDisposed) return;
+        _statusBubble.Palette = _palette;
+        _statusBubble.UpdateStatus(text, isLoading, _contentHost.ClientSize.Width);
+        PositionStatusBubble();
+    }
+
     private void SelectTab(string tabId)
     {
         var target = _tabs.FirstOrDefault(t => t.TabId == tabId);
@@ -426,9 +469,23 @@ public sealed class MainBrowserForm : Form
             tab.WebView.Visible = ReferenceEquals(tab, target);
         }
         target.WebView.BringToFront();
+        _statusBubble.BringToFront();
+
+        // Ensure clicking + or switching tabs blurs the omnibox so previous tab URL never stays stuck
+        if (_omnibox.Focused)
+        {
+            if (target.Initialized && target.WebView.CanFocus) target.WebView.Focus();
+            else _contentHost.Focus();
+        }
+
         ApplyThemePalette();
         RefreshTabStrip();
-        SyncToolbarFromActiveTab();
+        SyncToolbarFromActiveTab(forceOmniboxSync: true);
+
+        string? hoverText = target.Initialized && !target.CurrentUrl.StartsWith("velto://", StringComparison.OrdinalIgnoreCase)
+            ? target.WebView.CoreWebView2?.StatusBarText
+            : null;
+        UpdateBottomStatusPill(hoverText, target.IsLoading);
     }
 
     private async Task<CoreWebView2Environment> EnsureEnvironmentCoreAsync()
@@ -436,10 +493,20 @@ public sealed class MainBrowserForm : Form
         if (_sharedEnv != null) return _sharedEnv;
         string userDataFolder = Path.Combine(VeltoStorage.AppDataDirectory, "WebView2Profile");
         var envOpts = new CoreWebView2EnvironmentOptions();
+        var args = new List<string>
+        {
+            "--enable-gpu-rasterization",
+            "--enable-zero-copy",
+            "--enable-quic",
+            "--enable-parallel-downloading",
+            "--disable-background-timer-throttling",
+            "--disable-renderer-backgrounding"
+        };
         if (!string.IsNullOrWhiteSpace(_settings.CustomProxyAddress))
         {
-            envOpts.AdditionalBrowserArguments = $"--proxy-server={_settings.CustomProxyAddress}";
+            args.Add($"--proxy-server={_settings.CustomProxyAddress}");
         }
+        envOpts.AdditionalBrowserArguments = string.Join(" ", args);
         _sharedEnv = await CoreWebView2Environment.CreateAsync(null, userDataFolder, envOpts);
         return _sharedEnv;
     }
@@ -448,6 +515,43 @@ public sealed class MainBrowserForm : Form
     {
         _envPrewarmTask ??= EnsureEnvironmentCoreAsync();
         return _envPrewarmTask;
+    }
+
+    private async Task PrewarmSpareWebViewAsync()
+    {
+        if (IsDisposed || _prewarmingSpare || (_warmSpareReady && _warmSpareWebView != null && !_warmSpareWebView.IsDisposed)) return;
+        _prewarmingSpare = true;
+        try
+        {
+            var env = await EnsureEnvironmentAsync();
+            if (IsDisposed) return;
+
+            var spare = new WebView2
+            {
+                Dock = DockStyle.Fill,
+                Visible = false,
+                DefaultBackgroundColor = _palette.WindowBg
+            };
+            _contentHost.Controls.Add(spare);
+            var ctrlOpts = env.CreateCoreWebView2ControllerOptions();
+            ctrlOpts.IsInPrivateModeEnabled = IsIncognitoWindow;
+            await spare.EnsureCoreWebView2Async(env, ctrlOpts);
+            if (IsDisposed)
+            {
+                spare.Dispose();
+                return;
+            }
+            _warmSpareWebView = spare;
+            _warmSpareReady = true;
+        }
+        catch
+        {
+            _warmSpareReady = false;
+        }
+        finally
+        {
+            _prewarmingSpare = false;
+        }
     }
 
     private async Task OpenOrFocusInternalTabAsync(string veltoUrl)
@@ -469,25 +573,47 @@ public sealed class MainBrowserForm : Form
             await NavigateTabAsync(_activeTab, veltoUrl);
             return;
         }
-        await CreateTabAsync(veltoUrl);
+        await CreateTabAsync(veltoUrl, incognito: IsIncognitoWindow);
     }
 
     private async Task CreateTabAsync(string initialUrl, bool incognito = false)
     {
-        var env = await EnsureEnvironmentAsync();
-        var tab = new BrowserTabSession(incognito);
-        _tabs.Add(tab);
-        _contentHost.Controls.Add(tab.WebView);
-        SelectTab(tab.TabId);
+        BrowserTabSession tab;
+        if (incognito == IsIncognitoWindow &&
+            _warmSpareReady &&
+            _warmSpareWebView != null &&
+            !_warmSpareWebView.IsDisposed &&
+            _warmSpareWebView.CoreWebView2 != null)
+        {
+            var spare = _warmSpareWebView;
+            _warmSpareWebView = null;
+            _warmSpareReady = false;
+            spare.DefaultBackgroundColor = _palette.WindowBg;
+            tab = new BrowserTabSession(incognito, spare);
+            _tabs.Add(tab);
+            SelectTab(tab.TabId);
+        }
+        else
+        {
+            var env = await EnsureEnvironmentAsync();
+            tab = new BrowserTabSession(incognito);
+            tab.WebView.DefaultBackgroundColor = _palette.WindowBg;
+            _tabs.Add(tab);
+            _contentHost.Controls.Add(tab.WebView);
+            SelectTab(tab.TabId);
 
-        var ctrlOpts = env.CreateCoreWebView2ControllerOptions();
-        ctrlOpts.IsInPrivateModeEnabled = incognito;
-        await tab.WebView.EnsureCoreWebView2Async(env, ctrlOpts);
-        tab.Initialized = true;
+            var ctrlOpts = env.CreateCoreWebView2ControllerOptions();
+            ctrlOpts.IsInPrivateModeEnabled = incognito;
+            await tab.WebView.EnsureCoreWebView2Async(env, ctrlOpts);
+            tab.Initialized = true;
+        }
+
+        // Prepare next warm spare tab in background for instant future "+" clicks
+        _ = PrewarmSpareWebViewAsync();
 
         var core = tab.WebView.CoreWebView2;
         core.Settings.AreDevToolsEnabled = true;
-        core.Settings.IsStatusBarEnabled = true;
+        core.Settings.IsStatusBarEnabled = false;
         tab.WebView.ZoomFactor = _settings.ZoomPercent / 100.0;
 
         core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All);
@@ -497,8 +623,11 @@ public sealed class MainBrowserForm : Form
             {
                 e.Response = core.Environment.CreateWebResourceResponse(Stream.Null, 200, "OK", "Content-Type: text/plain");
                 tab.TrackersBlocked++;
-                if (ReferenceEquals(_activeTab, tab))
+                long nowMs = Environment.TickCount64;
+                long prevMs = Interlocked.Read(ref _lastShieldSyncMs);
+                if (ReferenceEquals(_activeTab, tab) && nowMs - prevMs >= 120 && !IsDisposed)
                 {
+                    Interlocked.Exchange(ref _lastShieldSyncMs, nowMs);
                     BeginInvoke(() =>
                     {
                         _shieldBtn.PillText = tab.TrackersBlocked.ToString();
@@ -508,10 +637,17 @@ public sealed class MainBrowserForm : Form
             }
         };
 
+        core.StatusBarTextChanged += (_, _) =>
+        {
+            if (!ReferenceEquals(_activeTab, tab) || IsDisposed) return;
+            string status = core.StatusBarText;
+            BeginInvoke(() => UpdateBottomStatusPill(status, tab.IsLoading));
+        };
+
         core.NewWindowRequested += async (_, e) =>
         {
             e.Handled = true;
-            await CreateTabAsync(e.Uri, incognito);
+            await CreateTabAsync(e.Uri, tab.IsIncognito);
         };
 
         core.DownloadStarting += (_, e) =>
@@ -551,8 +687,9 @@ public sealed class MainBrowserForm : Form
                 tab.IsLoading = true;
                 if (ReferenceEquals(_activeTab, tab))
                 {
-                    _omnibox.Text = e.Uri;
-                    SyncToolbarFromActiveTab();
+                    SyncToolbarFromActiveTab(forceOmniboxSync: true);
+                    string host = PasswordVaultManager.NormalizeDomain(e.Uri);
+                    UpdateBottomStatusPill(string.IsNullOrEmpty(host) ? "Loading..." : $"Connecting to {host}...", true);
                 }
             }
         };
@@ -592,7 +729,11 @@ public sealed class MainBrowserForm : Form
             }
 
             RefreshTabStrip();
-            SyncToolbarFromActiveTab();
+            if (ReferenceEquals(_activeTab, tab))
+            {
+                SyncToolbarFromActiveTab();
+                UpdateBottomStatusPill(isInternal ? null : core.StatusBarText, false);
+            }
         };
 
         core.WebMessageReceived += async (_, e) =>
@@ -623,6 +764,45 @@ public sealed class MainBrowserForm : Form
                 string pass = GetStr(root, "password");
                 string url = GetStr(root, "url", tab.CurrentUrl);
                 HandleCapturedLogin(url, user, pass);
+                break;
+            }
+            case "velto_pw_focus" when !tab.IsIncognito:
+            {
+                string url = GetStr(root, "url", tab.CurrentUrl);
+                string domain = PasswordVaultManager.NormalizeDomain(url);
+                if (!string.IsNullOrEmpty(domain) && tab.WebView.CoreWebView2 != null)
+                {
+                    if (!PasswordVaultManager.IsUnlocked)
+                    {
+                        await tab.WebView.CoreWebView2.ExecuteScriptAsync(
+                            PasswordVaultManager.BuildInlineAutofillBannerScript(domain, new List<SavedPasswordEntry>(), vaultLocked: true));
+                    }
+                    else
+                    {
+                        var matches = PasswordVaultManager.FindMatchingCredentials(_passwords, url);
+                        if (matches.Count > 0)
+                        {
+                            await tab.WebView.CoreWebView2.ExecuteScriptAsync(
+                                PasswordVaultManager.BuildInlineAutofillBannerScript(domain, matches, vaultLocked: false));
+                        }
+                    }
+                }
+                break;
+            }
+            case "velto_pw_autofill_pick" when !tab.IsIncognito:
+            {
+                if (!PasswordVaultManager.IsUnlocked)
+                {
+                    await OpenOrFocusInternalTabAsync("velto://passwords");
+                    break;
+                }
+                string pwId = GetStr(root, "id");
+                var match = _passwords.FirstOrDefault(p => p.Id == pwId);
+                if (match != null && tab.WebView.CoreWebView2 != null)
+                {
+                    await tab.WebView.CoreWebView2.ExecuteScriptAsync(
+                        PasswordVaultManager.BuildAutofillScript(match.Username, match.Password));
+                }
                 break;
             }
             case "velto_search":
@@ -756,8 +936,68 @@ public sealed class MainBrowserForm : Form
                 break;
             }
 
+            case "velto_pw_set_pin":
+            {
+                string pin = GetStr(root, "pin");
+                if (PasswordVaultManager.SetMasterPin(pin))
+                {
+                    await PushStateToOpenInternalTabsAsync();
+                    SyncToolbarFromActiveTab();
+                    await ShowWebToastAsync(tab, "Vault Master PIN enabled (AES-256-GCM protected)");
+                }
+                else
+                {
+                    await ShowWebToastAsync(tab, "PIN must be at least 4 characters");
+                }
+                break;
+            }
+            case "velto_pw_unlock":
+            {
+                string pin = GetStr(root, "pin");
+                if (PasswordVaultManager.UnlockWithPin(pin))
+                {
+                    _passwords.Clear();
+                    _passwords.AddRange(PasswordVaultManager.LoadPasswords());
+                    SyncToolbarFromActiveTab();
+                    await PushStateToOpenInternalTabsAsync();
+                    await ShowWebToastAsync(tab, "Password Vault unlocked");
+                }
+                else
+                {
+                    await ShowWebToastAsync(tab, "Incorrect Vault PIN");
+                }
+                break;
+            }
+            case "velto_pw_lock":
+            {
+                PasswordVaultManager.LockVault();
+                SyncToolbarFromActiveTab();
+                await PushStateToOpenInternalTabsAsync();
+                await ShowWebToastAsync(tab, "Vault locked");
+                break;
+            }
+            case "velto_pw_remove_pin":
+            {
+                string pin = GetStr(root, "pin");
+                if (PasswordVaultManager.RemoveMasterPin(pin))
+                {
+                    SyncToolbarFromActiveTab();
+                    await PushStateToOpenInternalTabsAsync();
+                    await ShowWebToastAsync(tab, "Vault Master PIN removed");
+                }
+                else
+                {
+                    await ShowWebToastAsync(tab, "Incorrect current PIN");
+                }
+                break;
+            }
             case "velto_pw_upsert":
             {
+                if (!PasswordVaultManager.IsUnlocked)
+                {
+                    await ShowWebToastAsync(tab, "Unlock Vault first");
+                    break;
+                }
                 string? id = root.TryGetProperty("id", out var idEl) && idEl.ValueKind == JsonValueKind.String ? idEl.GetString() : null;
                 string siteName = GetStr(root, "siteName");
                 string siteUrl = GetStr(root, "siteUrl");
@@ -800,6 +1040,11 @@ public sealed class MainBrowserForm : Form
             }
             case "velto_pw_delete":
             {
+                if (!PasswordVaultManager.IsUnlocked)
+                {
+                    await ShowWebToastAsync(tab, "Unlock Vault first");
+                    break;
+                }
                 string id = GetStr(root, "id");
                 _passwords.RemoveAll(p => p.Id == id);
                 PasswordVaultManager.SavePasswords(_passwords);
@@ -809,6 +1054,11 @@ public sealed class MainBrowserForm : Form
             }
             case "velto_pw_import_csv":
             {
+                if (!PasswordVaultManager.IsUnlocked)
+                {
+                    await ShowWebToastAsync(tab, "Unlock Vault first");
+                    break;
+                }
                 using var ofd = new OpenFileDialog { Filter = "Chrome Passwords CSV (*.csv)|*.csv|All Files (*.*)|*.*" };
                 if (ofd.ShowDialog(this) == DialogResult.OK)
                 {
@@ -832,6 +1082,11 @@ public sealed class MainBrowserForm : Form
             }
             case "velto_pw_export_csv":
             {
+                if (!PasswordVaultManager.IsUnlocked)
+                {
+                    await ShowWebToastAsync(tab, "Unlock Vault first");
+                    break;
+                }
                 using var sfd = new SaveFileDialog { Filter = "Chrome Passwords CSV (*.csv)|*.csv", FileName = "velto_passwords.csv" };
                 if (sfd.ShowDialog(this) == DialogResult.OK)
                 {
@@ -1243,7 +1498,9 @@ public sealed class MainBrowserForm : Form
         UpdateDownload = _updateDownload,
         Bookmarks = _bookmarks,
         History = _history,
-        Passwords = _passwords,
+        VaultHasPin = PasswordVaultManager.HasMasterPin,
+        VaultUnlocked = PasswordVaultManager.IsUnlocked,
+        Passwords = PasswordVaultManager.IsUnlocked ? _passwords : new List<SavedPasswordEntry>(),
         Extensions = _extensions,
         Downloads = _downloads,
         Diagnostics = _diagnostics,
@@ -1425,14 +1682,27 @@ public sealed class MainBrowserForm : Form
             tab.IsLoading = false;
             tab.WebView.NavigateToString(InternalPagesRenderer.BuildHtml(BuildInternalState(route, tab.IsIncognito)));
             if (route == "speedtest") _ = EnsureDiagnosticsAsync();
+            if (ReferenceEquals(_activeTab, tab))
+            {
+                if (_omnibox.Focused && tab.Initialized && tab.WebView.CanFocus) tab.WebView.Focus();
+                UpdateBottomStatusPill(null, false);
+            }
         }
         else
         {
             tab.IsLoading = true;
             tab.WebView.CoreWebView2?.Navigate(url);
+            if (ReferenceEquals(_activeTab, tab))
+            {
+                string host = PasswordVaultManager.NormalizeDomain(url);
+                UpdateBottomStatusPill(string.IsNullOrEmpty(host) ? "Loading..." : $"Connecting to {host}...", true);
+            }
         }
         RefreshTabStrip();
-        SyncToolbarFromActiveTab();
+        if (ReferenceEquals(_activeTab, tab))
+        {
+            SyncToolbarFromActiveTab(forceOmniboxSync: true);
+        }
         await Task.CompletedTask;
     }
 
@@ -1452,9 +1722,14 @@ public sealed class MainBrowserForm : Form
 
         if (_tabs.Count == 0)
         {
+            if (IsIncognitoWindow)
+            {
+                Close();
+                return;
+            }
             _activeTab = null;
             RefreshTabStrip();
-            _ = CreateTabAsync("velto://start");
+            _ = CreateTabAsync("velto://start", incognito: false);
         }
         else
         {
@@ -1479,11 +1754,14 @@ public sealed class MainBrowserForm : Form
         await CreateTabAsync(rec.Url, rec.IsIncognito);
     }
 
-    private void SyncToolbarFromActiveTab()
+    private void SyncToolbarFromActiveTab(bool forceOmniboxSync = false)
     {
         var t = _activeTab;
         if (t == null) return;
-        if (!_omnibox.Focused) _omnibox.Text = t.CurrentUrl;
+        if (forceOmniboxSync || !_omnibox.Focused)
+        {
+            _omnibox.Text = t.CurrentUrl;
+        }
 
         _loadingBar.SetLoading(t.IsLoading);
         _reloadBtn.IconKind = t.IsLoading ? VeltoIconKind.Stop : VeltoIconKind.Reload;
@@ -1508,10 +1786,22 @@ public sealed class MainBrowserForm : Form
         _bookmarkBtn.IconColor = isBm ? _palette.Amber : _palette.TextMuted;
         _bookmarkBtn.Invalidate();
 
-        var matching = PasswordVaultManager.FindMatchingCredentials(_passwords, t.CurrentUrl);
-        _autofillBtn.Visible = !t.IsIncognito && !isVelto && matching.Count > 0;
-        _autofillBtn.PillText = matching.Count > 1 ? $"Fill ({matching.Count})" : "Fill";
-        _autofillBtn.Width = matching.Count > 1 ? 74 : 56;
+        bool locked = !PasswordVaultManager.IsUnlocked;
+        if (locked && !t.IsIncognito && !isVelto)
+        {
+            _autofillBtn.Visible = true;
+            _autofillBtn.IconKind = VeltoIconKind.Lock;
+            _autofillBtn.PillText = "Unlock";
+            _autofillBtn.Width = 72;
+        }
+        else
+        {
+            var matching = PasswordVaultManager.FindMatchingCredentials(_passwords, t.CurrentUrl);
+            _autofillBtn.Visible = !t.IsIncognito && !isVelto && matching.Count > 0;
+            _autofillBtn.IconKind = VeltoIconKind.Key;
+            _autofillBtn.PillText = matching.Count > 1 ? $"Fill ({matching.Count})" : "Fill";
+            _autofillBtn.Width = matching.Count > 1 ? 74 : 58;
+        }
         _autofillBtn.Invalidate();
 
         bool hasActiveDl = _downloads.Any(d => d.Status == "Downloading");
@@ -1524,20 +1814,26 @@ public sealed class MainBrowserForm : Form
         if (string.IsNullOrEmpty(password)) return;
         string domain = PasswordVaultManager.NormalizeDomain(url);
         if (string.IsNullOrEmpty(domain)) return;
-        bool exists = _passwords.Any(p =>
+        bool exists = PasswordVaultManager.IsUnlocked && _passwords.Any(p =>
             PasswordVaultManager.NormalizeDomain(p.SiteUrl) == domain &&
             p.Username.Equals(username, StringComparison.OrdinalIgnoreCase) &&
             p.Password == password);
         if (exists) return;
 
         _pendingPassword = (url, domain, username, password);
-        _savePwPromptLbl.Text = $"Save login for {domain} ({username}) to encrypted vault?";
+        _savePwPromptLbl.Text = $"Save login for {domain} ({username}) to AES-256 encrypted vault?";
         _savePasswordBar.Visible = true;
     }
 
     private async void ConfirmSavePendingPassword()
     {
         if (_pendingPassword == null) return;
+        if (!PasswordVaultManager.IsUnlocked)
+        {
+            await OpenOrFocusInternalTabAsync("velto://passwords");
+            if (_activeTab != null) await ShowWebToastAsync(_activeTab, "Unlock vault PIN to save login");
+            return;
+        }
         var p = _pendingPassword.Value;
         var existing = _passwords.FirstOrDefault(x =>
             PasswordVaultManager.NormalizeDomain(x.SiteUrl) == p.Domain &&
@@ -1564,10 +1860,15 @@ public sealed class MainBrowserForm : Form
         await PushStateToOpenInternalTabsAsync();
     }
 
-    private void ShowAutofillPopup()
+    private async void ShowAutofillPopup()
     {
         var t = _activeTab;
         if (t == null) return;
+        if (!PasswordVaultManager.IsUnlocked)
+        {
+            await OpenOrFocusInternalTabAsync("velto://passwords");
+            return;
+        }
         var matches = PasswordVaultManager.FindMatchingCredentials(_passwords, t.CurrentUrl);
         if (matches.Count == 0) return;
 
@@ -1652,7 +1953,7 @@ public sealed class MainBrowserForm : Form
     {
         _history.Insert(0, new HistoryEntry { Title = title, Url = url });
         if (_history.Count > 300) _history.RemoveRange(300, _history.Count - 300);
-        VeltoStorage.SaveHistory(_history);
+        VeltoStorage.SaveHistoryBackground(_history);
     }
 
     private async Task FindInActiveTabAsync(string query, bool forward)
@@ -1670,8 +1971,9 @@ public sealed class MainBrowserForm : Form
             ShowImageMargin = true,
             Padding = new Padding(4)
         };
-        menu.Items.Add(VeltoMenuFactory.Item("New Tab (Ctrl+T)", VeltoIconKind.Plus, _palette, async (_, _) => await CreateTabAsync("velto://start")));
-        menu.Items.Add(VeltoMenuFactory.Item("New Incognito Tab (Ctrl+Shift+N)", VeltoIconKind.Incognito, _palette, async (_, _) => await CreateTabAsync("velto://incognito", true)));
+        menu.Items.Add(VeltoMenuFactory.Item("New Tab (Ctrl+T)", VeltoIconKind.Plus, _palette, async (_, _) => await CreateTabAsync(IsIncognitoWindow ? "velto://incognito" : "velto://start", IsIncognitoWindow)));
+        menu.Items.Add(VeltoMenuFactory.Item("New Window (Ctrl+N)", VeltoIconKind.Globe, _palette, (_, _) => Program.LaunchWindow("velto://start", isIncognito: false)));
+        menu.Items.Add(VeltoMenuFactory.Item("New Incognito Window (Ctrl+Shift+N)", VeltoIconKind.Incognito, _palette, (_, _) => Program.LaunchWindow("velto://incognito", isIncognito: true)));
         if (_closedTabs.Count > 0)
         {
             menu.Items.Add(VeltoMenuFactory.Item("Reopen Closed Tab (Ctrl+Shift+T)", VeltoIconKind.Restore, _palette, async (_, _) => await ReopenLastClosedTabAsync()));
@@ -1725,7 +2027,7 @@ public sealed class MainBrowserForm : Form
 
     private void ApplyThemePalette()
     {
-        bool incognito = _activeTab?.IsIncognito == true;
+        bool incognito = IsIncognitoWindow || _activeTab?.IsIncognito == true;
         _palette = VeltoThemePalette.For(_settings.DarkMode, incognito, _settings.ThemeId, _settings.AccentPreset);
 
         BackColor = _palette.WindowBg;
@@ -1738,6 +2040,9 @@ public sealed class MainBrowserForm : Form
         _toolbarRow.Invalidate();
         _loadingBar.Palette = _palette;
         _loadingBar.Invalidate();
+        _statusBubble.Palette = _palette;
+        _statusBubble.BackColor = _palette.ToolbarBg;
+        _statusBubble.Invalidate();
 
         _bookmarksBar.BackColor = _palette.ToolbarBg;
         _findBar.BackColor = _palette.CardBg;
@@ -1747,7 +2052,13 @@ public sealed class MainBrowserForm : Form
 
         _omnibox.BackColor = _omnibox.Focused ? _palette.OmniboxFocusBg : _palette.OmniboxBg;
         _omnibox.ForeColor = _palette.TextPrimary;
+        _omniboxDivider.BackColor = _palette.Border;
         _omniboxPill.Invalidate();
+
+        foreach (var t in _tabs)
+        {
+            t.WebView.DefaultBackgroundColor = _palette.WindowBg;
+        }
 
         _themeQuickBtn.IconKind = _palette.IsDark ? VeltoIconKind.Sun : VeltoIconKind.Moon;
         _themeQuickBtn.IconColor = _palette.TextPrimary;
@@ -1783,8 +2094,9 @@ public sealed class MainBrowserForm : Form
     private async void OnFormKeyDown(object? sender, KeyEventArgs e)
     {
         if (e.Control && e.Shift && e.KeyCode == Keys.T) { e.SuppressKeyPress = true; await ReopenLastClosedTabAsync(); }
-        else if (e.Control && e.Shift && e.KeyCode == Keys.N) { e.SuppressKeyPress = true; await CreateTabAsync("velto://incognito", true); }
-        else if (e.Control && e.KeyCode == Keys.T) { e.SuppressKeyPress = true; await CreateTabAsync("velto://start"); }
+        else if (e.Control && e.Shift && e.KeyCode == Keys.N) { e.SuppressKeyPress = true; Program.LaunchWindow("velto://incognito", isIncognito: true); }
+        else if (e.Control && e.KeyCode == Keys.N) { e.SuppressKeyPress = true; Program.LaunchWindow("velto://start", isIncognito: false); }
+        else if (e.Control && e.KeyCode == Keys.T) { e.SuppressKeyPress = true; await CreateTabAsync(IsIncognitoWindow ? "velto://incognito" : "velto://start", IsIncognitoWindow); }
         else if (e.Control && e.KeyCode == Keys.W) { e.SuppressKeyPress = true; CloseActiveTab(); }
         else if (e.Control && e.KeyCode == Keys.L) { e.SuppressKeyPress = true; _omnibox.Focus(); _omnibox.SelectAll(); }
         else if (e.Control && e.KeyCode == Keys.F) { e.SuppressKeyPress = true; _findBar.Visible = true; _findTxt.Focus(); }

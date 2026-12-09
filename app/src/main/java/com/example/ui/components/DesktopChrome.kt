@@ -88,6 +88,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.model.BookmarkItem
 import com.example.model.BrowserTab
+import com.example.model.SavedPasswordItem
 import com.example.ui.theme.IncognitoAccent
 import com.example.ui.theme.ShieldEmerald
 import com.example.ui.theme.VeltoBlue
@@ -126,10 +127,12 @@ fun DesktopBrowserShell(
     onFindInPage: () -> Unit,
     onPrintOrPdf: () -> Unit,
     onSummarizeAi: () -> Unit,
+    onAutofillCredential: (SavedPasswordItem) -> Unit = {},
     content: @Composable () -> Unit
 ) {
     var omniboxText by rememberSaveable(activeTab.id, activeTab.url) { mutableStateOf(activeTab.url) }
     var omniboxFocused by remember { mutableStateOf(false) }
+    var showDesktopVaultMenu by remember { mutableStateOf(false) }
 
     val avatarInitials by remember(uiState.userDisplayName) {
         derivedStateOf {
@@ -159,7 +162,13 @@ fun DesktopBrowserShell(
     ) {
         val windowWidth = maxWidth
         val showExtendedToolbar = windowWidth >= 900.dp
-        val showUltraWideActions = windowWidth >= 1040.dp
+        val isVaultLocked = uiState.isVaultPinEnabled && !uiState.isVaultUnlocked
+        val matchingDesktopCredentials by remember(uiState.savedPasswords, activeTab.url, isVaultLocked) {
+            derivedStateOf {
+                if (activeTab.isIncognito || isVaultLocked) emptyList()
+                else uiState.matchingPasswordsFor(activeTab.url)
+            }
+        }
 
         Column(
             modifier = Modifier
@@ -342,17 +351,99 @@ fun DesktopBrowserShell(
 
                     Spacer(Modifier.width(6.dp))
 
-                    if (showUltraWideActions) {
+                    // Encrypted Password Vault & 1-Click Autofill
+                    Box {
                         IconButton(
-                            onClick = { onNavigateUrl("velto://passwords") },
+                            onClick = { showDesktopVaultMenu = true },
                             modifier = Modifier
                                 .size(40.dp)
                                 .testTag("desktop_passwords_button")
                         ) {
                             Icon(
-                                imageVector = Icons.Filled.Key,
-                                contentDescription = "Password Manager",
+                                imageVector = if (isVaultLocked) Icons.Filled.Lock else Icons.Filled.Key,
+                                contentDescription = if (isVaultLocked) "Password Vault Locked" else "Password Manager & Autofill",
+                                tint = when {
+                                    isVaultLocked -> WarningAmber
+                                    matchingDesktopCredentials.isNotEmpty() -> ShieldEmerald
+                                    else -> MaterialTheme.colorScheme.onSurface
+                                },
                                 modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        if (isVaultLocked || matchingDesktopCredentials.isNotEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(7.dp)
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(if (isVaultLocked) WarningAmber else ShieldEmerald)
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = showDesktopVaultMenu,
+                            onDismissRequest = { showDesktopVaultMenu = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = if (isVaultLocked) "Encrypted Vault Locked" else "AES-256-GCM Vault",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = if (isVaultLocked) Icons.Filled.Lock else Icons.Filled.Shield,
+                                        contentDescription = null,
+                                        tint = if (isVaultLocked) WarningAmber else ShieldEmerald,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                },
+                                onClick = {
+                                    showDesktopVaultMenu = false
+                                    onNavigateUrl("velto://passwords")
+                                }
+                            )
+                            HorizontalDivider()
+                            if (isVaultLocked) {
+                                DropdownMenuItem(
+                                    text = { Text("Unlock with Master PIN") },
+                                    leadingIcon = { Icon(Icons.Filled.Key, null, modifier = Modifier.size(16.dp)) },
+                                    onClick = {
+                                        showDesktopVaultMenu = false
+                                        onNavigateUrl("velto://passwords")
+                                    }
+                                )
+                            } else if (matchingDesktopCredentials.isNotEmpty()) {
+                                matchingDesktopCredentials.forEach { entry ->
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text("Fill ${entry.username.ifBlank { entry.siteName }}")
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                Icons.Filled.Key,
+                                                null,
+                                                tint = ShieldEmerald,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        },
+                                        onClick = {
+                                            showDesktopVaultMenu = false
+                                            onAutofillCredential(entry)
+                                        }
+                                    )
+                                }
+                                HorizontalDivider()
+                            }
+                            DropdownMenuItem(
+                                text = { Text("Open Password Manager") },
+                                leadingIcon = { Icon(Icons.Filled.Key, null, modifier = Modifier.size(16.dp)) },
+                                onClick = {
+                                    showDesktopVaultMenu = false
+                                    onNavigateUrl("velto://passwords")
+                                }
                             )
                         }
                     }

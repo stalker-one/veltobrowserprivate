@@ -211,6 +211,7 @@ object LocalApkUpdater {
 
         if (items.isEmpty()) {
             return listOf(
+                "• Background downloads continue when closed with pause, resume & open alerts",
                 "• Faster parallel downloads & instant cold startup",
                 "• Live Network Speed Test UI & throughput improvements",
                 "• Enhanced VPN country switching, IP relays & stability fixes"

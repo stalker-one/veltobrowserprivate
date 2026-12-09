@@ -177,9 +177,29 @@ public static class VeltoStorage
 
     public static void SaveBookmarks(List<BookmarkEntry> bookmarks) => WriteJson("bookmarks.json", bookmarks);
 
+    private static readonly object HistoryWriteLock = new();
+
     public static List<HistoryEntry> LoadHistory() => ReadJson<List<HistoryEntry>>("history.json") ?? new List<HistoryEntry>();
 
-    public static void SaveHistory(List<HistoryEntry> history) => WriteJson("history.json", history.Take(300).ToList());
+    public static void SaveHistory(List<HistoryEntry> history)
+    {
+        lock (HistoryWriteLock)
+        {
+            WriteJson("history.json", history.Take(300).ToList());
+        }
+    }
+
+    public static void SaveHistoryBackground(List<HistoryEntry> history)
+    {
+        var snapshot = history.Take(300).ToList();
+        System.Threading.Tasks.Task.Run(() =>
+        {
+            lock (HistoryWriteLock)
+            {
+                WriteJson("history.json", snapshot);
+            }
+        });
+    }
 
     public static List<DownloadRecord> LoadDownloads() => ReadJson<List<DownloadRecord>>("downloads.json") ?? new List<DownloadRecord>();
 

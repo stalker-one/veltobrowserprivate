@@ -204,7 +204,7 @@ public static class VeltoDownloadEngine
         Process.Start(new ProcessStartInfo(VeltoStorage.DownloadsDirectory) { UseShellExecute = true });
     }
 
-    private static string SanitizeFileName(string name)
+    public static string SanitizeFileName(string name)
     {
         if (string.IsNullOrWhiteSpace(name)) return "velto_download.bin";
         foreach (char c in Path.GetInvalidFileNameChars()) name = name.Replace(c, '_');
@@ -275,22 +275,49 @@ public static class VeltoSpeedTestService
             using var req = new HttpRequestMessage(HttpMethod.Get, "https://ipwho.is/");
             req.Headers.UserAgent.ParseAdd("VeltoBrowser-Windows/1.1");
             using var resp = await VeltoHttpPool.Client.SendAsync(req);
-            string json = await resp.Content.ReadAsStringAsync();
-            using var doc = JsonDocument.Parse(json);
-            var root = doc.RootElement;
-            string ip = root.TryGetProperty("ip", out var p1) ? p1.GetString() ?? "--" : "--";
-            string city = root.TryGetProperty("city", out var p2) ? p2.GetString() ?? "" : "";
-            string country = root.TryGetProperty("country", out var p3) ? p3.GetString() ?? "" : "";
-            string isp = root.TryGetProperty("connection", out var conn) && conn.TryGetProperty("isp", out var iEl)
-                ? iEl.GetString() ?? "--"
-                : (root.TryGetProperty("isp", out var ispEl) ? ispEl.GetString() ?? "--" : "--");
-            string loc = $"{city}, {country}".Trim(' ', ',');
-            return GetLocalDiagnostics(ip, isp, string.IsNullOrEmpty(loc) ? "--" : loc);
+            if (resp.IsSuccessStatusCode)
+            {
+                string json = await resp.Content.ReadAsStringAsync();
+                using var doc = JsonDocument.Parse(json);
+                var root = doc.RootElement;
+                bool ok = !root.TryGetProperty("success", out var succEl) || succEl.ValueKind != JsonValueKind.False;
+                if (ok)
+                {
+                    string ip = root.TryGetProperty("ip", out var p1) ? p1.GetString() ?? "--" : "--";
+                    string city = root.TryGetProperty("city", out var p2) ? p2.GetString() ?? "" : "";
+                    string country = root.TryGetProperty("country", out var p3) ? p3.GetString() ?? "" : "";
+                    string isp = root.TryGetProperty("connection", out var conn) && conn.TryGetProperty("isp", out var iEl)
+                        ? iEl.GetString() ?? "--"
+                        : (root.TryGetProperty("isp", out var ispEl) ? ispEl.GetString() ?? "--" : "--");
+                    string loc = $"{city}, {country}".Trim(' ', ',');
+                    if (ip != "--")
+                        return GetLocalDiagnostics(ip, isp, string.IsNullOrEmpty(loc) ? "--" : loc);
+                }
+            }
         }
-        catch
+        catch { }
+
+        try
         {
-            return GetLocalDiagnostics("--", "Unavailable", "--");
+            using var req = new HttpRequestMessage(HttpMethod.Get, "https://ipapi.co/json/");
+            req.Headers.UserAgent.ParseAdd("VeltoBrowser-Windows/1.1");
+            using var resp = await VeltoHttpPool.Client.SendAsync(req);
+            if (resp.IsSuccessStatusCode)
+            {
+                string json = await resp.Content.ReadAsStringAsync();
+                using var doc = JsonDocument.Parse(json);
+                var root = doc.RootElement;
+                string ip = root.TryGetProperty("ip", out var p1) ? p1.GetString() ?? "--" : "--";
+                string city = root.TryGetProperty("city", out var p2) ? p2.GetString() ?? "" : "";
+                string country = root.TryGetProperty("country_name", out var p3) ? p3.GetString() ?? "" : "";
+                string isp = root.TryGetProperty("org", out var orgEl) ? orgEl.GetString() ?? "--" : "--";
+                string loc = $"{city}, {country}".Trim(' ', ',');
+                return GetLocalDiagnostics(ip, isp, string.IsNullOrEmpty(loc) ? "--" : loc);
+            }
         }
+        catch { }
+
+        return GetLocalDiagnostics("--", "Unavailable", "--");
     }
 
     public static async Task RunLiveTestAsync(CancellationToken ct, Action<SpeedTestSnapshot> onUpdate)
@@ -354,7 +381,7 @@ public static class VeltoSpeedTestService
                 Content = new ByteArrayContent(payload)
             })
             {
-                using var resp = await VeltoHttpPool.Client.SendAsync(req, ct);
+                using var resp = await VeltoHttpPool.DownloadClient.SendAsync(req, ct);
                 resp.EnsureSuccessStatusCode();
             }
             ulSw.Stop();

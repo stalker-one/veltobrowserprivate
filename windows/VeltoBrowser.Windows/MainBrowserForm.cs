@@ -25,6 +25,7 @@ public sealed class MainBrowserForm : Form
         public int TrackersBlocked { get; set; }
         public bool Initialized { get; set; }
         public bool IsLoading { get; set; }
+        public bool ExpectingInternalRender { get; set; }
         public Stack<string> BackHistory { get; } = new();
         public Stack<string> ForwardHistory { get; } = new();
 
@@ -86,6 +87,7 @@ public sealed class MainBrowserForm : Form
     private ReleaseCheckResult? _releaseInfo;
     private bool _showUpdateModal;
     private bool _isCheckingUpdate;
+    private bool _pendingThemeStudioModal;
     private UpdateDownloadSnapshot _updateDownload = new("Idle", 0, 0, 0, null, null);
     private CancellationTokenSource? _updateDownloadCts;
 
@@ -415,13 +417,19 @@ public sealed class MainBrowserForm : Form
     private async Task OpenThemeStudioAsync()
     {
         if (_activeTab != null && _activeTab.Initialized && _activeTab.WebView.CoreWebView2 != null &&
-            (_activeTab.CurrentUrl.StartsWith("velto://start", StringComparison.OrdinalIgnoreCase) ||
-             _activeTab.CurrentUrl.StartsWith("velto://incognito", StringComparison.OrdinalIgnoreCase)))
+            _activeTab.CurrentUrl.StartsWith("velto://", StringComparison.OrdinalIgnoreCase))
         {
             await _activeTab.WebView.CoreWebView2.ExecuteScriptAsync("if(window.__openThemeStudio) window.__openThemeStudio();");
             return;
         }
+        _pendingThemeStudioModal = true;
         await OpenOrFocusInternalTabAsync("velto://settings");
+        if (_activeTab != null && _activeTab.Initialized && _activeTab.WebView.CoreWebView2 != null &&
+            _activeTab.CurrentUrl.StartsWith("velto://", StringComparison.OrdinalIgnoreCase) && _pendingThemeStudioModal)
+        {
+            _pendingThemeStudioModal = false;
+            await _activeTab.WebView.CoreWebView2.ExecuteScriptAsync("if(window.__openThemeStudio) window.__openThemeStudio();");
+        }
     }
 
     private void UpdateResponsiveToolbarVisibility()
@@ -614,6 +622,11 @@ public sealed class MainBrowserForm : Form
         var core = tab.WebView.CoreWebView2;
         core.Settings.AreDevToolsEnabled = true;
         core.Settings.IsStatusBarEnabled = false;
+        core.SetVirtualHostNameToFolderMapping(
+            "velto.themes",
+            VeltoStorage.ThemesDirectory,
+            CoreWebView2HostResourceAccessKind.Allow
+        );
         tab.WebView.ZoomFactor = _settings.ZoomPercent / 100.0;
 
         core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All);
@@ -647,7 +660,35 @@ public sealed class MainBrowserForm : Form
         core.NewWindowRequested += async (_, e) =>
         {
             e.Handled = true;
-            await CreateTabAsync(e.Uri, tab.IsIncognito);
+            if (!string.IsNullOrWhiteSpace(e.Uri) && !e.Uri.Equals("about:blank", StringComparison.OrdinalIgnoreCase))
+            {
+                await CreateTabAsync(e.Uri, tab.IsIncognito);
+            }
+        };
+
+        core.SourceChanged += (_, _) =>
+        {
+            if (IsDisposed) return;
+            string src = core.Source ?? "";
+            if (string.IsNullOrWhiteSpace(src) ||
+                src.Equals("about:blank", StringComparison.OrdinalIgnoreCase) ||
+                src.StartsWith("data:", StringComparison.OrdinalIgnoreCase) ||
+                src.StartsWith("velto://", StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+            if (!string.Equals(tab.CurrentUrl, src, StringComparison.OrdinalIgnoreCase))
+            {
+                tab.CurrentUrl = src;
+                BeginInvoke(() =>
+                {
+                    RefreshTabStrip();
+                    if (ReferenceEquals(_activeTab, tab))
+                    {
+                        SyncToolbarFromActiveTab(forceOmniboxSync: true);
+                    }
+                });
+            }
         };
 
         core.DownloadStarting += (_, e) =>
@@ -657,7 +698,7 @@ public sealed class MainBrowserForm : Form
                 url.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
             {
                 e.Cancel = true;
-                string fileName = Path.GetFileName(e.ResultFilePath);
+                string fileName = VeltoDownloadEngine.SanitizeFileName(Path.GetFileName(e.ResultFilePath));
                 if (string.IsNullOrWhiteSpace(fileName)) fileName = "velto_download.bin";
                 var rec = new DownloadRecord
                 {
@@ -672,8 +713,27 @@ public sealed class MainBrowserForm : Form
 
         core.NavigationStarting += (_, e) =>
         {
+            bool isBlankOrData = e.Uri.Equals("about:blank", StringComparison.OrdinalIgnoreCase) ||
+                                 e.Uri.StartsWith("data:", StringComparison.OrdinalIgnoreCase);
+            if (isBlankOrData && !tab.ExpectingInternalRender)
+            {
+                e.Cancel = true;
+                if (tab.BackHistory.Count > 0 && !IsDisposed)
+                {
+                    BeginInvoke(async () =>
+                    {
+                        if (tab.BackHistory.Count == 0) return;
+                        tab.ForwardHistory.Push(tab.CurrentUrl);
+                        string prev = tab.BackHistory.Pop();
+                        await NavigateTabAsync(tab, prev, pushHistory: false);
+                    });
+                }
+                return;
+            }
+
             if (e.Uri.StartsWith("http", StringComparison.OrdinalIgnoreCase))
             {
+                tab.ExpectingInternalRender = false;
                 if (!string.Equals(tab.CurrentUrl, e.Uri, StringComparison.OrdinalIgnoreCase))
                 {
                     if (!tab.CurrentUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
@@ -697,6 +757,7 @@ public sealed class MainBrowserForm : Form
         core.NavigationCompleted += async (_, _) =>
         {
             tab.IsLoading = false;
+            tab.ExpectingInternalRender = false;
             string realUrl = core.Source ?? tab.CurrentUrl;
             bool isInternal = tab.CurrentUrl.StartsWith("velto://", StringComparison.OrdinalIgnoreCase) &&
                               (realUrl.StartsWith("about:", StringComparison.OrdinalIgnoreCase) ||
@@ -712,6 +773,15 @@ public sealed class MainBrowserForm : Form
             {
                 string r = InternalPagesRenderer.NormalizeRoute(tab.CurrentUrl);
                 tab.PageTitle = InternalPagesRenderer.BuildPageTitle(r, tab.IsIncognito);
+                if (_showUpdateModal)
+                {
+                    await SyncUpdateModalToInternalTabsAsync();
+                }
+                if (_pendingThemeStudioModal && ReferenceEquals(_activeTab, tab))
+                {
+                    _pendingThemeStudioModal = false;
+                    await core.ExecuteScriptAsync("if(window.__openThemeStudio) window.__openThemeStudio();");
+                }
             }
 
             if (!tab.IsIncognito && tab.CurrentUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
@@ -925,6 +995,29 @@ public sealed class MainBrowserForm : Form
                 }
                 break;
             }
+            case "velto_bm_edit":
+            {
+                string id = GetStr(root, "id");
+                string url = GetStr(root, "url");
+                string title = GetStr(root, "title");
+                var bm = _bookmarks.FirstOrDefault(b => b.Id == id);
+                if (bm != null && !string.IsNullOrWhiteSpace(url))
+                {
+                    if (!url.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
+                        !url.StartsWith("https://", StringComparison.OrdinalIgnoreCase) &&
+                        !url.StartsWith("velto://", StringComparison.OrdinalIgnoreCase))
+                    {
+                        url = "https://" + url;
+                    }
+                    bm.Url = url.Trim();
+                    bm.Title = string.IsNullOrWhiteSpace(title) ? PasswordVaultManager.NormalizeDomain(bm.Url) : title.Trim();
+                    VeltoStorage.SaveBookmarks(_bookmarks);
+                    RebuildBookmarksBar();
+                    SyncToolbarFromActiveTab();
+                    await PushStateToOpenInternalTabsAsync();
+                }
+                break;
+            }
             case "velto_bm_delete":
             {
                 string id = GetStr(root, "id");
@@ -1105,6 +1198,16 @@ public sealed class MainBrowserForm : Form
                 {
                     ext.Enabled = enabled;
                     VeltoStorage.SaveExtensions(_extensions);
+                    if (string.Equals(ext.Id, "ext_adblock", StringComparison.OrdinalIgnoreCase))
+                    {
+                        _settings.AdBlockerEnabled = enabled;
+                        VeltoStorage.SaveSettings(_settings);
+                    }
+                    else if (string.Equals(ext.Id, "ext_youtube_total_adblock", StringComparison.OrdinalIgnoreCase))
+                    {
+                        _settings.YouTubeAdBlockEnabled = enabled;
+                        VeltoStorage.SaveSettings(_settings);
+                    }
                     await PushStateToOpenInternalTabsAsync();
                 }
                 break;
@@ -1198,17 +1301,23 @@ public sealed class MainBrowserForm : Form
             case "velto_dl_start":
             {
                 string url = GetStr(root, "url");
-                if (url.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+                if (Uri.TryCreate(url, UriKind.Absolute, out Uri? dlUri) &&
+                    (dlUri.Scheme.Equals("http", StringComparison.OrdinalIgnoreCase) ||
+                     dlUri.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase)))
                 {
-                    string fileName = Path.GetFileName(new Uri(url).LocalPath);
-                    if (string.IsNullOrWhiteSpace(fileName)) fileName = "velto_download.bin";
+                    string rawName = Path.GetFileName(dlUri.LocalPath);
+                    string fileName = VeltoDownloadEngine.SanitizeFileName(rawName);
                     var rec = new DownloadRecord
                     {
                         FileName = fileName,
-                        Url = url,
+                        Url = dlUri.AbsoluteUri,
                         LocalPath = Path.Combine(VeltoStorage.DownloadsDirectory, fileName)
                     };
                     VeltoDownloadEngine.StartOrResume(rec, _downloads, NotifyDownloadsChanged);
+                }
+                else
+                {
+                    await ShowWebToastAsync(tab, "Enter a valid http:// or https:// download URL");
                 }
                 break;
             }
@@ -1266,6 +1375,7 @@ public sealed class MainBrowserForm : Form
             case "velto_setting_update":
             {
                 string key = GetStr(root, "key");
+                bool silent = root.TryGetProperty("silent", out var sEl) && sEl.ValueKind == JsonValueKind.True;
                 if (root.TryGetProperty("value", out var vEl))
                 {
                     switch (key)
@@ -1294,15 +1404,20 @@ public sealed class MainBrowserForm : Form
                         case "wallpaperDimPercent":
                             _settings.WallpaperDimPercent = Math.Clamp(vEl.GetInt32(), 10, 85);
                             break;
+                        case "sidebarExpanded":
+                            _settings.SidebarExpanded = vEl.GetBoolean();
+                            break;
                         case "showBookmarksBar":
                             _settings.ShowBookmarksBar = vEl.GetBoolean();
                             RebuildBookmarksBar();
                             break;
                         case "adBlockerEnabled":
                             _settings.AdBlockerEnabled = vEl.GetBoolean();
+                            SyncExtensionShieldFlag("ext_adblock", _settings.AdBlockerEnabled);
                             break;
                         case "youTubeAdBlockEnabled":
                             _settings.YouTubeAdBlockEnabled = vEl.GetBoolean();
+                            SyncExtensionShieldFlag("ext_youtube_total_adblock", _settings.YouTubeAdBlockEnabled);
                             break;
                         case "httpsOnlyEnabled":
                             _settings.HttpsOnlyEnabled = vEl.GetBoolean();
@@ -1315,7 +1430,7 @@ public sealed class MainBrowserForm : Form
                             break;
                     }
                     VeltoStorage.SaveSettings(_settings);
-                    await PushStateToOpenInternalTabsAsync();
+                    await PushStateToOpenInternalTabsAsync(excludeTab: silent ? tab : null);
                 }
                 break;
             }
@@ -1384,6 +1499,16 @@ public sealed class MainBrowserForm : Form
                 await OpenAndCheckUpdateModalAsync();
                 break;
             }
+        }
+    }
+
+    private void SyncExtensionShieldFlag(string extId, bool enabled)
+    {
+        var ext = _extensions.FirstOrDefault(e => string.Equals(e.Id, extId, StringComparison.OrdinalIgnoreCase));
+        if (ext != null && ext.Enabled != enabled)
+        {
+            ext.Enabled = enabled;
+            VeltoStorage.SaveExtensions(_extensions);
         }
     }
 
@@ -1469,19 +1594,29 @@ public sealed class MainBrowserForm : Form
         await tab.WebView.CoreWebView2.ExecuteScriptAsync($"if(window.veltoToast) window.veltoToast({JsonSerializer.Serialize(message)});");
     }
 
-    private VeltoInternalStatePayload BuildInternalState(string route, bool incognito) => new()
+    private VeltoInternalStatePayload BuildInternalState(string route, bool incognito)
     {
-        Route = route,
-        DarkMode = _settings.DarkMode,
-        IsIncognito = incognito,
-        ThemeId = _settings.ThemeId,
-        CustomWallpaperFile = _settings.CustomWallpaperFile,
-        CustomWallpaperDataUri = VeltoWallpaperManager.GetWallpaperDataUri(_settings.CustomWallpaperFile),
-        UploadedWallpapers = VeltoStorage.ListUploadedWallpapers(),
-        WallpaperBlurPx = _settings.WallpaperBlurPx,
-        WallpaperDimPercent = _settings.WallpaperDimPercent,
-        AccentPreset = _settings.AccentPreset,
-        PcTelemetry = VeltoPcTelemetry.GetSnapshot(),
+        string rawUri = VeltoWallpaperManager.GetWallpaperDataUri(_settings.CustomWallpaperFile);
+        string safeInlineUri = rawUri.Length <= 350_000 ? rawUri : "";
+        string wallpaperUrl = string.IsNullOrWhiteSpace(_settings.CustomWallpaperFile)
+            ? ""
+            : "https://velto.themes/" + Uri.EscapeDataString(Path.GetFileName(_settings.CustomWallpaperFile));
+
+        return new VeltoInternalStatePayload
+        {
+            Route = route,
+            DarkMode = _settings.DarkMode,
+            IsIncognito = incognito,
+            ThemeId = _settings.ThemeId,
+            CustomWallpaperFile = _settings.CustomWallpaperFile,
+            CustomWallpaperUrl = wallpaperUrl,
+            CustomWallpaperDataUri = safeInlineUri,
+            UploadedWallpapers = VeltoStorage.ListUploadedWallpapers(),
+            WallpaperBlurPx = _settings.WallpaperBlurPx,
+            WallpaperDimPercent = _settings.WallpaperDimPercent,
+            AccentPreset = _settings.AccentPreset,
+            SidebarExpanded = _settings.SidebarExpanded,
+            PcTelemetry = VeltoPcTelemetry.GetSnapshot(),
         SearchEngine = _settings.SearchEngine.ToString(),
         ShowBookmarksBar = _settings.ShowBookmarksBar,
         AdBlockerEnabled = _settings.AdBlockerEnabled,
@@ -1506,7 +1641,8 @@ public sealed class MainBrowserForm : Form
         Diagnostics = _diagnostics,
         SpeedTest = _speedTest,
         ReleaseInfo = _releaseInfo
-    };
+        };
+    }
 
     private async Task PushTelemetryToStartTabsAsync()
     {
@@ -1538,10 +1674,11 @@ public sealed class MainBrowserForm : Form
         await tab.WebView.CoreWebView2.ExecuteScriptAsync($"if(window.veltoUpdateState) window.veltoUpdateState({json});");
     }
 
-    private async Task PushStateToOpenInternalTabsAsync()
+    private async Task PushStateToOpenInternalTabsAsync(BrowserTabSession? excludeTab = null)
     {
         foreach (var t in _tabs.Where(x => x.Initialized && x.CurrentUrl.StartsWith("velto://", StringComparison.OrdinalIgnoreCase)).ToList())
         {
+            if (excludeTab != null && ReferenceEquals(t, excludeTab)) continue;
             await PushStateToTabAsync(t);
         }
     }
@@ -1680,6 +1817,7 @@ public sealed class MainBrowserForm : Form
             string route = InternalPagesRenderer.NormalizeRoute(url);
             tab.PageTitle = InternalPagesRenderer.BuildPageTitle(route, tab.IsIncognito);
             tab.IsLoading = false;
+            tab.ExpectingInternalRender = true;
             tab.WebView.NavigateToString(InternalPagesRenderer.BuildHtml(BuildInternalState(route, tab.IsIncognito)));
             if (route == "speedtest") _ = EnsureDiagnosticsAsync();
             if (ReferenceEquals(_activeTab, tab))
@@ -1690,6 +1828,7 @@ public sealed class MainBrowserForm : Form
         }
         else
         {
+            tab.ExpectingInternalRender = false;
             tab.IsLoading = true;
             tab.WebView.CoreWebView2?.Navigate(url);
             if (ReferenceEquals(_activeTab, tab))

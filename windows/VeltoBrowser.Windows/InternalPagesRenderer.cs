@@ -12,11 +12,13 @@ public sealed class VeltoInternalStatePayload
     public bool IsIncognito { get; init; }
     public string ThemeId { get; init; } = "aurora";
     public string CustomWallpaperFile { get; init; } = "";
+    public string CustomWallpaperUrl { get; init; } = "";
     public string CustomWallpaperDataUri { get; init; } = "";
     public List<string> UploadedWallpapers { get; init; } = new();
     public int WallpaperBlurPx { get; init; }
     public int WallpaperDimPercent { get; init; } = 32;
     public string AccentPreset { get; init; } = "auto";
+    public bool SidebarExpanded { get; init; }
     public PcTelemetrySnapshot PcTelemetry { get; init; } = VeltoPcTelemetry.GetSnapshot();
     public string SearchEngine { get; init; } = "Google";
     public bool ShowBookmarksBar { get; init; }
@@ -104,11 +106,12 @@ public static class InternalPagesRenderer
 <title>Velto-Browser</title>
 <style>
   :root {
+    color-scheme: light;
     --bg: #eef4fc;
-    --bg-elevated: rgba(255,255,255,0.92);
-    --sidebar: rgba(255,255,255,0.80);
-    --card: rgba(255,255,255,0.72);
-    --card-soft: rgba(235,242,252,0.82);
+    --bg-elevated: rgba(255,255,255,0.95);
+    --sidebar: rgba(255,255,255,0.82);
+    --card: rgba(255,255,255,0.78);
+    --card-soft: rgba(235,242,252,0.86);
     --border: rgba(15,23,42,0.10);
     --border-strong: rgba(37,99,235,0.34);
     --text: #0f172a;
@@ -129,6 +132,7 @@ public static class InternalPagesRenderer
       linear-gradient(155deg, #f3f7ff 0%, #e4eefb 50%, #edf4ff 100%);
   }
   body.dark {
+    color-scheme: dark;
     --bg: #080b16;
     --bg-elevated: rgba(17,22,40,0.92);
     --sidebar: rgba(11,15,29,0.72);
@@ -199,6 +203,7 @@ public static class InternalPagesRenderer
       linear-gradient(152deg, #12090e 0%, #230f18 50%, #0e080d 100%);
   }
   body.incognito {
+    color-scheme: dark;
     --bg: #0b0816;
     --bg-elevated: rgba(20,15,38,0.94);
     --sidebar: rgba(17,12,33,0.88);
@@ -230,6 +235,7 @@ public static class InternalPagesRenderer
     overflow-x: hidden;
   }
   button, input, textarea, select { font-family: inherit; }
+  select, select option { background-color: var(--bg-elevated); color: var(--text); }
 
   /* FIXED AMBIENT WALLPAPER & PROCEDURAL CLOUDS BACKDROP */
   .theme-backdrop {
@@ -1146,18 +1152,20 @@ public static class InternalPagesRenderer
     catch { send("velto_copy", { text: txt }); toast(label + " copied!"); }
   };
 
+  let svgSeq = 0;
   const veltoBrandSvg = (px = 42, withBadge = true) => {
+    const gid = `vg-${++svgSeq}`;
     const badge = withBadge ? `<rect x="2" y="2" width="60" height="60" rx="16" fill="#0B1220" stroke="rgba(255,255,255,0.12)" stroke-width="1.5"/>` : "";
     return `<svg width="${px}" height="${px}" viewBox="0 0 64 64" fill="none">
       <defs>
-        <linearGradient id="vg" x1="8" y1="56" x2="56" y2="8" gradientUnits="userSpaceOnUse">
+        <linearGradient id="${gid}" x1="8" y1="56" x2="56" y2="8" gradientUnits="userSpaceOnUse">
           <stop offset="0%" stop-color="#2563EB"/>
           <stop offset="100%" stop-color="#06D6F2"/>
         </linearGradient>
       </defs>
       ${badge}
-      <circle cx="32" cy="32" r="20" stroke="url(#vg)" stroke-width="5.2" stroke-linecap="round"/>
-      <polygon points="43.5,20.5 27.5,27.5 36.5,36.5" fill="url(#vg)"/>
+      <circle cx="32" cy="32" r="20" stroke="url(#${gid})" stroke-width="5.2" stroke-linecap="round"/>
+      <polygon points="43.5,20.5 27.5,27.5 36.5,36.5" fill="url(#${gid})"/>
       <polygon points="20.5,43.5 27.5,27.5 36.5,36.5" fill="#06D6F2" fill-opacity="0.45"/>
       <line x1="24" y1="40" x2="40" y2="24" stroke="#FFFFFF" stroke-width="2.5" stroke-linecap="round"/>
       <circle cx="32" cy="32" r="2.6" fill="#FFFFFF"/>
@@ -1298,17 +1306,28 @@ public static class InternalPagesRenderer
     violet: ["#8b5cf6", "#38bdf8"]
   };
 
+  const wallpaperUrlFor = (fname) => {
+    if (!fname) return "";
+    if (fname === state.customWallpaperFile && state.customWallpaperUrl) return state.customWallpaperUrl;
+    return `https://velto.themes/${encodeURIComponent(fname)}`;
+  };
+
   const renderBackdropLayer = () => {
     const bd = document.getElementById("theme-backdrop");
     if (!bd) return;
-    const isCustomPhoto = state.themeId === "custom" && !!state.customWallpaperDataUri && !state.isIncognito;
+    const activeSrc = state.customWallpaperUrl || state.customWallpaperDataUri;
+    const isCustomPhoto = state.themeId === "custom" && !!activeSrc && !state.isIncognito;
     const blur = Math.max(0, Math.min(24, state.wallpaperBlurPx || 0));
     const dim = Math.max(10, Math.min(85, state.wallpaperDimPercent ?? 32)) / 100;
 
     if (isCustomPhoto) {
+      const veilColor = state.darkMode
+        ? `linear-gradient(180deg, rgba(6,9,18,${(dim * 0.88).toFixed(2)}) 0%, rgba(8,10,20,${Math.min(0.88, dim + 0.14).toFixed(2)}) 100%)`
+        : `linear-gradient(180deg, rgba(244,248,255,${Math.min(0.86, dim * 0.72 + 0.25).toFixed(2)}) 0%, rgba(232,240,252,${Math.min(0.92, dim * 0.78 + 0.32).toFixed(2)}) 100%)`;
+      const fallback = state.customWallpaperDataUri && state.customWallpaperDataUri !== activeSrc ? state.customWallpaperDataUri : "";
       bd.innerHTML = `
-        <img class="theme-photo" src="${state.customWallpaperDataUri}" style="filter:blur(${blur}px) saturate(1.1)" alt="" />
-        <div class="theme-veil" style="background:linear-gradient(180deg, rgba(6,9,18,${(dim * 0.88).toFixed(2)}) 0%, rgba(8,10,20,${Math.min(0.88, dim + 0.14).toFixed(2)}) 100%)"></div>
+        <img class="theme-photo" src="${esc(activeSrc)}" data-fallback="${esc(fallback)}" onerror="if(this.dataset.fallback && this.src!==this.dataset.fallback){this.src=this.dataset.fallback;}" style="filter:blur(${blur}px) saturate(1.1)" alt="" />
+        <div class="theme-veil" style="background:${veilColor}"></div>
       `;
       return;
     }
@@ -1353,7 +1372,7 @@ public static class InternalPagesRenderer
 
   const applyBodyClass = () => {
     const tid = (state.themeId || "aurora").toLowerCase();
-    const isLightTheme = tid === "daylight" || (!state.darkMode && tid === "custom" && !state.customWallpaperDataUri);
+    const isLightTheme = tid === "daylight" || (!state.darkMode && (tid === "custom" || tid === "obsidian"));
     const useDark = state.isIncognito || (!isLightTheme && (state.darkMode || tid !== "daylight"));
     document.body.classList.toggle("dark", useDark);
     document.body.classList.toggle("incognito", !!state.isIncognito);
@@ -1398,7 +1417,7 @@ public static class InternalPagesRenderer
     `;
   };
 
-  const isSidebarExpanded = () => localStorage.getItem("velto_sb_expanded") === "1";
+  const isSidebarExpanded = () => !!state.sidebarExpanded;
 
   const renderUnifiedSidebar = () => {
     const expanded = isSidebarExpanded();
@@ -1432,10 +1451,10 @@ public static class InternalPagesRenderer
         </div>
 
         ${navItems.map(n => `
-          <button class="sb-nav-item ${cur === n.id ? "active" : ""}" title="${n.label}" onclick="window.__nav('velto://${n.id}')">
+          <button class="sb-nav-item ${cur === n.id ? "active" : ""}" title="${n.label}" data-route="velto://${n.id}" onclick="window.__nav(this.dataset.route)">
             ${iconSvg(n.icon, 16, "currentColor")}
             <span class="sb-nav-label">${n.label}</span>
-            ${n.badge !== "" ? `<span class="sb-nav-badge">${esc(n.badge)}</span>` : ""}
+            ${n.badge !== "" ? `<span id="sb-badge-${n.id}" class="sb-nav-badge">${esc(n.badge)}</span>` : `<span id="sb-badge-${n.id}" class="sb-nav-badge" style="display:none"></span>`}
           </button>
         `).join("")}
 
@@ -1468,8 +1487,8 @@ public static class InternalPagesRenderer
       : `${state.passwords.length} Saved Logins`;
 
     const dialHtml = state.bookmarks.slice(0, 11).map(b => `
-      <div class="dial-tile" onclick="window.__nav('${esc(b.url)}')">
-        <button class="dial-del" title="Remove shortcut" onclick="event.stopPropagation(); window.__delBm('${esc(b.id)}')">✕</button>
+      <div class="dial-tile" data-url="${esc(b.url)}" onclick="window.__nav(this.dataset.url)">
+        <button class="dial-del" title="Remove shortcut" data-id="${esc(b.id)}" onclick="event.stopPropagation(); window.__delBm(this.dataset.id)">✕</button>
         ${brandBadge(b.title, b.url)}
         <div class="dial-label">${esc(b.title)}</div>
         <div class="dial-domain">${esc(hostOf(b.url) || "bookmark")}</div>
@@ -1612,11 +1631,11 @@ public static class InternalPagesRenderer
             ${shown ? esc(p.password) : "•".repeat(Math.min(14, Math.max(8, (p.password || "").length)))}
           </div>
           <div style="display:flex;flex-wrap:wrap;gap:6px">
-            <button class="btn-soft" onclick="window.__togglePwEye('${esc(p.id)}')" title="Show/Hide">${iconSvg("eye", 14)}</button>
-            <button class="btn-soft" onclick="window.__copyPwField('${esc(p.id)}','username')">Copy User</button>
-            <button class="btn-soft" onclick="window.__copyPwField('${esc(p.id)}','password')">${iconSvg("copy", 14)} Copy Pass</button>
-            <button class="btn-soft" onclick="window.__openPwModal('${esc(p.id)}')">Edit</button>
-            <button class="btn-danger" onclick="window.__delPw('${esc(p.id)}')">${iconSvg("trash", 14)}</button>
+            <button class="btn-soft" data-id="${esc(p.id)}" onclick="window.__togglePwEye(this.dataset.id)" title="Show/Hide">${iconSvg("eye", 14)}</button>
+            <button class="btn-soft" data-id="${esc(p.id)}" onclick="window.__copyPwField(this.dataset.id,'username')">Copy User</button>
+            <button class="btn-soft" data-id="${esc(p.id)}" onclick="window.__copyPwField(this.dataset.id,'password')">${iconSvg("copy", 14)} Copy Pass</button>
+            <button class="btn-soft" data-id="${esc(p.id)}" onclick="window.__openPwModal(this.dataset.id)">Edit</button>
+            <button class="btn-danger" data-id="${esc(p.id)}" onclick="window.__delPw(this.dataset.id)">${iconSvg("trash", 14)}</button>
           </div>
         </div>
       `;
@@ -1642,7 +1661,7 @@ public static class InternalPagesRenderer
           <p style="margin:4px 0 12px;font-size:13px;color:var(--muted);line-height:1.5">
             Enter your Master Vault PIN to view credentials, export CSV, or use 1-click autofill across websites.
           </p>
-          <form style="width:100%;display:flex;flex-direction:column;gap:10px" onsubmit="event.preventDefault(); send('velto_pw_unlock',{pin:document.getElementById('vault-unlock-pin').value});">
+          <form style="width:100%;display:flex;flex-direction:column;gap:10px" onsubmit="event.preventDefault(); const p=document.getElementById('vault-unlock-pin').value; if(!p){toast('Enter your Vault PIN');return;} send('velto_pw_unlock',{pin:p});">
             <input id="vault-unlock-pin" type="password" class="input-field" style="width:100%;text-align:center;font-size:16px;letter-spacing:0.18em" placeholder="Enter Vault PIN" autofocus />
             <button class="btn-primary" type="submit" style="justify-content:center;padding:11px 18px">
               ${iconSvg("unlock", 15, "#fff")} Unlock Password Vault
@@ -1705,6 +1724,9 @@ public static class InternalPagesRenderer
     const q = extFilter.trim().toLowerCase();
     const list = state.extensions.filter(e =>
       !q || (e.name + " " + e.description + " " + e.sourceLabel).toLowerCase().includes(q));
+    if (list.length === 0) {
+      return `<div class="card" style="grid-column:1/-1"><div style="color:var(--muted)">No extensions match your filter.</div></div>`;
+    }
     return list.map(ext => `
       <div class="card">
         <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px">
@@ -1716,7 +1738,7 @@ public static class InternalPagesRenderer
             </div>
           </div>
           <label class="switch">
-            <input type="checkbox" ${ext.enabled ? "checked" : ""} onchange="send('velto_ext_toggle', { id: '${esc(ext.id)}', enabled: this.checked })">
+            <input type="checkbox" ${ext.enabled ? "checked" : ""} data-id="${esc(ext.id)}" onchange="send('velto_ext_toggle', { id: this.dataset.id, enabled: this.checked })">
             <span class="slider"></span>
           </label>
         </div>
@@ -1724,8 +1746,8 @@ public static class InternalPagesRenderer
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:auto;padding-top:6px">
           <span class="pill accent">Match: ${esc(ext.urlPattern)}</span>
           <div style="display:flex;gap:6px">
-            ${!ext.builtIn ? `<button class="btn-soft" style="padding:5px 10px;font-size:12px" onclick="window.__openExtEditor('${esc(ext.id)}')">Edit Code</button>` : ""}
-            ${!ext.builtIn ? `<button class="btn-danger" style="padding:5px 10px;font-size:12px" onclick="send('velto_ext_remove', { id: '${esc(ext.id)}' })">Remove</button>` : ""}
+            ${!ext.builtIn ? `<button class="btn-soft" style="padding:5px 10px;font-size:12px" data-id="${esc(ext.id)}" onclick="window.__openExtEditor(this.dataset.id)">Edit Code</button>` : ""}
+            ${!ext.builtIn ? `<button class="btn-danger" style="padding:5px 10px;font-size:12px" data-id="${esc(ext.id)}" onclick="send('velto_ext_remove', { id: this.dataset.id })">Remove</button>` : ""}
           </div>
         </div>
       </div>
@@ -1763,7 +1785,7 @@ public static class InternalPagesRenderer
         </div>
       </div>
 
-      <form class="toolbar-row" onsubmit="event.preventDefault(); const v=document.getElementById('quick-ext-url').value; if(v){send('velto_ext_add_url',{input:v}); document.getElementById('quick-ext-url').value='';}">
+      <form class="toolbar-row" onsubmit="event.preventDefault(); const v=document.getElementById('quick-ext-url').value.trim(); if(!v){toast('Paste Chrome Web Store URL, Extension ID, or .user.js URL');return;} send('velto_ext_add_url',{input:v}); document.getElementById('quick-ext-url').value='';">
         <input id="quick-ext-url" class="input-field search-flex" placeholder="Paste Chrome Web Store URL, 32-char Extension ID, or Userscript URL..." />
         <button class="btn-primary" type="submit">${iconSvg("plus", 15, "#fff")} Install Chrome Ext</button>
       </form>
@@ -1783,12 +1805,16 @@ public static class InternalPagesRenderer
       return true;
     });
     if (filtered.length === 0) {
-      return `<div class="card"><div style="color:var(--muted)">No downloads in this view yet.</div></div>`;
+      return `<div class="card"><div style="color:var(--muted)">No downloads in this view yet. Paste a direct download link above or download files while browsing.</div></div>`;
     }
     return filtered.map(d => {
       const dlMb = (d.downloadedBytes / (1024 * 1024)).toFixed(1);
       const totMb = d.totalBytes > 0 ? (d.totalBytes / (1024 * 1024)).toFixed(1) : "?";
-      const pct = d.status === "Completed" ? 100 : (d.totalBytes > 0 ? Math.min(100, Math.round(d.downloadedBytes * 100 / d.totalBytes)) : 25);
+      const pct = d.status === "Completed"
+        ? 100
+        : (d.totalBytes > 0
+            ? Math.min(100, Math.round(d.downloadedBytes * 100 / d.totalBytes))
+            : (d.status === "Downloading" ? 18 : 0));
       const stCls = d.status === "Completed" ? "ok" : (d.status === "Failed" ? "bad" : (d.status === "Paused" ? "warn" : "accent"));
       const extLbl = esc((d.fileName.split('.').pop() || 'FILE').slice(0, 4).toUpperCase());
       return `
@@ -1798,16 +1824,16 @@ public static class InternalPagesRenderer
             <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px;flex-wrap:wrap">
               <strong style="font-size:14px">${esc(d.fileName)}</strong>
               <span class="pill ${stCls}">${esc(d.status)}</span>
-              <span style="font-size:12px;color:var(--muted)">${esc(d.speedLabel)}</span>
+              ${d.speedLabel && d.speedLabel !== d.status ? `<span style="font-size:12px;color:var(--muted)">${esc(d.speedLabel)}</span>` : ""}
             </div>
             <div class="prog-track"><div class="prog-fill" style="width:${pct}%"></div></div>
             <div style="font-size:12px;color:var(--muted);margin-top:6px">${dlMb} / ${totMb} MB · ${esc(d.localPath)}</div>
           </div>
           <div style="display:flex;flex-wrap:wrap;gap:6px">
-            ${d.status === "Downloading" ? `<button class="btn-soft" onclick="send('velto_dl_pause',{id:'${esc(d.id)}'})">Pause</button>` : ""}
-            ${(d.status === "Paused" || d.status === "Failed") ? `<button class="btn-primary" onclick="send('velto_dl_resume',{id:'${esc(d.id)}'})">Resume</button>` : ""}
-            ${d.status === "Completed" ? `<button class="btn-primary" onclick="send('velto_dl_open',{id:'${esc(d.id)}'})">Open File</button>` : ""}
-            <button class="btn-danger" onclick="send('velto_dl_delete',{id:'${esc(d.id)}'})">Delete</button>
+            ${d.status === "Downloading" ? `<button class="btn-soft" data-id="${esc(d.id)}" onclick="send('velto_dl_pause',{id:this.dataset.id})">Pause</button>` : ""}
+            ${(d.status === "Paused" || d.status === "Failed") ? `<button class="btn-primary" data-id="${esc(d.id)}" onclick="send('velto_dl_resume',{id:this.dataset.id})">${d.status === "Failed" ? "Retry" : "Resume"}</button>` : ""}
+            ${d.status === "Completed" ? `<button class="btn-primary" data-id="${esc(d.id)}" onclick="send('velto_dl_open',{id:this.dataset.id})">Open File</button>` : ""}
+            <button class="btn-danger" data-id="${esc(d.id)}" onclick="send('velto_dl_delete',{id:this.dataset.id})">Delete</button>
           </div>
         </div>
       `;
@@ -1829,19 +1855,19 @@ public static class InternalPagesRenderer
       <div class="kpi-strip">
         <div class="kpi-card">
           <div class="quick-icon" style="background:rgba(59,130,246,0.14)">${iconSvg("dl", 18, "var(--accent)")}</div>
-          <div><div class="kpi-val">${state.downloads.length}</div><div class="kpi-lbl">Total Downloads</div></div>
+          <div><div id="dl-kpi-total" class="kpi-val">${state.downloads.length}</div><div class="kpi-lbl">Total Downloads</div></div>
         </div>
         <div class="kpi-card">
           <div class="quick-icon" style="background:rgba(217,119,6,0.14)">${iconSvg("speed", 18, "var(--amber)")}</div>
-          <div><div class="kpi-val">${activeDl}</div><div class="kpi-lbl">Active Transfers</div></div>
+          <div><div id="dl-kpi-active" class="kpi-val">${activeDl}</div><div class="kpi-lbl">Active Transfers</div></div>
         </div>
         <div class="kpi-card">
           <div class="quick-icon" style="background:rgba(5,150,105,0.14)">${iconSvg("shield", 18, "var(--emerald)")}</div>
-          <div><div class="kpi-val">${completedDl}</div><div class="kpi-lbl">Ready on Disk</div></div>
+          <div><div id="dl-kpi-done" class="kpi-val">${completedDl}</div><div class="kpi-lbl">Ready on Disk</div></div>
         </div>
       </div>
 
-      <form class="toolbar-row" onsubmit="event.preventDefault(); const u=document.getElementById('dl-url').value; if(u){send('velto_dl_start',{url:u}); document.getElementById('dl-url').value='';}">
+      <form class="toolbar-row" onsubmit="event.preventDefault(); const inp=document.getElementById('dl-url'); const u=inp.value.trim(); if(!/^https?:\/\//i.test(u)){toast('Enter a valid http:// or https:// file URL');return;} send('velto_dl_start',{url:u}); inp.value='';">
         <input id="dl-url" class="input-field search-flex" placeholder="Paste direct https:// file URL to start download..." />
         <button class="btn-primary" type="submit">${iconSvg("dl", 15, "#fff")} Start Download</button>
       </form>
@@ -1859,6 +1885,9 @@ public static class InternalPagesRenderer
   const renderBmItems = () => {
     const q = bmFilter.trim().toLowerCase();
     const list = state.bookmarks.filter(b => !q || (b.title + " " + b.url).toLowerCase().includes(q));
+    if (list.length === 0) {
+      return `<div class="card" style="grid-column:1/-1"><div style="color:var(--muted)">No bookmarks match your search. Click <strong>Add Bookmark</strong> to save a site.</div></div>`;
+    }
     return list.map(b => `
       <div class="card">
         <div style="display:flex;align-items:center;gap:12px">
@@ -1869,8 +1898,9 @@ public static class InternalPagesRenderer
           </div>
         </div>
         <div style="display:flex;gap:8px;margin-top:4px">
-          <button class="btn-primary" style="flex:1;justify-content:center" onclick="window.__nav('${esc(b.url)}')">Open</button>
-          <button class="btn-danger" onclick="window.__delBm('${esc(b.id)}')">${iconSvg("trash", 14)}</button>
+          <button class="btn-primary" style="flex:1;justify-content:center" data-url="${esc(b.url)}" onclick="window.__nav(this.dataset.url)">Open</button>
+          <button class="btn-soft" data-id="${esc(b.id)}" onclick="window.__openEditBookmark(this.dataset.id)">Edit</button>
+          <button class="btn-danger" data-id="${esc(b.id)}" onclick="window.__delBm(this.dataset.id)">${iconSvg("trash", 14)}</button>
         </div>
       </div>
     `).join("");
@@ -1899,14 +1929,14 @@ public static class InternalPagesRenderer
     return list.slice(0, 100).map(h => `
       <div class="row-card">
         ${brandBadge(h.title || "", h.url)}
-        <div style="min-width:0;flex:1;cursor:pointer" onclick="window.__nav('${esc(h.url)}')">
+        <div style="min-width:0;flex:1;cursor:pointer" data-url="${esc(h.url)}" onclick="window.__nav(this.dataset.url)">
           <div style="font-weight:700;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(h.title || h.url)}</div>
           <div style="font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(h.url)}</div>
         </div>
         <div style="display:flex;align-items:center;gap:10px">
           <span style="font-size:12px;color:var(--muted)">${esc(h.visitedAt)}</span>
-          <button class="btn-soft" onclick="window.__nav('${esc(h.url)}')">Open</button>
-          <button class="btn-danger" onclick="send('velto_hist_delete',{id:'${esc(h.id)}'})">${iconSvg("trash", 14)}</button>
+          <button class="btn-soft" data-url="${esc(h.url)}" onclick="window.__nav(this.dataset.url)">Open</button>
+          <button class="btn-danger" data-id="${esc(h.id)}" onclick="send('velto_hist_delete',{id:this.dataset.id})">${iconSvg("trash", 14)}</button>
         </div>
       </div>
     `).join("");
@@ -1977,18 +2007,30 @@ public static class InternalPagesRenderer
     ctx.fill();
   };
 
+  const renderDiagnosticsGrid = (d) => `
+    <div class="diag-item"><small>Public IP</small><strong>${esc(d.publicIp)}</strong></div>
+    <div class="diag-item"><small>ISP / Carrier</small><strong>${esc(d.isp)}</strong></div>
+    <div class="diag-item"><small>Location</small><strong>${esc(d.location)}</strong></div>
+    <div class="diag-item"><small>Edge Server</small><strong>${esc(d.server)}</strong></div>
+    <div class="diag-item"><small>Local IP</small><strong>${esc(d.localIp)}</strong></div>
+    <div class="diag-item"><small>Network Interface</small><strong>${esc(d.interfaceName)}</strong></div>
+    <div class="diag-item" style="grid-column:1/-1"><small>Device &amp; OS</small><strong>${esc(d.deviceOs)}</strong></div>
+  `;
+
   const renderSpeedTest = () => {
     const s = state.speedTest;
-    const d = state.Diagnostics || state.diagnostics;
+    const d = state.diagnostics || state.Diagnostics || {};
     return `
       <div class="page-header">
         <div>
           <h1 class="page-title">Network Speed Test</h1>
           <p class="page-sub">Native Cloudflare Anycast multi-stream throughput &amp; interface diagnostics.</p>
         </div>
-        ${s.isRunning
-          ? `<button class="btn-danger" onclick="send('velto_speedtest_stop')">Stop Test</button>`
-          : `<button class="btn-primary" onclick="send('velto_speedtest_start')">${iconSvg("speed", 15, "#fff")} Run Speed Test</button>`}
+        <div id="st-action-wrap">
+          ${s.isRunning
+            ? `<button class="btn-danger" onclick="send('velto_speedtest_stop')">Stop Test</button>`
+            : `<button class="btn-primary" onclick="send('velto_speedtest_start')">${iconSvg("speed", 15, "#fff")} Run Speed Test</button>`}
+        </div>
       </div>
 
       <div class="speed-hero">
@@ -2007,13 +2049,7 @@ public static class InternalPagesRenderer
           </div>
 
           <div class="diag-list" id="st-diag">
-            <div class="diag-item"><small>Public IP</small><strong>${esc(d.publicIp)}</strong></div>
-            <div class="diag-item"><small>ISP / Carrier</small><strong>${esc(d.isp)}</strong></div>
-            <div class="diag-item"><small>Location</small><strong>${esc(d.location)}</strong></div>
-            <div class="diag-item"><small>Edge Server</small><strong>${esc(d.server)}</strong></div>
-            <div class="diag-item"><small>Local IP</small><strong>${esc(d.localIp)}</strong></div>
-            <div class="diag-item"><small>Network Interface</small><strong>${esc(d.interfaceName)}</strong></div>
-            <div class="diag-item" style="grid-column:1/-1"><small>Device &amp; OS</small><strong>${esc(d.deviceOs)}</strong></div>
+            ${renderDiagnosticsGrid(d)}
           </div>
         </div>
       </div>
@@ -2029,7 +2065,8 @@ public static class InternalPagesRenderer
       </button>
     `).join("");
 
-    const customActive = state.themeId === "custom" && !!state.customWallpaperDataUri;
+    const activeCustomSrc = state.customWallpaperUrl || state.customWallpaperDataUri;
+    const customActive = state.themeId === "custom" && !!activeCustomSrc;
     const accentDots = ACCENT_PRESETS.map(a => `
       <button class="accent-dot ${(state.accentPreset || "auto") === a.id ? "active" : ""}" title="${esc(a.label)}"
         style="background:linear-gradient(135deg,${a.c1},${a.c2})"
@@ -2038,14 +2075,18 @@ public static class InternalPagesRenderer
 
     const savedThumbs = (state.uploadedWallpapers || []).map(fname => {
       const isCur = state.customWallpaperFile === fname && state.themeId === "custom";
+      const thumbUrl = wallpaperUrlFor(fname);
       return `
-        <div class="thumb-item ${isCur ? "active" : ""}" onclick="send('velto_theme_pick_wallpaper',{fileName:'${esc(fname)}'})" title="${esc(fname)}">
-          ${isCur && state.customWallpaperDataUri ? `<img src="${state.customWallpaperDataUri}" alt="" />` : `<div style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;background:var(--card);font-size:10px;padding:4px;text-align:center">${esc(fname)}</div>`}
-          <button class="thumb-del" title="Delete wallpaper" onclick="event.stopPropagation(); send('velto_theme_delete_wallpaper',{fileName:'${esc(fname)}'})">✕</button>
+        <div class="thumb-item ${isCur ? "active" : ""}" data-file="${esc(fname)}" onclick="send('velto_theme_pick_wallpaper',{fileName:this.dataset.file})" title="${esc(fname)}">
+          <img src="${esc(thumbUrl)}" alt="${esc(fname)}" onerror="this.style.display='none';this.nextElementSibling.style.display='flex'" />
+          <div style="display:none;width:100%;height:100%;align-items:center;justify-content:center;background:var(--card);font-size:10px;padding:4px;text-align:center">${esc(fname)}</div>
+          <button class="thumb-del" title="Delete wallpaper" data-file="${esc(fname)}" onclick="event.stopPropagation(); send('velto_theme_delete_wallpaper',{fileName:this.dataset.file})">✕</button>
         </div>
       `;
     }).join("");
 
+    const blurId = compact ? "m-blur-lbl" : "s-blur-lbl";
+    const dimId = compact ? "m-dim-lbl" : "s-dim-lbl";
     return `
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:8px">
         <div>
@@ -2057,9 +2098,9 @@ public static class InternalPagesRenderer
 
       <div class="theme-grid">
         ${presetCards}
-        ${state.customWallpaperDataUri ? `
+        ${activeCustomSrc ? `
           <button class="theme-option ${customActive ? "active" : ""}" onclick="send('velto_theme_select',{themeId:'custom'})">
-            <div class="theme-preview" style="background:url('${state.customWallpaperDataUri}') center/cover no-repeat"></div>
+            <div class="theme-preview" style="background:url('${esc(activeCustomSrc)}') center/cover no-repeat"></div>
             <div style="font-weight:700;font-size:12.5px">Custom PC Image</div>
             <div style="font-size:11px;color:var(--muted)">Uploaded photo</div>
           </button>
@@ -2075,12 +2116,16 @@ public static class InternalPagesRenderer
 
       <div style="display:grid;grid-template-columns:${compact ? "1fr" : "1fr 1fr"};gap:12px;margin-bottom:12px">
         <div class="form-group" style="margin:0">
-          <label>Backdrop Blur (${state.wallpaperBlurPx || 0}px)</label>
-          <input type="range" min="0" max="24" value="${state.wallpaperBlurPx || 0}" oninput="window.__saveSetting('wallpaperBlurPx', Number(this.value))" />
+          <label>Backdrop Blur (<span id="${blurId}">${state.wallpaperBlurPx || 0}px</span>)</label>
+          <input type="range" min="0" max="24" value="${state.wallpaperBlurPx || 0}"
+            oninput="window.__previewSlider('wallpaperBlurPx', Number(this.value), '${blurId}', 'px')"
+            onchange="window.__commitSlider('wallpaperBlurPx', Number(this.value))" />
         </div>
         <div class="form-group" style="margin:0">
-          <label>Overlay Dimming (${state.wallpaperDimPercent ?? 32}%)</label>
-          <input type="range" min="10" max="85" value="${state.wallpaperDimPercent ?? 32}" oninput="window.__saveSetting('wallpaperDimPercent', Number(this.value))" />
+          <label>Overlay Dimming (<span id="${dimId}">${state.wallpaperDimPercent ?? 32}%</span>)</label>
+          <input type="range" min="10" max="85" value="${state.wallpaperDimPercent ?? 32}"
+            oninput="window.__previewSlider('wallpaperDimPercent', Number(this.value), '${dimId}', '%')"
+            onchange="window.__commitSlider('wallpaperDimPercent', Number(this.value))" />
         </div>
       </div>
 
@@ -2290,14 +2335,29 @@ public static class InternalPagesRenderer
     document.getElementById("app").innerHTML = html;
     renderUpdateModal();
     if (state.route === "speedtest") {
-      drawSpeedGauge(state.speedTest.gaugeMbps || 0, !!(state.darkMode || state.isIncognito));
+      drawSpeedGauge(state.speedTest.gaugeMbps || 0, document.body.classList.contains("dark"));
     }
   };
 
   window.__toggleSidebar = () => {
-    localStorage.setItem("velto_sb_expanded", isSidebarExpanded() ? "0" : "1");
+    const next = !isSidebarExpanded();
+    state.sidebarExpanded = next;
     const sb = document.querySelector(".velto-sidebar");
-    if (sb) sb.classList.toggle("expanded", isSidebarExpanded());
+    if (sb) sb.classList.toggle("expanded", next);
+    send("velto_setting_update", { key: "sidebarExpanded", value: next, silent: true });
+  };
+
+  window.__previewSlider = (key, val, labelId, suffix) => {
+    state[key] = val;
+    const lbl = document.getElementById(labelId);
+    if (lbl) lbl.textContent = val + suffix;
+    renderBackdropLayer();
+  };
+
+  window.__commitSlider = (key, val) => {
+    state[key] = val;
+    send("velto_setting_update", { key, value: val, silent: true });
+    renderBackdropLayer();
   };
 
   window.__openSetPinModal = () => {
@@ -2320,7 +2380,7 @@ public static class InternalPagesRenderer
       <div class="form-group"><label>Current Master PIN</label><input id="m-pin-cur" type="password" class="input-field" placeholder="Enter current PIN" autofocus /></div>
       <div style="display:flex;justify-content:flex-end;gap:8px">
         <button class="btn-soft" onclick="document.getElementById('modal-root').classList.remove('open')">Cancel</button>
-        <button class="btn-danger" onclick="const p=document.getElementById('m-pin-cur').value; if(p){send('velto_pw_remove_pin',{pin:p}); document.getElementById('modal-root').classList.remove('open');}">Remove PIN</button>
+        <button class="btn-danger" onclick="const p=document.getElementById('m-pin-cur').value; if(!p){toast('Enter current PIN');return;} send('velto_pw_remove_pin',{pin:p}); document.getElementById('modal-root').classList.remove('open');">Remove PIN</button>
       </div>
     `);
   };
@@ -2358,7 +2418,7 @@ public static class InternalPagesRenderer
       applyBodyClass();
     }
     if (key === "searchEngine" && (state.route === "start" || state.route === "incognito")) render();
-    if (key === "darkMode" && state.route === "speedtest") drawSpeedGauge(state.speedTest.gaugeMbps || 0, !!(state.darkMode || state.isIncognito));
+    if (key === "darkMode" && state.route === "speedtest") drawSpeedGauge(state.speedTest.gaugeMbps || 0, document.body.classList.contains("dark"));
     if (key !== "wallpaperBlurPx" && key !== "wallpaperDimPercent") toast("Settings saved");
   };
 
@@ -2374,11 +2434,25 @@ public static class InternalPagesRenderer
   window.__openAddShortcut = () => {
     openModal(`
       <h3 style="margin:0 0 14px">Add Shortcut / Bookmark</h3>
-      <div class="form-group"><label>Title</label><input id="m-bm-t" class="input-field" placeholder="GitHub" /></div>
+      <div class="form-group"><label>Title</label><input id="m-bm-t" class="input-field" placeholder="GitHub" autofocus /></div>
       <div class="form-group"><label>Website URL</label><input id="m-bm-u" class="input-field" placeholder="https://github.com" /></div>
       <div style="display:flex;justify-content:flex-end;gap:8px">
-        <button class="btn-soft" onclick="document.getElementById('modal-root').click()">Cancel</button>
-        <button class="btn-primary" onclick="const t=document.getElementById('m-bm-t').value, u=document.getElementById('m-bm-u').value; if(u){send('velto_bm_add',{title:t,url:u}); document.getElementById('modal-root').classList.remove('open');}">Save</button>
+        <button class="btn-soft" onclick="document.getElementById('modal-root').classList.remove('open')">Cancel</button>
+        <button class="btn-primary" onclick="const t=document.getElementById('m-bm-t').value, u=document.getElementById('m-bm-u').value.trim(); if(!u){toast('Enter a valid URL');return;} send('velto_bm_add',{title:t,url:u}); document.getElementById('modal-root').classList.remove('open');">Save</button>
+      </div>
+    `);
+  };
+
+  window.__openEditBookmark = (id) => {
+    const bm = state.bookmarks.find(b => b.id === id);
+    if (!bm) return;
+    openModal(`
+      <h3 style="margin:0 0 14px">Edit Bookmark</h3>
+      <div class="form-group"><label>Title</label><input id="m-bm-et" class="input-field" value="${esc(bm.title)}" autofocus /></div>
+      <div class="form-group"><label>Website URL</label><input id="m-bm-eu" class="input-field" value="${esc(bm.url)}" /></div>
+      <div style="display:flex;justify-content:flex-end;gap:8px">
+        <button class="btn-soft" onclick="document.getElementById('modal-root').classList.remove('open')">Cancel</button>
+        <button class="btn-primary" data-id="${esc(bm.id)}" onclick="const t=document.getElementById('m-bm-et').value, u=document.getElementById('m-bm-eu').value.trim(); if(!u){toast('Enter a valid URL');return;} send('velto_bm_edit',{id:this.dataset.id,title:t,url:u}); document.getElementById('modal-root').classList.remove('open'); toast('Bookmark updated');">Update</button>
       </div>
     `);
   };
@@ -2403,14 +2477,21 @@ public static class InternalPagesRenderer
     const ex = id ? state.passwords.find(x => x.id === id) : null;
     openModal(`
       <h3 style="margin:0 0 14px">${ex ? "Edit Saved Login" : "Add Saved Password"}</h3>
-      <div class="form-group"><label>Site Name</label><input id="m-pw-s" class="input-field" value="${esc(ex?.siteName || "")}" placeholder="GitHub" /></div>
+      <div class="form-group"><label>Site Name</label><input id="m-pw-s" class="input-field" value="${esc(ex?.siteName || "")}" placeholder="GitHub" autofocus /></div>
       <div class="form-group"><label>Site URL</label><input id="m-pw-u" class="input-field" value="${esc(ex?.siteUrl || "")}" placeholder="https://github.com" /></div>
       <div class="form-group"><label>Username / Email</label><input id="m-pw-usr" class="input-field" value="${esc(ex?.username || "")}" /></div>
-      <div class="form-group"><label>Password</label><input id="m-pw-p" class="input-field" value="${esc(ex?.password || "")}" /></div>
+      <div class="form-group">
+        <label>Password</label>
+        <div style="display:flex;gap:6px">
+          <input id="m-pw-p" type="password" class="input-field" style="flex:1" value="${esc(ex?.password || "")}" />
+          <button type="button" class="btn-soft" onclick="const i=document.getElementById('m-pw-p'); i.type=(i.type==='password'?'text':'password');">${iconSvg("eye", 14)}</button>
+          <button type="button" class="btn-soft" onclick="const i=document.getElementById('m-pw-p'); i.value=window.__genPw(16); i.type='text';">Generate</button>
+        </div>
+      </div>
       <div class="form-group"><label>Notes</label><input id="m-pw-n" class="input-field" value="${esc(ex?.notes || "")}" /></div>
       <div style="display:flex;justify-content:flex-end;gap:8px">
         <button class="btn-soft" onclick="document.getElementById('modal-root').classList.remove('open')">Cancel</button>
-        <button class="btn-primary" onclick="send('velto_pw_upsert',{id:${JSON.stringify(id)},siteName:document.getElementById('m-pw-s').value,siteUrl:document.getElementById('m-pw-u').value,username:document.getElementById('m-pw-usr').value,password:document.getElementById('m-pw-p').value,notes:document.getElementById('m-pw-n').value}); document.getElementById('modal-root').classList.remove('open'); toast('Saved to vault');">Save</button>
+        <button class="btn-primary" onclick="const u=document.getElementById('m-pw-u').value.trim(), s=document.getElementById('m-pw-s').value.trim(), p=document.getElementById('m-pw-p').value; if(!p){toast('Enter a password');return;} if(!u && !s){toast('Enter Site Name or URL');return;} send('velto_pw_upsert',{id:${JSON.stringify(id)},siteName:s,siteUrl:u,username:document.getElementById('m-pw-usr').value,password:p,notes:document.getElementById('m-pw-n').value}); document.getElementById('modal-root').classList.remove('open'); toast('Saved to vault');">Save</button>
       </div>
     `);
   };
@@ -2419,7 +2500,7 @@ public static class InternalPagesRenderer
     const ex = id ? state.extensions.find(x => x.id === id) : null;
     openModal(`
       <h3 style="margin:0 0 14px">${ex ? "Edit Custom Extension" : "New Custom JS / CSS Extension"}</h3>
-      <div class="form-group"><label>Extension Name</label><input id="m-ex-n" class="input-field" value="${esc(ex?.name || "")}" placeholder="Dark Enhancer" /></div>
+      <div class="form-group"><label>Extension Name</label><input id="m-ex-n" class="input-field" value="${esc(ex?.name || "")}" placeholder="Dark Enhancer" autofocus /></div>
       <div class="form-group"><label>URL Match Pattern</label><input id="m-ex-p" class="input-field" value="${esc(ex?.urlPattern || "*")}" placeholder="* or *youtube.com*" /></div>
       <div class="form-group"><label>Description</label><input id="m-ex-d" class="input-field" value="${esc(ex?.description || "Custom script extension")}" /></div>
       <div class="form-group"><label>JavaScript</label><textarea id="m-ex-js" class="input-field code-area">${esc(ex?.customJs || "")}</textarea></div>
@@ -2449,8 +2530,19 @@ public static class InternalPagesRenderer
   window.veltoToast = (msg) => toast(msg);
 
   window.veltoUpdateDownloads = (downloads) => {
-    state.downloads = downloads;
+    state.downloads = downloads || [];
+    const sbBadge = document.getElementById("sb-badge-downloads");
+    if (sbBadge) {
+      sbBadge.textContent = state.downloads.length || "";
+      sbBadge.style.display = state.downloads.length > 0 ? "" : "none";
+    }
     if (state.route === "downloads") {
+      const tEl = document.getElementById("dl-kpi-total");
+      const aEl = document.getElementById("dl-kpi-active");
+      const dEl = document.getElementById("dl-kpi-done");
+      if (tEl) tEl.textContent = state.downloads.length;
+      if (aEl) aEl.textContent = state.downloads.filter(d => d.status === "Downloading").length;
+      if (dEl) dEl.textContent = state.downloads.filter(d => d.status === "Completed").length;
       const el = document.getElementById("dl-list");
       if (el) el.innerHTML = renderDownloadItems();
       else render();
@@ -2460,7 +2552,39 @@ public static class InternalPagesRenderer
   window.veltoUpdateSpeedTest = (speedTest, diagnostics) => {
     if (speedTest) state.speedTest = speedTest;
     if (diagnostics) state.diagnostics = diagnostics;
-    if (state.route === "speedtest") render();
+    if (state.route !== "speedtest") return;
+
+    const s = state.speedTest;
+    const mbpsEl = document.getElementById("st-mbps");
+    const phaseEl = document.getElementById("st-phase");
+    const pingEl = document.getElementById("st-ping");
+    const jitterEl = document.getElementById("st-jitter");
+    const dlEl = document.getElementById("st-dl");
+    const ulEl = document.getElementById("st-ul");
+    const diagEl = document.getElementById("st-diag");
+    const actEl = document.getElementById("st-action-wrap");
+
+    if (!mbpsEl) {
+      render();
+      return;
+    }
+
+    mbpsEl.innerHTML = `${s.gaugeMbps > 0 ? s.gaugeMbps.toFixed(1) : "0.0"} <span style="font-size:15px;color:var(--muted);font-weight:600">Mbps</span>`;
+    if (phaseEl) {
+      phaseEl.style.color = s.errorMessage ? "var(--rose)" : "var(--accent)";
+      phaseEl.textContent = s.errorMessage ? s.errorMessage : s.phase;
+    }
+    if (pingEl) pingEl.textContent = s.pingMs > 0 ? s.pingMs.toFixed(0) + " ms" : "-- ms";
+    if (jitterEl) jitterEl.textContent = s.jitterMs > 0 ? s.jitterMs.toFixed(1) + " ms" : "-- ms";
+    if (dlEl) dlEl.textContent = s.downloadMbps > 0 ? s.downloadMbps.toFixed(1) + " Mbps" : "-- Mbps";
+    if (ulEl) ulEl.textContent = s.uploadMbps > 0 ? s.uploadMbps.toFixed(1) + " Mbps" : "-- Mbps";
+    if (diagEl && state.diagnostics) diagEl.innerHTML = renderDiagnosticsGrid(state.diagnostics);
+    if (actEl) {
+      actEl.innerHTML = s.isRunning
+        ? `<button class="btn-danger" onclick="send('velto_speedtest_stop')">Stop Test</button>`
+        : `<button class="btn-primary" onclick="send('velto_speedtest_start')">${iconSvg("speed", 15, "#fff")} Run Speed Test</button>`;
+    }
+    drawSpeedGauge(s.gaugeMbps || 0, document.body.classList.contains("dark"));
   };
 
   window.veltoSyncUpdateModal = (showUpdateModal, isCheckingUpdate, releaseInfo, updateDownload) => {

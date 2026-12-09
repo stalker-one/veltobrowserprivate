@@ -22,6 +22,7 @@ public sealed class BrowserSettingsData
     public int WallpaperBlurPx { get; set; } = 0;
     public int WallpaperDimPercent { get; set; } = 32;
     public string AccentPreset { get; set; } = "auto";
+    public bool SidebarExpanded { get; set; } = false;
     public bool ShowBookmarksBar { get; set; } = true;
     public bool AdBlockerEnabled { get; set; } = true;
     public bool YouTubeAdBlockEnabled { get; set; } = true;

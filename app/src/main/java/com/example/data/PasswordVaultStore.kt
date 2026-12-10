@@ -509,6 +509,51 @@ object PasswordVaultStore {
         return decryptAesGcmBytes(key, encoded, null)
     }
 
+    private const val CLOUD_SYNC_PROJECT_ID = "gen-lang-client-0724859608"
+    private const val CLOUD_SYNC_KDF_ITERATIONS = 100_000
+    private const val CLOUD_SYNC_PREFIX = "v1:"
+
+    private fun deriveCloudSyncKey(uid: String): SecretKey {
+        val passwordChars = "velto-sync-key:$uid:v1".toCharArray()
+        val saltBytes = "velto-salt:$uid:$CLOUD_SYNC_PROJECT_ID".toByteArray(Charsets.UTF_8)
+        var rawKey: ByteArray? = null
+        return try {
+            val spec = PBEKeySpec(passwordChars, saltBytes, CLOUD_SYNC_KDF_ITERATIONS, 256)
+            rawKey = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
+            SecretKeySpec(rawKey.copyOf(), "AES")
+        } finally {
+            passwordChars.fill('\u0000')
+            saltBytes.fill(0)
+            rawKey?.fill(0)
+        }
+    }
+
+    fun encryptForCloudSync(uid: String, plaintext: String): String {
+        val cleanUid = uid.trim()
+        require(cleanUid.isNotEmpty() && cleanUid != "local_device") { "Valid UID required for cloud password sync" }
+        val key = deriveCloudSyncKey(cleanUid)
+        val iv = ByteArray(GCM_IV_LEN).also { SecureRandom().nextBytes(it) }
+        val aad = cleanUid.toByteArray(Charsets.UTF_8)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
+        cipher.updateAAD(aad)
+        val cipherWithTag = cipher.doFinal(plaintext.toByteArray(Charsets.UTF_8))
+        val combined = ByteArray(iv.size + cipherWithTag.size)
+        System.arraycopy(iv, 0, combined, 0, iv.size)
+        System.arraycopy(cipherWithTag, 0, combined, iv.size, cipherWithTag.size)
+        return CLOUD_SYNC_PREFIX + Base64.encodeToString(combined, Base64.NO_WRAP)
+    }
+
+    fun decryptFromCloudSync(uid: String, payload: String): String? {
+        val cleanUid = uid.trim()
+        if (cleanUid.isEmpty() || !payload.startsWith(CLOUD_SYNC_PREFIX)) return null
+        return runCatching {
+            val key = deriveCloudSyncKey(cleanUid)
+            val aad = cleanUid.toByteArray(Charsets.UTF_8)
+            decryptAesGcmBytes(key, payload.removePrefix(CLOUD_SYNC_PREFIX), aad)
+        }.getOrNull()
+    }
+
     private fun sanitizeScope(scopeKey: String): String =
         scopeKey.replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "local_device" }
 }

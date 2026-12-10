@@ -132,6 +132,7 @@ fun DesktopBrowserShell(
     onFindInPage: () -> Unit,
     onPrintOrPdf: () -> Unit,
     onSummarizeAi: () -> Unit,
+    onOpenShieldDashboard: () -> Unit = {},
     onAutofillCredential: (SavedPasswordItem) -> Unit = {},
     content: @Composable () -> Unit
 ) {
@@ -295,7 +296,7 @@ fun DesktopBrowserShell(
                             color = ShieldEmerald.copy(alpha = 0.14f),
                             modifier = Modifier
                                 .clip(RoundedCornerShape(10.dp))
-                                .clickable { onNavigateUrl("velto://settings") }
+                                .clickable { onOpenShieldDashboard() }
                                 .testTag("desktop_shield_badge")
                         ) {
                             Row(
@@ -304,13 +305,13 @@ fun DesktopBrowserShell(
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.Shield,
-                                    contentDescription = "Velto Shield",
+                                    contentDescription = "Velto Shield Dashboard",
                                     tint = ShieldEmerald,
                                     modifier = Modifier.size(13.dp)
                                 )
                                 Spacer(Modifier.width(4.dp))
                                 Text(
-                                    text = "${activeTab.trackersBlocked}",
+                                    text = "${maxOf(activeTab.trackersBlocked, uiState.shieldStats.totalBlocked)}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = ShieldEmerald,
                                     fontWeight = FontWeight.Bold
@@ -712,6 +713,14 @@ fun DesktopBrowserShell(
                                 onClick = {
                                     onToggleDesktopMenu(false)
                                     onNavigateUrl("velto://speedtest")
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Velto Shield (${uiState.shieldStats.totalBlocked} blocked)") },
+                                leadingIcon = { Icon(Icons.Filled.Shield, null, tint = ShieldEmerald) },
+                                onClick = {
+                                    onToggleDesktopMenu(false)
+                                    onOpenShieldDashboard()
                                 }
                             )
                             DropdownMenuItem(

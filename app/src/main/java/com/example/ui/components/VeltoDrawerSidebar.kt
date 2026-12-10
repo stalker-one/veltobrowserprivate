@@ -85,7 +85,8 @@ fun VeltoSidebarDrawerContent(
     onNavigatePage: (String) -> Unit,
     onToggleDesktopSite: () -> Unit,
     onToggleDarkMode: () -> Unit,
-    onToggleBottomAddressBar: () -> Unit
+    onToggleBottomAddressBar: () -> Unit,
+    onOpenShieldDashboard: () -> Unit = {}
 ) {
     val vpnState by VpnManager.state.collectAsStateWithLifecycle()
     val speedState by NetworkSpeedTestEngine.state.collectAsStateWithLifecycle()
@@ -166,7 +167,17 @@ fun VeltoSidebarDrawerContent(
                             fontWeight = FontWeight.Bold
                         )
                     )
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .clip(MaterialTheme.shapes.small)
+                            .clickable {
+                                onCloseDrawer()
+                                onOpenShieldDashboard()
+                            }
+                            .padding(vertical = 2.dp)
+                            .testTag("sidebar_shield_badge")
+                    ) {
                         Icon(
                             Icons.Filled.Shield,
                             contentDescription = null,
@@ -175,7 +186,7 @@ fun VeltoSidebarDrawerContent(
                         )
                         Spacer(Modifier.width(4.dp))
                         Text(
-                            text = "${uiState.totalTrackersBlocked} blocked",
+                            text = "${uiState.shieldStats.totalBlocked} blocked · ${uiState.shieldStats.formattedSavedData()}",
                             style = MaterialTheme.typography.labelSmall,
                             color = ShieldEmerald
                         )
@@ -304,6 +315,43 @@ fun VeltoSidebarDrawerContent(
                         .testTag("sidebar_${entry.url.removePrefix("velto://")}")
                 )
             }
+
+            NavigationDrawerItem(
+                label = {
+                    Text(
+                        text = "Velto Shield Dashboard",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Medium
+                    )
+                },
+                selected = false,
+                onClick = {
+                    onCloseDrawer()
+                    onOpenShieldDashboard()
+                },
+                icon = {
+                    Icon(
+                        imageVector = Icons.Filled.Shield,
+                        contentDescription = "Velto Shield Dashboard",
+                        tint = ShieldEmerald,
+                        modifier = Modifier.size(20.dp)
+                    )
+                },
+                badge = {
+                    Text(
+                        text = "${uiState.shieldStats.totalBlocked}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ShieldEmerald,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(ShieldEmerald.copy(alpha = 0.14f))
+                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                    )
+                },
+                modifier = Modifier
+                    .padding(vertical = 2.dp)
+                    .testTag("sidebar_shield_dashboard")
+            )
 
             Spacer(Modifier.height(10.dp))
             HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f))

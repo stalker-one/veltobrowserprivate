@@ -81,6 +81,7 @@ public sealed class MainBrowserForm : Form
     }
 
     private readonly BrowserSettingsData _settings;
+    private readonly ShieldStatsData _shieldStats;
     private readonly List<BookmarkEntry> _bookmarks;
     private readonly List<HistoryEntry> _history;
     private readonly List<DownloadRecord> _downloads;
@@ -89,8 +90,14 @@ public sealed class MainBrowserForm : Form
     private readonly List<BrowserTabSession> _tabs = new();
     private readonly Stack<ClosedTabRecord> _closedTabs = new();
     private readonly ToolTip _toolTip = new() { InitialDelay = 350, AutoPopDelay = 4000 };
+    private readonly VeltoCloudSyncService _cloudSync = new();
 
     public bool IsIncognitoWindow { get; }
+
+    private VeltoAuthSession? _authSession;
+    private bool _isCloudSyncing;
+    private string _lastSyncLabel = "Not synced";
+    private string _syncStatusText = "Sign in with Google to sync bookmarks, history, themes, Shield stats & passwords";
 
     private BrowserTabSession? _activeTab;
     private CoreWebView2Environment? _sharedEnv;
@@ -99,6 +106,7 @@ public sealed class MainBrowserForm : Form
     private bool _warmSpareReady;
     private bool _prewarmingSpare;
     private long _lastShieldSyncMs;
+    private long _lastShieldDiskSaveMs;
     private VeltoThemePalette _palette;
 
     private NetworkDiagnosticsInfo _diagnostics = VeltoSpeedTestService.GetLocalDiagnostics();
@@ -154,6 +162,7 @@ public sealed class MainBrowserForm : Form
     private readonly VeltoIconButton _downloadsBtn = new() { IconKind = VeltoIconKind.Download, Size = new Size(32, 32), IconSize = 15 };
     private readonly VeltoIconButton _extBtn = new() { IconKind = VeltoIconKind.Extension, Size = new Size(32, 32), IconSize = 15 };
     private readonly VeltoIconButton _speedTestBtn = new() { IconKind = VeltoIconKind.SpeedTest, Size = new Size(32, 32), IconSize = 15 };
+    private readonly VeltoIconButton _accountBtn = new() { IconKind = VeltoIconKind.UserAccount, Size = new Size(32, 32), IconSize = 15 };
     private readonly VeltoIconButton _menuBtn = new() { IconKind = VeltoIconKind.MoreDots, Size = new Size(32, 32), IconSize = 15 };
 
     private readonly FlowLayoutPanel _bookmarksBar = new() { Dock = DockStyle.Top, Height = 34, Padding = new Padding(14, 4, 14, 4), AutoScroll = false, WrapContents = false };
@@ -310,6 +319,12 @@ public sealed class MainBrowserForm : Form
     {
         IsIncognitoWindow = isIncognitoWindow;
         _settings = VeltoStorage.LoadSettings();
+        _shieldStats = VeltoStorage.LoadShieldStats();
+        _authSession = isIncognitoWindow ? null : VeltoCloudAuthService.LoadSession();
+        if (_authSession != null)
+        {
+            _syncStatusText = $"Signed in as {_authSession.Email}";
+        }
         _bookmarks = VeltoStorage.LoadBookmarks();
         _history = VeltoStorage.LoadHistory();
         _downloads = VeltoStorage.LoadDownloads();
@@ -348,6 +363,7 @@ public sealed class MainBrowserForm : Form
         KeyDown += OnFormKeyDown;
         FormClosed += (_, _) =>
         {
+            VeltoStorage.SaveShieldStats(_shieldStats);
             _telemetryTimer.Stop();
             _telemetryTimer.Dispose();
             _speedTestCts?.Cancel();
@@ -372,6 +388,10 @@ public sealed class MainBrowserForm : Form
             await CreateTabAsync(startUrl, incognito: IsIncognitoWindow);
             _ = PrewarmSpareWebViewAsync();
             _ = RunStartupUpdateCheckAsync();
+            if (_authSession != null && !IsIncognitoWindow)
+            {
+                _ = RunCloudSyncAsync();
+            }
         };
     }
 
@@ -440,7 +460,7 @@ public sealed class MainBrowserForm : Form
             }
 
             int rx = w - marginX;
-            var rightBtns = new[] { _menuBtn, _speedTestBtn, _extBtn, _downloadsBtn, _passwordsBtn, _shieldBtn };
+            var rightBtns = new[] { _menuBtn, _accountBtn, _speedTestBtn, _extBtn, _downloadsBtn, _passwordsBtn, _shieldBtn };
             foreach (var rBtn in rightBtns)
             {
                 if (!rBtn.Visible) continue;
@@ -572,13 +592,14 @@ public sealed class MainBrowserForm : Form
         _toolTip.SetToolTip(_securityBtn, "Connection Security & Site Info");
         _toolTip.SetToolTip(_clearUrlBtn, "Clear address bar");
         _toolTip.SetToolTip(_goUrlBtn, "Go to address or search");
-        _toolTip.SetToolTip(_shieldBtn, "Velto Shield & Privacy Settings");
+        _toolTip.SetToolTip(_shieldBtn, "Velto Shield — Live Blocked Ads, Trackers & Data Saved");
         _toolTip.SetToolTip(_autofillBtn, "Autofill Saved Credentials");
         _toolTip.SetToolTip(_bookmarkBtn, "Bookmark This Page");
         _toolTip.SetToolTip(_passwordsBtn, "Password Manager");
         _toolTip.SetToolTip(_downloadsBtn, "Downloads Manager");
         _toolTip.SetToolTip(_extBtn, "Chrome & Custom Extensions");
         _toolTip.SetToolTip(_speedTestBtn, "Network Speed Test");
+        _toolTip.SetToolTip(_accountBtn, _authSession != null ? $"Google Sync Active ({_authSession.Email})" : "Sign in with Google & Cloud Sync");
         _toolTip.SetToolTip(_menuBtn, "Customize and Control Velto-Browser");
 
         // 2. Properly Redesigned Omnibox URL Box (DPI-proof explicit positioning, zero clipping)
@@ -646,7 +667,7 @@ public sealed class MainBrowserForm : Form
         _toolbarRow.Controls.AddRange(new Control[]
         {
             _backBtn, _fwdBtn, _reloadBtn, _homeBtn, _omniboxPill,
-            _shieldBtn, _passwordsBtn, _downloadsBtn, _extBtn, _speedTestBtn, _menuBtn
+            _shieldBtn, _passwordsBtn, _downloadsBtn, _extBtn, _speedTestBtn, _accountBtn, _menuBtn
         });
         _toolbarRow.Layout += (_, _) => LayoutToolbar();
         _toolbarRow.Resize += (_, _) => LayoutToolbar();
@@ -724,8 +745,8 @@ public sealed class MainBrowserForm : Form
         {
             if (_activeTab != null) await NavigateTabAsync(_activeTab, _activeTab.IsIncognito ? "velto://incognito" : "velto://start");
         };
-        _securityBtn.Click += async (_, _) => await OpenOrFocusInternalTabAsync("velto://settings");
-        _shieldBtn.Click += async (_, _) => await OpenOrFocusInternalTabAsync("velto://settings");
+        _securityBtn.Click += async (_, _) => await OpenOrFocusInternalTabAsync("velto://shield");
+        _shieldBtn.Click += async (_, _) => await OpenOrFocusInternalTabAsync("velto://shield");
         _clearUrlBtn.Click += (_, _) =>
         {
             _omnibox.Clear();
@@ -757,6 +778,7 @@ public sealed class MainBrowserForm : Form
         _downloadsBtn.Click += async (_, _) => await OpenOrFocusInternalTabAsync("velto://downloads");
         _extBtn.Click += async (_, _) => await OpenOrFocusInternalTabAsync("velto://extensions");
         _speedTestBtn.Click += async (_, _) => await OpenOrFocusInternalTabAsync("velto://speedtest");
+        _accountBtn.Click += (_, _) => ShowAccountMenu();
         _menuBtn.Click += (_, _) => ShowMainMenu();
     }
 
@@ -770,6 +792,7 @@ public sealed class MainBrowserForm : Form
             {
                 _settings.UiLayoutId = id;
                 VeltoStorage.SaveSettings(_settings);
+                _cloudSync.QueueSettingsSync(_authSession, _settings, _shieldStats.TotalBlocked);
                 ApplyUiLayoutChrome();
                 await PushStateToOpenInternalTabsAsync();
             }));
@@ -832,6 +855,7 @@ public sealed class MainBrowserForm : Form
             _settings.ThemeId = "aurora";
         }
         VeltoStorage.SaveSettings(_settings);
+        _cloudSync.QueueSettingsSync(_authSession, _settings, _shieldStats.TotalBlocked);
         ApplyThemePalette();
         RebuildBookmarksBar();
         _ = PushStateToOpenInternalTabsAsync();
@@ -1057,19 +1081,37 @@ public sealed class MainBrowserForm : Form
         core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All);
         core.WebResourceRequested += (_, e) =>
         {
-            if (ExtensionsEngine.ShouldBlockRequest(e.Request.Uri, _settings.AdBlockerEnabled, _settings.YouTubeAdBlockEnabled))
+            var eval = ExtensionsEngine.EvaluateRequest(e.Request.Uri, _settings.AdBlockerEnabled, _settings.YouTubeAdBlockEnabled);
+            if (eval.Blocked)
             {
                 e.Response = core.Environment.CreateWebResourceResponse(Stream.Null, 200, "OK", "Content-Type: text/plain");
                 tab.TrackersBlocked++;
+                _shieldStats.RecordBlock(eval.Category, eval.Host, eval.EstimatedBytesSaved);
                 long nowMs = Environment.TickCount64;
+                long prevDiskMs = Interlocked.Read(ref _lastShieldDiskSaveMs);
+                if (nowMs - prevDiskMs >= 2000)
+                {
+                    Interlocked.Exchange(ref _lastShieldDiskSaveMs, nowMs);
+                    _ = Task.Run(() => VeltoStorage.SaveShieldStats(_shieldStats));
+                    _cloudSync.QueueShieldStatsSync(_authSession, _settings, _shieldStats);
+                }
                 long prevMs = Interlocked.Read(ref _lastShieldSyncMs);
-                if (ReferenceEquals(_activeTab, tab) && nowMs - prevMs >= 120 && !IsDisposed)
+                if (nowMs - prevMs >= 120 && !IsDisposed)
                 {
                     Interlocked.Exchange(ref _lastShieldSyncMs, nowMs);
                     BeginInvoke(() =>
                     {
-                        _shieldBtn.PillText = tab.TrackersBlocked.ToString();
-                        _shieldBtn.Invalidate();
+                        if (ReferenceEquals(_activeTab, tab))
+                        {
+                            _shieldBtn.PillText = _shieldStats.TotalBlocked.ToString();
+                            _shieldBtn.AutoMeasurePillWidth(52);
+                            _shieldBtn.Invalidate();
+                            _toolTip.SetToolTip(
+                                _shieldBtn,
+                                $"Velto Shield · {_shieldStats.TotalBlocked} blocked ({ShieldStatsData.FormatBytes(_shieldStats.SavedBytes)} saved) · Click for Breakdown");
+                            LayoutToolbar();
+                        }
+                        PushShieldStatsToOpenTabs();
                     });
                 }
             }
@@ -1329,6 +1371,7 @@ public sealed class MainBrowserForm : Form
                 _settings.ThemeId = themeId;
                 _settings.DarkMode = themeId != "daylight";
                 VeltoStorage.SaveSettings(_settings);
+                _cloudSync.QueueSettingsSync(_authSession, _settings, _shieldStats.TotalBlocked);
                 ApplyThemePalette();
                 RebuildBookmarksBar();
                 await PushStateToOpenInternalTabsAsync();
@@ -1341,6 +1384,7 @@ public sealed class MainBrowserForm : Form
                 {
                     _settings.UiLayoutId = layoutId;
                     VeltoStorage.SaveSettings(_settings);
+                    _cloudSync.QueueSettingsSync(_authSession, _settings, _shieldStats.TotalBlocked);
                     ApplyUiLayoutChrome();
                     await PushStateToOpenInternalTabsAsync();
                 }
@@ -1362,6 +1406,7 @@ public sealed class MainBrowserForm : Form
                         _settings.ThemeId = "custom";
                         _settings.DarkMode = true;
                         VeltoStorage.SaveSettings(_settings);
+                        _cloudSync.QueueSettingsSync(_authSession, _settings, _shieldStats.TotalBlocked);
                         ApplyThemePalette();
                         RebuildBookmarksBar();
                         await PushStateToOpenInternalTabsAsync();
@@ -1383,6 +1428,7 @@ public sealed class MainBrowserForm : Form
                     _settings.ThemeId = "custom";
                     _settings.DarkMode = true;
                     VeltoStorage.SaveSettings(_settings);
+                    _cloudSync.QueueSettingsSync(_authSession, _settings, _shieldStats.TotalBlocked);
                     ApplyThemePalette();
                     RebuildBookmarksBar();
                     await PushStateToOpenInternalTabsAsync();
@@ -1402,6 +1448,7 @@ public sealed class MainBrowserForm : Form
                         _settings.ThemeId = "aurora";
                     }
                     VeltoStorage.SaveSettings(_settings);
+                    _cloudSync.QueueSettingsSync(_authSession, _settings, _shieldStats.TotalBlocked);
                     ApplyThemePalette();
                     RebuildBookmarksBar();
                 }
@@ -1420,12 +1467,14 @@ public sealed class MainBrowserForm : Form
                     {
                         url = "https://" + url;
                     }
-                    _bookmarks.Insert(0, new BookmarkEntry
+                    var newBm = new BookmarkEntry
                     {
                         Title = string.IsNullOrWhiteSpace(title) ? PasswordVaultManager.NormalizeDomain(url) : title.Trim(),
                         Url = url.Trim()
-                    });
+                    };
+                    _bookmarks.Insert(0, newBm);
                     VeltoStorage.SaveBookmarks(_bookmarks);
+                    _cloudSync.PushBookmarkUpsert(_authSession, newBm);
                     RebuildBookmarksBar();
                     SyncToolbarFromActiveTab();
                     await PushStateToOpenInternalTabsAsync();
@@ -1449,6 +1498,7 @@ public sealed class MainBrowserForm : Form
                     bm.Url = url.Trim();
                     bm.Title = string.IsNullOrWhiteSpace(title) ? PasswordVaultManager.NormalizeDomain(bm.Url) : title.Trim();
                     VeltoStorage.SaveBookmarks(_bookmarks);
+                    _cloudSync.PushBookmarkUpsert(_authSession, bm);
                     RebuildBookmarksBar();
                     SyncToolbarFromActiveTab();
                     await PushStateToOpenInternalTabsAsync();
@@ -1460,6 +1510,7 @@ public sealed class MainBrowserForm : Form
                 string id = GetStr(root, "id");
                 _bookmarks.RemoveAll(b => b.Id == id);
                 VeltoStorage.SaveBookmarks(_bookmarks);
+                _cloudSync.DeleteSubDocument(_authSession, "bookmarks", id);
                 RebuildBookmarksBar();
                 SyncToolbarFromActiveTab();
                 await PushStateToOpenInternalTabsAsync();
@@ -1491,6 +1542,10 @@ public sealed class MainBrowserForm : Form
                     SyncToolbarFromActiveTab();
                     await PushStateToOpenInternalTabsAsync();
                     await ShowWebToastAsync(tab, "Password Vault unlocked");
+                    if (_authSession != null && !IsIncognitoWindow)
+                    {
+                        _ = RunCloudSyncAsync();
+                    }
                 }
                 else
                 {
@@ -1543,6 +1598,7 @@ public sealed class MainBrowserForm : Form
                 }
 
                 var ex = !string.IsNullOrEmpty(id) ? _passwords.FirstOrDefault(p => p.Id == id) : null;
+                SavedPasswordEntry savedPw;
                 if (ex != null)
                 {
                     ex.SiteName = string.IsNullOrWhiteSpace(siteName) ? PasswordVaultManager.NormalizeDomain(siteUrl) : siteName.Trim();
@@ -1551,19 +1607,22 @@ public sealed class MainBrowserForm : Form
                     ex.Password = pass;
                     ex.Notes = notes.Trim();
                     ex.UpdatedAt = DateTime.Now.ToString("MMM d, yyyy");
+                    savedPw = ex;
                 }
                 else
                 {
-                    _passwords.Insert(0, new SavedPasswordEntry
+                    savedPw = new SavedPasswordEntry
                     {
                         SiteName = string.IsNullOrWhiteSpace(siteName) ? PasswordVaultManager.NormalizeDomain(siteUrl) : siteName.Trim(),
                         SiteUrl = siteUrl.Trim(),
                         Username = user.Trim(),
                         Password = pass,
                         Notes = notes.Trim()
-                    });
+                    };
+                    _passwords.Insert(0, savedPw);
                 }
                 PasswordVaultManager.SavePasswords(_passwords);
+                _cloudSync.PushPasswordUpsert(_authSession, savedPw);
                 SyncToolbarFromActiveTab();
                 await PushStateToOpenInternalTabsAsync();
                 break;
@@ -1578,6 +1637,7 @@ public sealed class MainBrowserForm : Form
                 string id = GetStr(root, "id");
                 _passwords.RemoveAll(p => p.Id == id);
                 PasswordVaultManager.SavePasswords(_passwords);
+                _cloudSync.DeleteSubDocument(_authSession, "passwords", id);
                 SyncToolbarFromActiveTab();
                 await PushStateToOpenInternalTabsAsync();
                 break;
@@ -1600,6 +1660,7 @@ public sealed class MainBrowserForm : Form
                         if (keys.Add($"{PasswordVaultManager.NormalizeDomain(item.SiteUrl)}|{item.Username.ToLowerInvariant()}"))
                         {
                             _passwords.Insert(0, item);
+                            _cloudSync.PushPasswordUpsert(_authSession, item);
                             count++;
                         }
                     }
@@ -1635,15 +1696,18 @@ public sealed class MainBrowserForm : Form
                 {
                     ext.Enabled = enabled;
                     VeltoStorage.SaveExtensions(_extensions);
+                    _cloudSync.PushExtensionUpsert(_authSession, ext);
                     if (string.Equals(ext.Id, "ext_adblock", StringComparison.OrdinalIgnoreCase))
                     {
                         _settings.AdBlockerEnabled = enabled;
                         VeltoStorage.SaveSettings(_settings);
+                        _cloudSync.QueueSettingsSync(_authSession, _settings, _shieldStats.TotalBlocked);
                     }
                     else if (string.Equals(ext.Id, "ext_youtube_total_adblock", StringComparison.OrdinalIgnoreCase))
                     {
                         _settings.YouTubeAdBlockEnabled = enabled;
                         VeltoStorage.SaveSettings(_settings);
+                        _cloudSync.QueueSettingsSync(_authSession, _settings, _shieldStats.TotalBlocked);
                     }
                     await PushStateToOpenInternalTabsAsync();
                 }
@@ -1658,6 +1722,7 @@ public sealed class MainBrowserForm : Form
                     _extensions.RemoveAll(e => e.Id == ext.Id);
                     _extensions.Add(ext);
                     VeltoStorage.SaveExtensions(_extensions);
+                    _cloudSync.PushExtensionUpsert(_authSession, ext);
                     await PushStateToOpenInternalTabsAsync();
                     await ShowWebToastAsync(tab, $"Installed {ext.Name}");
                 }
@@ -1677,6 +1742,7 @@ public sealed class MainBrowserForm : Form
                     {
                         _extensions.Add(ext);
                         VeltoStorage.SaveExtensions(_extensions);
+                        _cloudSync.PushExtensionUpsert(_authSession, ext);
                         await PushStateToOpenInternalTabsAsync();
                         await ShowWebToastAsync(tab, $"Imported {ext.Name}");
                     }
@@ -1696,6 +1762,7 @@ public sealed class MainBrowserForm : Form
                 string js = GetStr(root, "customJs");
                 string css = GetStr(root, "customCss");
                 var ex = !string.IsNullOrEmpty(id) ? _extensions.FirstOrDefault(e => e.Id == id) : null;
+                BrowserExtensionEntry savedExt;
                 if (ex != null)
                 {
                     ex.Name = string.IsNullOrWhiteSpace(name) ? "Custom Extension" : name.Trim();
@@ -1703,10 +1770,11 @@ public sealed class MainBrowserForm : Form
                     ex.Description = desc.Trim();
                     ex.CustomJs = js;
                     ex.CustomCss = css;
+                    savedExt = ex;
                 }
                 else
                 {
-                    _extensions.Add(new BrowserExtensionEntry
+                    savedExt = new BrowserExtensionEntry
                     {
                         Id = "ext_custom_" + Guid.NewGuid().ToString("N")[..8],
                         Name = string.IsNullOrWhiteSpace(name) ? "Custom Extension" : name.Trim(),
@@ -1720,9 +1788,11 @@ public sealed class MainBrowserForm : Form
                         CustomJs = js,
                         CustomCss = css,
                         SourceLabel = "Custom Extension"
-                    });
+                    };
+                    _extensions.Add(savedExt);
                 }
                 VeltoStorage.SaveExtensions(_extensions);
+                _cloudSync.PushExtensionUpsert(_authSession, savedExt);
                 await PushStateToOpenInternalTabsAsync();
                 break;
             }
@@ -1731,6 +1801,7 @@ public sealed class MainBrowserForm : Form
                 string id = GetStr(root, "id");
                 _extensions.RemoveAll(e => e.Id == id && !e.BuiltIn);
                 VeltoStorage.SaveExtensions(_extensions);
+                _cloudSync.DeleteSubDocument(_authSession, "extensions", id);
                 await PushStateToOpenInternalTabsAsync();
                 break;
             }
@@ -1778,8 +1849,13 @@ public sealed class MainBrowserForm : Form
             }
             case "velto_dl_delete":
             {
-                var rec = _downloads.FirstOrDefault(d => d.Id == GetStr(root, "id"));
-                if (rec != null) VeltoDownloadEngine.DeleteFromDisk(rec, _downloads, NotifyDownloadsChanged);
+                string id = GetStr(root, "id");
+                var rec = _downloads.FirstOrDefault(d => d.Id == id);
+                if (rec != null)
+                {
+                    VeltoDownloadEngine.DeleteFromDisk(rec, _downloads, NotifyDownloadsChanged);
+                    _cloudSync.DeleteSubDocument(_authSession, "downloads", id);
+                }
                 break;
             }
             case "velto_dl_open_folder":
@@ -1791,13 +1867,19 @@ public sealed class MainBrowserForm : Form
                 string id = GetStr(root, "id");
                 _history.RemoveAll(h => h.Id == id);
                 VeltoStorage.SaveHistory(_history);
+                _cloudSync.DeleteSubDocument(_authSession, "history", id);
                 await PushStateToOpenInternalTabsAsync();
                 break;
             }
             case "velto_hist_clear":
             {
+                var ids = _history.Select(h => h.Id).ToList();
                 _history.Clear();
                 VeltoStorage.SaveHistory(_history);
+                foreach (string id in ids.Take(60))
+                {
+                    _cloudSync.DeleteSubDocument(_authSession, "history", id);
+                }
                 await PushStateToOpenInternalTabsAsync();
                 break;
             }
@@ -1871,6 +1953,7 @@ public sealed class MainBrowserForm : Form
                             break;
                     }
                     VeltoStorage.SaveSettings(_settings);
+                    _cloudSync.QueueSettingsSync(_authSession, _settings, _shieldStats.TotalBlocked);
                     await PushStateToOpenInternalTabsAsync(excludeTab: silent ? tab : null);
                 }
                 break;
@@ -1887,6 +1970,7 @@ public sealed class MainBrowserForm : Form
                 {
                     AdjustZoom(dEl.GetInt32());
                 }
+                _cloudSync.QueueSettingsSync(_authSession, _settings, _shieldStats.TotalBlocked);
                 await PushStateToOpenInternalTabsAsync();
                 break;
             }
@@ -1940,6 +2024,33 @@ public sealed class MainBrowserForm : Form
                 await OpenAndCheckUpdateModalAsync();
                 break;
             }
+            case "velto_auth_signin":
+            {
+                await SignInWithGoogleAndSyncAsync(tab);
+                break;
+            }
+            case "velto_auth_signout":
+            {
+                await SignOutGoogleAsync(tab);
+                break;
+            }
+            case "velto_auth_sync_now":
+            {
+                await RunCloudSyncAsync(showToastTab: tab);
+                break;
+            }
+            case "velto_shield_reset":
+            {
+                _shieldStats.Reset();
+                VeltoStorage.SaveShieldStats(_shieldStats);
+                foreach (var t in _tabs) t.TrackersBlocked = 0;
+                _cloudSync.PushShieldStatsImmediate(_authSession, _settings, _shieldStats);
+                SyncToolbarFromActiveTab();
+                PushShieldStatsToOpenTabs();
+                await PushStateToOpenInternalTabsAsync();
+                await ShowWebToastAsync(tab, "Velto Shield statistics cleared");
+                break;
+            }
         }
     }
 
@@ -1963,6 +2074,10 @@ public sealed class MainBrowserForm : Form
     private void NotifyDownloadsChanged()
     {
         if (IsDisposed) return;
+        foreach (var d in _downloads.Where(x => x.Status is "Completed" or "Failed" or "Paused").Take(10).ToList())
+        {
+            _cloudSync.PushDownloadUpsert(_authSession, d);
+        }
         BeginInvoke(() =>
         {
             SyncToolbarFromActiveTab();
@@ -2082,8 +2197,140 @@ public sealed class MainBrowserForm : Form
         Downloads = _downloads,
         Diagnostics = _diagnostics,
         SpeedTest = _speedTest,
-        ReleaseInfo = _releaseInfo
+        ReleaseInfo = _releaseInfo,
+        Account = BuildAccountState(),
+        ShieldStats = _shieldStats.CreateSnapshot()
         };
+    }
+
+    private CloudAccountState BuildAccountState() => new()
+    {
+        IsSignedIn = _authSession != null && _authSession.IsValid,
+        Uid = _authSession?.LocalId ?? "",
+        Email = _authSession?.Email ?? "",
+        DisplayName = _authSession?.DisplayName ?? "",
+        IsSyncing = _isCloudSyncing,
+        LastSyncLabel = _lastSyncLabel,
+        SyncStatusText = _syncStatusText
+    };
+
+    private void PushShieldStatsToOpenTabs()
+    {
+        if (IsDisposed) return;
+        string json = InternalPagesRenderer.SerializeForScript(_shieldStats.CreateSnapshot());
+        foreach (var t in _tabs.Where(x => x.Initialized && x.CurrentUrl.StartsWith("velto://", StringComparison.OrdinalIgnoreCase)).ToList())
+        {
+            if (t.WebView.CoreWebView2 != null)
+            {
+                _ = t.WebView.CoreWebView2.ExecuteScriptAsync($"if(window.veltoUpdateShieldStats) window.veltoUpdateShieldStats({json});");
+            }
+        }
+    }
+
+    private async Task SignInWithGoogleAndSyncAsync(BrowserTabSession? toastTab = null)
+    {
+        if (IsIncognitoWindow)
+        {
+            if (toastTab != null) await ShowWebToastAsync(toastTab, "Google Sign-In is disabled in Incognito windows");
+            return;
+        }
+        var env = await EnsureEnvironmentAsync();
+        var (ok, session, err) = await VeltoCloudAuthService.SignInWithGoogleAsync(this, env, _palette);
+        if (!ok || session == null)
+        {
+            if (!string.IsNullOrWhiteSpace(err) && toastTab != null)
+            {
+                await ShowWebToastAsync(toastTab, err);
+            }
+            return;
+        }
+        _authSession = session;
+        _syncStatusText = $"Signed in as {session.Email}";
+        SyncToolbarFromActiveTab();
+        await PushStateToOpenInternalTabsAsync();
+        await RunCloudSyncAsync(showToastTab: toastTab ?? _activeTab);
+    }
+
+    private async Task SignOutGoogleAsync(BrowserTabSession? toastTab = null)
+    {
+        VeltoCloudAuthService.SignOut();
+        _authSession = null;
+        _isCloudSyncing = false;
+        _lastSyncLabel = "Not synced";
+        _syncStatusText = "Signed out — local mode active";
+        SyncToolbarFromActiveTab();
+        await PushStateToOpenInternalTabsAsync();
+        if (toastTab != null) await ShowWebToastAsync(toastTab, "Signed out of Google Account");
+    }
+
+    private async Task RunCloudSyncAsync(BrowserTabSession? showToastTab = null)
+    {
+        if (_authSession == null || !_authSession.IsValid || IsDisposed) return;
+        _isCloudSyncing = true;
+        _syncStatusText = "Syncing with Google Cloud...";
+        await PushStateToOpenInternalTabsAsync();
+
+        var (ok, settingsChanged, layoutChanged, statusText) = await _cloudSync.FullSyncAsync(
+            _authSession,
+            _settings,
+            _shieldStats,
+            _bookmarks,
+            _history,
+            _extensions,
+            _passwords,
+            _downloads,
+            PasswordVaultManager.IsUnlocked,
+            act =>
+            {
+                if (IsDisposed) return;
+                if (InvokeRequired) Invoke(act);
+                else act();
+            });
+
+        if (IsDisposed) return;
+        _isCloudSyncing = false;
+        if (ok) _lastSyncLabel = DateTime.Now.ToString("h:mm tt");
+        _syncStatusText = statusText;
+
+        if (layoutChanged) ApplyUiLayoutChrome();
+        if (settingsChanged)
+        {
+            ApplyThemePalette();
+            ApplyZoomAll();
+        }
+        RebuildBookmarksBar();
+        SyncToolbarFromActiveTab();
+        await PushStateToOpenInternalTabsAsync();
+        if (showToastTab != null)
+        {
+            await ShowWebToastAsync(showToastTab, ok ? $"Synced across devices ({_authSession.Email})" : statusText);
+        }
+    }
+
+    private void ShowAccountMenu()
+    {
+        var menu = new ContextMenuStrip
+        {
+            Renderer = new VeltoMenuRenderer(_palette),
+            ShowImageMargin = true,
+            Padding = new Padding(4)
+        };
+        if (_authSession != null && _authSession.IsValid)
+        {
+            string label = string.IsNullOrWhiteSpace(_authSession.DisplayName) ? _authSession.Email : $"{_authSession.DisplayName} ({_authSession.Email})";
+            menu.Items.Add(VeltoMenuFactory.Item(label, VeltoIconKind.UserAccount, _palette, async (_, _) => await OpenOrFocusInternalTabAsync("velto://settings")));
+            menu.Items.Add(VeltoMenuFactory.Item($"Sync Now · {_lastSyncLabel}", VeltoIconKind.CloudSync, _palette, async (_, _) => await RunCloudSyncAsync(showToastTab: _activeTab)));
+            menu.Items.Add(VeltoMenuFactory.Item("Velto Shield Breakdown", VeltoIconKind.Shield, _palette, async (_, _) => await OpenOrFocusInternalTabAsync("velto://shield")));
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add(VeltoMenuFactory.Item("Sign Out", VeltoIconKind.Close, _palette, async (_, _) => await SignOutGoogleAsync(_activeTab)));
+        }
+        else
+        {
+            menu.Items.Add(VeltoMenuFactory.Item("Sign in with Google", VeltoIconKind.UserAccount, _palette, async (_, _) => await SignInWithGoogleAndSyncAsync(_activeTab)));
+            menu.Items.Add(VeltoMenuFactory.Item("Velto Shield Breakdown", VeltoIconKind.Shield, _palette, async (_, _) => await OpenOrFocusInternalTabAsync("velto://shield")));
+            menu.Items.Add(VeltoMenuFactory.Item("Sync Settings", VeltoIconKind.Settings, _palette, async (_, _) => await OpenOrFocusInternalTabAsync("velto://settings")));
+        }
+        menu.Show(_accountBtn, new Point(_accountBtn.Width - 230, _accountBtn.Height + 4));
     }
 
     private async Task PushTelemetryToStartTabsAsync()
@@ -2360,9 +2607,20 @@ public sealed class MainBrowserForm : Form
         _securityBtn.HoverColor = Color.FromArgb(50, _securityBtn.IconColor);
         _securityBtn.Invalidate();
 
-        _shieldBtn.PillText = t.TrackersBlocked.ToString();
+        _shieldBtn.PillText = _shieldStats.TotalBlocked.ToString();
         _shieldBtn.AutoMeasurePillWidth(52);
         _shieldBtn.Invalidate();
+        _toolTip.SetToolTip(
+            _shieldBtn,
+            $"Velto Shield · {_shieldStats.TotalBlocked} blocked ({ShieldStatsData.FormatBytes(_shieldStats.SavedBytes)} saved) · Click for Breakdown");
+
+        _accountBtn.BadgeDotColor = _authSession != null && _authSession.IsValid ? _palette.Emerald : null;
+        _toolTip.SetToolTip(
+            _accountBtn,
+            _authSession != null && _authSession.IsValid
+                ? $"Google Sync Active ({_authSession.Email}) · {_lastSyncLabel}"
+                : "Sign in with Google & Cloud Sync");
+        _accountBtn.Invalidate();
 
         _backBtn.Enabled = (!isVelto && t.WebView.CoreWebView2?.CanGoBack == true) || t.BackHistory.Count > 0;
         _fwdBtn.Enabled = (!isVelto && t.WebView.CoreWebView2?.CanGoForward == true) || t.ForwardHistory.Count > 0;
@@ -2425,22 +2683,26 @@ public sealed class MainBrowserForm : Form
         var existing = _passwords.FirstOrDefault(x =>
             PasswordVaultManager.NormalizeDomain(x.SiteUrl) == p.Domain &&
             x.Username.Equals(p.User, StringComparison.OrdinalIgnoreCase));
+        SavedPasswordEntry savedEntry;
         if (existing != null)
         {
             existing.Password = p.Pass;
             existing.UpdatedAt = DateTime.Now.ToString("MMM d, yyyy");
+            savedEntry = existing;
         }
         else
         {
-            _passwords.Insert(0, new SavedPasswordEntry
+            savedEntry = new SavedPasswordEntry
             {
                 SiteName = char.ToUpper(p.Domain[0]) + p.Domain[1..],
                 SiteUrl = p.Url,
                 Username = p.User,
                 Password = p.Pass
-            });
+            };
+            _passwords.Insert(0, savedEntry);
         }
         PasswordVaultManager.SavePasswords(_passwords);
+        _cloudSync.PushPasswordUpsert(_authSession, savedEntry);
         _pendingPassword = null;
         _savePasswordBar.Visible = false;
         SyncToolbarFromActiveTab();
@@ -2481,8 +2743,17 @@ public sealed class MainBrowserForm : Form
         var t = _activeTab;
         if (t == null) return;
         var existing = _bookmarks.FirstOrDefault(b => b.Url.Equals(t.CurrentUrl, StringComparison.OrdinalIgnoreCase));
-        if (existing != null) _bookmarks.Remove(existing);
-        else _bookmarks.Insert(0, new BookmarkEntry { Title = string.IsNullOrWhiteSpace(t.PageTitle) ? t.CurrentUrl : t.PageTitle, Url = t.CurrentUrl });
+        if (existing != null)
+        {
+            _bookmarks.Remove(existing);
+            _cloudSync.DeleteSubDocument(_authSession, "bookmarks", existing.Id);
+        }
+        else
+        {
+            var added = new BookmarkEntry { Title = string.IsNullOrWhiteSpace(t.PageTitle) ? t.CurrentUrl : t.PageTitle, Url = t.CurrentUrl };
+            _bookmarks.Insert(0, added);
+            _cloudSync.PushBookmarkUpsert(_authSession, added);
+        }
         VeltoStorage.SaveBookmarks(_bookmarks);
         RebuildBookmarksBar();
         SyncToolbarFromActiveTab();
@@ -2538,9 +2809,11 @@ public sealed class MainBrowserForm : Form
 
     private void RecordHistory(string title, string url)
     {
-        _history.Insert(0, new HistoryEntry { Title = title, Url = url });
+        var entry = new HistoryEntry { Title = title, Url = url };
+        _history.Insert(0, entry);
         if (_history.Count > 300) _history.RemoveRange(300, _history.Count - 300);
         VeltoStorage.SaveHistoryBackground(_history);
+        _cloudSync.PushHistoryCreate(_authSession, entry);
     }
 
     private async Task FindInActiveTabAsync(string query, bool forward)
@@ -2558,6 +2831,16 @@ public sealed class MainBrowserForm : Form
             ShowImageMargin = true,
             Padding = new Padding(4)
         };
+        if (_authSession != null && _authSession.IsValid)
+        {
+            menu.Items.Add(VeltoMenuFactory.Item($"Google Sync: {_authSession.Email}", VeltoIconKind.CloudSync, _palette, async (_, _) => await RunCloudSyncAsync(showToastTab: _activeTab)));
+        }
+        else
+        {
+            menu.Items.Add(VeltoMenuFactory.Item("Sign in with Google (Cloud Sync)", VeltoIconKind.UserAccount, _palette, async (_, _) => await SignInWithGoogleAndSyncAsync(_activeTab)));
+        }
+        menu.Items.Add(VeltoMenuFactory.Item($"Velto Shield Breakdown ({_shieldStats.TotalBlocked} blocked)", VeltoIconKind.Shield, _palette, async (_, _) => await OpenOrFocusInternalTabAsync("velto://shield")));
+        menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(VeltoMenuFactory.Item("New Tab (Ctrl+T)", VeltoIconKind.Plus, _palette, async (_, _) => await CreateTabAsync(IsIncognitoWindow ? "velto://incognito" : "velto://start", IsIncognitoWindow)));
         menu.Items.Add(VeltoMenuFactory.Item("New Window (Ctrl+N)", VeltoIconKind.Globe, _palette, (_, _) => Program.LaunchWindow("velto://start", isIncognito: false)));
         menu.Items.Add(VeltoMenuFactory.Item("New Incognito Window (Ctrl+Shift+N)", VeltoIconKind.Incognito, _palette, (_, _) => Program.LaunchWindow("velto://incognito", isIncognito: true)));
@@ -2672,7 +2955,7 @@ public sealed class MainBrowserForm : Form
         _winCloseBtn.HoverIconColor = Color.White;
         _winCloseBtn.Invalidate();
 
-        foreach (var btn in new[] { _backBtn, _fwdBtn, _reloadBtn, _homeBtn, _passwordsBtn, _downloadsBtn, _extBtn, _speedTestBtn, _menuBtn, _clearUrlBtn })
+        foreach (var btn in new[] { _backBtn, _fwdBtn, _reloadBtn, _homeBtn, _passwordsBtn, _downloadsBtn, _extBtn, _speedTestBtn, _accountBtn, _menuBtn, _clearUrlBtn })
         {
             btn.IconColor = _palette.TextPrimary;
             btn.HoverColor = _palette.HoverOverlay;

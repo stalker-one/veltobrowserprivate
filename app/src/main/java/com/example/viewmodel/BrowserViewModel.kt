@@ -18,6 +18,7 @@ import com.example.browser.LocalApkUpdater
 import com.example.browser.VeltoDownloadManager
 import com.example.browser.WebViewPool
 import com.example.data.BrowserRepository
+import com.example.data.FirestorePassword
 import com.example.data.OnlineExtensionCatalog
 import com.example.data.PasswordVaultStore
 import com.example.firebase.ensureFirebaseAndAppCheckInitialized
@@ -37,6 +38,9 @@ import com.example.model.OnlineExtensionCatalogItem
 import com.example.model.PendingPasswordSavePrompt
 import com.example.model.SavedPasswordItem
 import com.example.model.SearchEngine
+import com.example.model.ShieldBlockCategory
+import com.example.model.ShieldDomainStat
+import com.example.model.ShieldStatistics
 import com.example.model.SpeedDialItem
 import com.example.model.ThemeStyle
 import com.example.model.UiCornerStyle
@@ -89,6 +93,8 @@ data class BrowserUiState(
     val isSearchingOnlineExtensions: Boolean = false,
     val onlineExtensionError: String? = null,
     val totalTrackersBlocked: Int = 0,
+    val shieldStats: ShieldStatistics = ShieldStatistics(),
+    val showShieldDashboard: Boolean = false,
     val localApkInspection: LocalApkInspection? = null,
     val appUpdateState: AppUpdateState = AppUpdateState.Idle,
     val showUpdateModal: Boolean = false,
@@ -198,6 +204,11 @@ class BrowserViewModel(
     private var onlineSearchJob: Job? = null
     private var updateCheckJob: Job? = null
     private var modalUpdateJob: Job? = null
+    private var shieldSyncDebounceJob: Job? = null
+    @Volatile
+    private var pendingCloudPasswords: List<FirestorePassword> = emptyList()
+    @Volatile
+    private var pushedLocalPasswordsForSession = false
 
     private val _uiState = MutableStateFlow(
         BrowserUiState(
@@ -250,6 +261,7 @@ class BrowserViewModel(
             val cachedSettings = loadCachedSettings()
             val cachedSpeedDial = loadCachedSpeedDial()
             val cachedTrackers = uiPrefs.getInt("cached_trackers_blocked", 0).coerceAtLeast(0)
+            val cachedShieldStats = loadCachedShieldStats()
 
             VeltoDownloadManager.ensureInitialized(app, resolvedUserId)
             val savedDownloads = VeltoDownloadManager.downloadsFlow.value
@@ -268,6 +280,8 @@ class BrowserViewModel(
             val entryCount = if (hasPin) PasswordVaultStore.savedEntryCount(app, resolvedUserId) else savedVault.size
 
             _uiState.update { cur ->
+                val resolvedShield = cachedShieldStats ?: cur.shieldStats
+                val resolvedBlockedTotal = maxOf(cur.totalTrackersBlocked, cachedTrackers, resolvedShield.totalBlocked)
                 cur.copy(
                     userId = resolvedUserId,
                     userDisplayName = resolvedName,
@@ -281,7 +295,8 @@ class BrowserViewModel(
                     vaultEntryCount = entryCount,
                     isVaultPinEnabled = hasPin,
                     isVaultUnlocked = !hasPin,
-                    totalTrackersBlocked = maxOf(cur.totalTrackersBlocked, cachedTrackers)
+                    shieldStats = resolvedShield,
+                    totalTrackersBlocked = resolvedBlockedTotal
                 )
             }
 
@@ -305,6 +320,8 @@ class BrowserViewModel(
         currentSessionSignature = nextSignature
 
         cloudObserverJob?.cancel()
+        pendingCloudPasswords = emptyList()
+        pushedLocalPasswordsForSession = false
         val currentRepo = BrowserRepository(
             context = getApplication(),
             firestore = firestore,
@@ -396,17 +413,68 @@ class BrowserViewModel(
             launch {
                 activeRepo.observeProfile().collect { profile ->
                     _uiState.update { state ->
+                        val nextBlocked = maxOf(profile.totalTrackersBlocked, state.shieldStats.totalBlocked)
                         state.copy(
                             isCloudSynced = true,
                             settings = profile.settings,
-                            totalTrackersBlocked = profile.totalTrackersBlocked
+                            totalTrackersBlocked = nextBlocked
                         )
                     }
                     viewModelScope.launch(Dispatchers.IO) {
                         saveCachedSettings(profile.settings)
                         uiPrefs.edit()
-                            .putInt("cached_trackers_blocked", profile.totalTrackersBlocked)
+                            .putInt("cached_trackers_blocked", maxOf(profile.totalTrackersBlocked, _uiState.value.shieldStats.totalBlocked))
                             .apply()
+                    }
+                }
+            }
+            launch {
+                var hydratedCloudShield = false
+                activeRepo.observeShieldStats().collect { remoteStats ->
+                    if (remoteStats == null) {
+                        hydratedCloudShield = true
+                        val localStats = _uiState.value.shieldStats
+                        if (localStats.totalBlocked > 0 || localStats.savedBytes > 0L) {
+                            launch(Dispatchers.IO) {
+                                activeRepo.upsertShieldStats(localStats)
+                            }
+                        }
+                        return@collect
+                    }
+                    val currentLocal = _uiState.value.shieldStats
+                    val merged = if (hydratedCloudShield && remoteStats.totalBlocked == 0 && remoteStats.savedBytes == 0L) {
+                        remoteStats
+                    } else {
+                        mergeShieldStats(currentLocal, remoteStats)
+                    }
+                    hydratedCloudShield = true
+                    _uiState.update { state ->
+                        state.copy(
+                            shieldStats = merged,
+                            totalTrackersBlocked = merged.totalBlocked
+                        )
+                    }
+                    launch(Dispatchers.IO) {
+                        saveCachedShieldStats(merged)
+                        uiPrefs.edit().putInt("cached_trackers_blocked", merged.totalBlocked).apply()
+                        if (merged.totalBlocked > remoteStats.totalBlocked ||
+                            merged.savedBytes > remoteStats.savedBytes
+                        ) {
+                            activeRepo.upsertShieldStats(merged)
+                        }
+                    }
+                }
+            }
+            launch {
+                activeRepo.observeCloudPasswords().collect { cloudList ->
+                    pendingCloudPasswords = cloudList
+                    val state = _uiState.value
+                    if (!state.isVaultPinEnabled || state.isVaultUnlocked) {
+                        withContext(Dispatchers.IO) {
+                            reconcileCloudPasswords(scopeUserId, activeRepo, cloudList)
+                        }
+                    } else if (cloudList.size > state.vaultEntryCount) {
+                        _uiState.update { it.copy(vaultEntryCount = cloudList.size) }
                     }
                 }
             }
@@ -592,12 +660,202 @@ class BrowserViewModel(
         showToast("Refreshed ${page.title}")
     }
 
-    fun incrementTotalTrackersBlocked() {
-        val nextCount = _uiState.value.totalTrackersBlocked + 1
-        _uiState.update { it.copy(totalTrackersBlocked = nextCount) }
+    fun openShieldDashboard() {
+        _uiState.update { it.copy(showShieldDashboard = true) }
+    }
+
+    fun dismissShieldDashboard() {
+        _uiState.update { it.copy(showShieldDashboard = false) }
+    }
+
+    fun recordBlockedRequest(category: ShieldBlockCategory, host: String, bytesSaved: Long) {
+        val safeBytes = bytesSaved.coerceAtLeast(0L)
+        val cleanHost = host.trim().lowercase(Locale.US)
+        var latestStats = ShieldStatistics()
+        _uiState.update { state ->
+            val prev = state.shieldStats
+            val updatedDomains = if (cleanHost.isNotEmpty()) {
+                val mutable = prev.topDomains.toMutableList()
+                val existingIdx = mutable.indexOfFirst { it.domain.equals(cleanHost, ignoreCase = true) }
+                if (existingIdx >= 0) {
+                    val cur = mutable[existingIdx]
+                    mutable[existingIdx] = cur.copy(
+                        category = category,
+                        count = cur.count + 1,
+                        savedBytes = cur.savedBytes + safeBytes
+                    )
+                } else {
+                    mutable.add(
+                        ShieldDomainStat(
+                            domain = cleanHost,
+                            category = category,
+                            count = 1,
+                            savedBytes = safeBytes
+                        )
+                    )
+                }
+                mutable.sortedByDescending { it.count }.take(15)
+            } else {
+                prev.topDomains
+            }
+
+            latestStats = prev.copy(
+                adsBlocked = prev.adsBlocked + if (category == ShieldBlockCategory.AD) 1 else 0,
+                youtubeAdsBlocked = prev.youtubeAdsBlocked + if (category == ShieldBlockCategory.YOUTUBE_AD) 1 else 0,
+                trackersBlocked = prev.trackersBlocked + if (category == ShieldBlockCategory.TRACKER) 1 else 0,
+                savedBytes = prev.savedBytes + safeBytes,
+                topDomains = updatedDomains
+            )
+            state.copy(
+                shieldStats = latestStats,
+                totalTrackersBlocked = latestStats.totalBlocked
+            )
+        }
+
         viewModelScope.launch(Dispatchers.IO) {
-            uiPrefs.edit().putInt("cached_trackers_blocked", nextCount).apply()
-            repository.incrementTrackersBlocked()
+            saveCachedShieldStats(latestStats)
+            uiPrefs.edit().putInt("cached_trackers_blocked", latestStats.totalBlocked).apply()
+        }
+
+        shieldSyncDebounceJob?.cancel()
+        shieldSyncDebounceJob = viewModelScope.launch(Dispatchers.IO) {
+            delay(2500L)
+            repository.upsertShieldStats(latestStats)
+        }
+    }
+
+    fun resetShieldStats() {
+        shieldSyncDebounceJob?.cancel()
+        val empty = ShieldStatistics()
+        _uiState.update {
+            it.copy(
+                shieldStats = empty,
+                totalTrackersBlocked = 0
+            )
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            saveCachedShieldStats(empty)
+            uiPrefs.edit().putInt("cached_trackers_blocked", 0).apply()
+            repository.upsertShieldStats(empty)
+        }
+        showToast("Velto Shield statistics reset")
+    }
+
+    private fun mergeShieldStats(local: ShieldStatistics, remote: ShieldStatistics): ShieldStatistics {
+        val domainMap = linkedMapOf<String, ShieldDomainStat>()
+        (local.topDomains + remote.topDomains).forEach { entry ->
+            val key = entry.domain.trim().lowercase(Locale.US)
+            if (key.isEmpty()) return@forEach
+            val cur = domainMap[key]
+            if (cur == null) {
+                domainMap[key] = entry.copy(domain = key)
+            } else {
+                domainMap[key] = cur.copy(
+                    count = maxOf(cur.count, entry.count),
+                    savedBytes = maxOf(cur.savedBytes, entry.savedBytes),
+                    category = if (entry.count >= cur.count) entry.category else cur.category
+                )
+            }
+        }
+        return ShieldStatistics(
+            adsBlocked = maxOf(local.adsBlocked, remote.adsBlocked),
+            youtubeAdsBlocked = maxOf(local.youtubeAdsBlocked, remote.youtubeAdsBlocked),
+            trackersBlocked = maxOf(local.trackersBlocked, remote.trackersBlocked),
+            savedBytes = maxOf(local.savedBytes, remote.savedBytes),
+            topDomains = domainMap.values.sortedByDescending { it.count }.take(15)
+        )
+    }
+
+    private fun loadCachedShieldStats(): ShieldStatistics? {
+        val raw = uiPrefs.getString("cached_shield_stats_json", null) ?: return null
+        return runCatching {
+            val obj = JSONObject(raw)
+            ShieldStatistics(
+                adsBlocked = obj.optInt("adsBlocked", 0).coerceAtLeast(0),
+                youtubeAdsBlocked = obj.optInt("youtubeAdsBlocked", 0).coerceAtLeast(0),
+                trackersBlocked = obj.optInt("trackersBlocked", 0).coerceAtLeast(0),
+                savedBytes = obj.optLong("savedBytes", 0L).coerceAtLeast(0L),
+                topDomains = BrowserRepository.parseTopDomainsJson(obj.optString("topDomainsJson", "[]"))
+            )
+        }.getOrNull()
+    }
+
+    private fun saveCachedShieldStats(stats: ShieldStatistics) {
+        runCatching {
+            val obj = JSONObject().apply {
+                put("adsBlocked", stats.adsBlocked)
+                put("youtubeAdsBlocked", stats.youtubeAdsBlocked)
+                put("trackersBlocked", stats.trackersBlocked)
+                put("savedBytes", stats.savedBytes)
+                put("topDomainsJson", BrowserRepository.serializeTopDomainsJson(stats.topDomains))
+            }
+            uiPrefs.edit().putString("cached_shield_stats_json", obj.toString()).apply()
+        }
+    }
+
+    private suspend fun reconcileCloudPasswords(
+        uid: String,
+        repo: BrowserRepository,
+        cloudDocs: List<FirestorePassword>
+    ) {
+        if (uid.isBlank() || uid == "local_device") return
+        val app = getApplication<Application>()
+        val decryptedCloud = cloudDocs.mapNotNull { doc ->
+            val plain = PasswordVaultStore.decryptFromCloudSync(uid, doc.encryptedPassword) ?: return@mapNotNull null
+            SavedPasswordItem(
+                id = doc.id,
+                siteName = doc.siteName.ifBlank { "Saved Login" },
+                siteUrl = doc.siteUrl,
+                username = doc.username,
+                password = plain,
+                notes = doc.notes,
+                updatedAtLabel = doc.updatedAtLabel
+            )
+        }
+
+        val currentLocal = _uiState.value.savedPasswords.ifEmpty {
+            PasswordVaultStore.loadPasswords(app, uid)
+        }
+
+        val merged = mutableListOf<SavedPasswordItem>()
+        val seenIds = hashSetOf<String>()
+        val seenKeys = hashSetOf<String>()
+
+        fun keyOf(item: SavedPasswordItem): String =
+            "${PasswordVaultStore.normalizeDomain(item.siteUrl.ifBlank { item.siteName })}|${item.username.trim().lowercase(Locale.US)}"
+
+        decryptedCloud.forEach { item ->
+            if (seenIds.add(item.id)) {
+                seenKeys.add(keyOf(item))
+                merged.add(item)
+            }
+        }
+
+        val toPush = mutableListOf<SavedPasswordItem>()
+        currentLocal.forEach { localItem ->
+            val k = keyOf(localItem)
+            if (localItem.id !in seenIds && k !in seenKeys) {
+                seenIds.add(localItem.id)
+                seenKeys.add(k)
+                merged.add(localItem)
+                toPush.add(localItem)
+            }
+        }
+
+        if (merged != currentLocal) {
+            PasswordVaultStore.savePasswords(app, uid, merged)
+            _uiState.update { state ->
+                if (state.userId == uid && (!state.isVaultPinEnabled || state.isVaultUnlocked)) {
+                    state.copy(savedPasswords = merged, vaultEntryCount = merged.size)
+                } else state
+            }
+        }
+
+        if (!pushedLocalPasswordsForSession) {
+            pushedLocalPasswordsForSession = true
+            toPush.forEach { missing ->
+                repo.upsertCloudPassword(uid, missing)
+            }
         }
     }
 
@@ -1135,6 +1393,13 @@ class BrowserViewModel(
             PasswordVaultStore.savePasswords(getApplication(), state.userId, updated)
             state.copy(savedPasswords = updated, vaultEntryCount = updated.size)
         }
+        val currentState = _uiState.value
+        if (currentState.isSignedIn && currentState.userId != "local_device") {
+            val syncUid = currentState.userId
+            viewModelScope.launch(Dispatchers.IO) {
+                repository.upsertCloudPassword(syncUid, entry)
+            }
+        }
         showToast(if (id == null) "Saved password for $cleanSite" else "Updated password for $cleanSite")
     }
 
@@ -1144,6 +1409,12 @@ class BrowserViewModel(
             val updated = state.savedPasswords.filterNot { it.id == id }
             PasswordVaultStore.savePasswords(getApplication(), state.userId, updated)
             state.copy(savedPasswords = updated, vaultEntryCount = updated.size)
+        }
+        val currentState = _uiState.value
+        if (currentState.isSignedIn && currentState.userId != "local_device") {
+            viewModelScope.launch(Dispatchers.IO) {
+                repository.deleteCloudPassword(id)
+            }
         }
         showToast("Removed saved login for ${target.siteName}")
     }
@@ -1162,6 +1433,7 @@ class BrowserViewModel(
                 return@launch
             }
             var addedCount = 0
+            var newlyImported = emptyList<SavedPasswordItem>()
             _uiState.update { state ->
                 val existingKeys = state.savedPasswords.mapTo(hashSetOf()) {
                     "${PasswordVaultStore.normalizeDomain(it.siteUrl)}|${it.username.lowercase()}"
@@ -1171,9 +1443,17 @@ class BrowserViewModel(
                     existingKeys.add(key)
                 }
                 addedCount = newOnes.size
+                newlyImported = newOnes
                 val merged = newOnes + state.savedPasswords
                 PasswordVaultStore.savePasswords(getApplication(), state.userId, merged)
                 state.copy(savedPasswords = merged, vaultEntryCount = merged.size)
+            }
+            val curState = _uiState.value
+            if (curState.isSignedIn && curState.userId != "local_device" && newlyImported.isNotEmpty()) {
+                val syncUid = curState.userId
+                newlyImported.forEach { item ->
+                    repository.upsertCloudPassword(syncUid, item)
+                }
             }
             withContext(Dispatchers.Main) {
                 showToast("Imported $addedCount passwords from CSV")
@@ -1207,6 +1487,12 @@ class BrowserViewModel(
                     savedPasswords = decrypted,
                     vaultEntryCount = decrypted.size
                 )
+            }
+            val cloudCopy = pendingCloudPasswords
+            if (_uiState.value.isSignedIn && scope != "local_device" && cloudCopy.isNotEmpty()) {
+                viewModelScope.launch(Dispatchers.IO) {
+                    reconcileCloudPasswords(scope, repository, cloudCopy)
+                }
             }
             showToast("Password Vault unlocked")
         }

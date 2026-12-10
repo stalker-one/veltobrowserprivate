@@ -13,7 +13,11 @@ import com.example.model.FontStyle
 import com.example.model.HistoryGroup
 import com.example.model.HistoryItem
 import com.example.model.OnlineExtensionCatalogItem
+import com.example.model.SavedPasswordItem
 import com.example.model.SearchEngine
+import com.example.model.ShieldBlockCategory
+import com.example.model.ShieldDomainStat
+import com.example.model.ShieldStatistics
 import com.example.model.SpeedDialItem
 import com.example.model.ThemeStyle
 import com.example.model.UiCornerStyle
@@ -81,6 +85,8 @@ class BrowserRepository(
     private val speedDialCol get() = userDocRef?.collection("speedDial")
     private val historyCol get() = userDocRef?.collection("history")
     private val extensionsCol get() = userDocRef?.collection("extensions")
+    private val shieldStatsDocRef get() = userDocRef?.collection("shieldStats")?.document("summary")
+    private val passwordsCol get() = userDocRef?.collection("passwords")
 
     private fun createAiModel(modelName: String, level: ThinkingLevel): GenerativeModel =
         Firebase.ai.generativeModel(
@@ -492,13 +498,56 @@ class BrowserRepository(
                         isEnabled = dto.enabled,
                         accentIndex = dto.accentIndex,
                         isBuiltIn = dto.builtIn,
-                        scriptKey = dto.scriptKey
+                        scriptKey = dto.scriptKey,
+                        urlPattern = dto.urlPattern.ifBlank { "*" },
+                        customJs = dto.customJs,
+                        customCss = dto.customCss,
+                        sourceLabel = dto.sourceLabel.ifBlank {
+                            if (dto.builtIn) "Velto Built-in" else "Velto Web Store"
+                        }
                     )
                 }
             }
             .catch { error ->
                 if (error is CancellationException) throw error
                 if (error is Exception) handleFirestoreError(error, OperationType.LIST, "users/$userId/extensions")
+            }
+    }
+
+    fun observeShieldStats(): Flow<ShieldStatistics?> {
+        val docRef = shieldStatsDocRef ?: return emptyFlow()
+        return docRef.snapshots()
+            .map { snapshot ->
+                if (!snapshot.exists()) return@map null
+                val dto = snapshot.toObject(
+                    FirestoreShieldStats::class.java,
+                    ServerTimestampBehavior.ESTIMATE
+                ) ?: return@map null
+                ShieldStatistics(
+                    adsBlocked = dto.adsBlocked.coerceAtLeast(0),
+                    youtubeAdsBlocked = dto.youtubeAdsBlocked.coerceAtLeast(0),
+                    trackersBlocked = dto.trackersBlocked.coerceAtLeast(0),
+                    savedBytes = dto.savedBytes.coerceAtLeast(0L),
+                    topDomains = parseTopDomainsJson(dto.topDomainsJson)
+                )
+            }
+            .catch { error ->
+                if (error is CancellationException) throw error
+                if (error is Exception) handleFirestoreError(error, OperationType.GET, "users/$userId/shieldStats/summary")
+            }
+    }
+
+    fun observeCloudPasswords(): Flow<List<FirestorePassword>> {
+        val col = passwordsCol ?: return emptyFlow()
+        return col.snapshots()
+            .map { snapshot ->
+                snapshot.documents.mapNotNull { doc ->
+                    doc.toObject(FirestorePassword::class.java, ServerTimestampBehavior.ESTIMATE)
+                }
+            }
+            .catch { error ->
+                if (error is CancellationException) throw error
+                if (error is Exception) handleFirestoreError(error, OperationType.LIST, "users/$userId/passwords")
             }
     }
 
@@ -552,6 +601,128 @@ class BrowserRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, "users/$userId")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun upsertShieldStats(stats: ShieldStatistics): Result<Unit> {
+        val docRef = shieldStatsDocRef ?: return Result.success(Unit)
+        val userDoc = userDocRef
+        val path = "users/$userId/shieldStats/summary"
+        return try {
+            val domainsJson = serializeTopDomainsJson(stats.topDomains)
+            val existing = docRef.get().await()
+            if (existing.exists()) {
+                docRef.update(
+                    mapOf(
+                        "adsBlocked" to stats.adsBlocked.coerceAtLeast(0),
+                        "youtubeAdsBlocked" to stats.youtubeAdsBlocked.coerceAtLeast(0),
+                        "trackersBlocked" to stats.trackersBlocked.coerceAtLeast(0),
+                        "totalBlocked" to stats.totalBlocked.coerceAtLeast(0),
+                        "savedBytes" to stats.savedBytes.coerceAtLeast(0L),
+                        "topDomainsJson" to domainsJson,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                docRef.set(
+                    mapOf(
+                        "adsBlocked" to stats.adsBlocked.coerceAtLeast(0),
+                        "youtubeAdsBlocked" to stats.youtubeAdsBlocked.coerceAtLeast(0),
+                        "trackersBlocked" to stats.trackersBlocked.coerceAtLeast(0),
+                        "totalBlocked" to stats.totalBlocked.coerceAtLeast(0),
+                        "savedBytes" to stats.savedBytes.coerceAtLeast(0L),
+                        "topDomainsJson" to domainsJson,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            if (userDoc != null) {
+                runCatching {
+                    val userSnap = userDoc.get().await()
+                    if (userSnap.exists()) {
+                        userDoc.update(
+                            mapOf(
+                                "totalTrackersBlocked" to stats.totalBlocked.coerceAtLeast(0),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        ).await()
+                    }
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun upsertCloudPassword(uid: String, item: SavedPasswordItem): Result<Unit> {
+        val col = passwordsCol ?: return Result.success(Unit)
+        if (uid.isBlank() || uid == "local_device") return Result.success(Unit)
+        val safeId = item.id.replace(Regex("[^a-zA-Z0-9_.-]"), "_").take(128).ifBlank { return Result.success(Unit) }
+        val path = "users/$userId/passwords/$safeId"
+        return try {
+            val encrypted = PasswordVaultStore.encryptForCloudSync(uid, item.password)
+            if (encrypted.length > 4096) {
+                return Result.failure(IllegalArgumentException("Encrypted password exceeds size limit"))
+            }
+            val safeSiteName = item.siteName.trim().ifBlank { "Saved Login" }.take(160)
+            val safeSiteUrl = item.siteUrl.trim().ifBlank { "https://$safeSiteName" }.take(2048)
+            val safeUsername = item.username.take(320)
+            val safeNotes = item.notes.take(2048)
+            val safeLabel = item.updatedAtLabel.take(64)
+            val docRef = col.document(safeId)
+            val existing = docRef.get().await()
+            if (existing.exists()) {
+                docRef.update(
+                    mapOf(
+                        "siteName" to safeSiteName,
+                        "siteUrl" to safeSiteUrl,
+                        "username" to safeUsername,
+                        "encryptedPassword" to encrypted,
+                        "notes" to safeNotes,
+                        "updatedAtLabel" to safeLabel,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                docRef.set(
+                    mapOf(
+                        "siteName" to safeSiteName,
+                        "siteUrl" to safeSiteUrl,
+                        "username" to safeUsername,
+                        "encryptedPassword" to encrypted,
+                        "notes" to safeNotes,
+                        "updatedAtLabel" to safeLabel,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteCloudPassword(id: String): Result<Unit> {
+        val col = passwordsCol ?: return Result.success(Unit)
+        val safeId = id.replace(Regex("[^a-zA-Z0-9_.-]"), "_").take(128).ifBlank { return Result.success(Unit) }
+        val path = "users/$userId/passwords/$safeId"
+        return try {
+            col.document(safeId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
             Result.failure(e)
         }
     }
@@ -775,23 +946,31 @@ class BrowserRepository(
                     mapOf(
                         "enabled" to item.isEnabled,
                         "version" to item.version.take(32),
-                        "description" to item.description.take(600),
-                        "capabilitySummary" to item.capabilitySummary.take(200),
+                        "description" to item.description.ifBlank { "Custom extension" }.take(600),
+                        "capabilitySummary" to item.capabilitySummary.ifBlank { "Custom JS / CSS" }.take(200),
+                        "urlPattern" to item.urlPattern.take(500),
+                        "customJs" to item.customJs.take(20000),
+                        "customCss" to item.customCss.take(10000),
+                        "sourceLabel" to item.sourceLabel.take(120),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
             } else {
                 docRef.set(
                     mapOf(
-                        "name" to item.name.take(120),
-                        "version" to item.version.take(32),
-                        "description" to item.description.take(600),
-                        "capabilitySummary" to item.capabilitySummary.take(200),
-                        "category" to item.category.take(64),
-                        "accentIndex" to item.accentIndex,
+                        "name" to item.name.ifBlank { "Custom Extension" }.take(120),
+                        "version" to item.version.ifBlank { "1.0.0" }.take(32),
+                        "description" to item.description.ifBlank { "Custom extension" }.take(600),
+                        "capabilitySummary" to item.capabilitySummary.ifBlank { "Custom JS / CSS" }.take(200),
+                        "category" to item.category.ifBlank { "Custom Script" }.take(64),
+                        "accentIndex" to item.accentIndex.coerceIn(0, 32),
                         "enabled" to item.isEnabled,
                         "builtIn" to false,
-                        "scriptKey" to item.scriptKey.take(64),
+                        "scriptKey" to item.scriptKey.ifBlank { "custom_inline" }.take(64),
+                        "urlPattern" to item.urlPattern.take(500),
+                        "customJs" to item.customJs.take(20000),
+                        "customCss" to item.customCss.take(10000),
+                        "sourceLabel" to item.sourceLabel.take(120),
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
@@ -985,5 +1164,48 @@ class BrowserRepository(
                 scriptKey = "https_guard"
             )
         )
+
+        fun parseTopDomainsJson(raw: String?): List<ShieldDomainStat> {
+            if (raw.isNullOrBlank()) return emptyList()
+            return runCatching {
+                val arr = JSONArray(raw)
+                (0 until arr.length()).mapNotNull { idx ->
+                    val o = arr.optJSONObject(idx) ?: return@mapNotNull null
+                    val domain = o.optString("Domain").ifBlank { o.optString("domain") }.trim().lowercase(Locale.US)
+                    if (domain.isBlank()) return@mapNotNull null
+                    val categoryStr = o.optString("Category").ifBlank { o.optString("category") }
+                    val count = if (o.has("Count")) o.optInt("Count", 0) else o.optInt("count", 0)
+                    val savedBytes = if (o.has("SavedBytes")) o.optLong("SavedBytes", 0L) else o.optLong("savedBytes", 0L)
+                    if (count <= 0) return@mapNotNull null
+                    ShieldDomainStat(
+                        domain = domain,
+                        category = ShieldBlockCategory.fromWire(categoryStr),
+                        count = count.coerceAtLeast(0),
+                        savedBytes = savedBytes.coerceAtLeast(0L)
+                    )
+                }.sortedByDescending { it.count }.take(15)
+            }.getOrDefault(emptyList())
+        }
+
+        fun serializeTopDomainsJson(domains: List<ShieldDomainStat>): String {
+            var trimmed = domains.sortedByDescending { it.count }.take(15)
+            while (trimmed.isNotEmpty()) {
+                val arr = JSONArray()
+                trimmed.forEach { d ->
+                    arr.put(
+                        JSONObject().apply {
+                            put("Domain", d.domain.take(120))
+                            put("Category", d.category.wireValue)
+                            put("Count", d.count.coerceAtLeast(0))
+                            put("SavedBytes", d.savedBytes.coerceAtLeast(0L))
+                        }
+                    )
+                }
+                val encoded = arr.toString()
+                if (encoded.length <= 8000) return encoded
+                trimmed = trimmed.dropLast(1)
+            }
+            return "[]"
+        }
     }
 }

@@ -6,6 +6,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -37,6 +39,7 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.outlined.Info
@@ -47,6 +50,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -55,6 +59,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -78,16 +83,21 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
 import com.example.BuildConfig
+import com.example.R
 import com.example.model.AiUiState
 import com.example.model.AppUpdateState
+import com.example.model.ShieldBlockCategory
+import com.example.model.ShieldStatistics
 import com.example.model.UpdateDownloadUiState
 import com.example.ui.theme.DangerRose
 import com.example.ui.theme.IncognitoAccent
@@ -1280,4 +1290,447 @@ fun VeltoUpdateModalDialog(
         }
     )
 }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun VeltoShieldDashboardSheet(
+    shieldStats: ShieldStatistics,
+    adBlockerEnabled: Boolean,
+    trackerShieldEnabled: Boolean,
+    httpsOnlyEnabled: Boolean,
+    onToggleAdBlocker: () -> Unit,
+    onToggleTrackerShield: () -> Unit,
+    onToggleHttpsOnly: () -> Unit,
+    onResetStats: () -> Unit,
+    onOpenPrivacySettings: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val isShieldActive = adBlockerEnabled || trackerShieldEnabled
+    val total = shieldStats.totalBlocked
+    val displayShare = if (total > 0) shieldStats.adsBlocked.toFloat() / total.toFloat() else 0f
+    val ytShare = if (total > 0) shieldStats.youtubeAdsBlocked.toFloat() / total.toFloat() else 0f
+    val trackerShare = if (total > 0) shieldStats.trackersBlocked.toFloat() / total.toFloat() else 0f
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface,
+        modifier = Modifier.testTag("velto_shield_dashboard_sheet")
+    ) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(42.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(
+                            if (isShieldActive) ShieldEmerald.copy(alpha = 0.16f)
+                            else WarningAmber.copy(alpha = 0.16f)
+                        )
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Shield,
+                        contentDescription = stringResource(R.string.velto_shield_title),
+                        tint = if (isShieldActive) ShieldEmerald else WarningAmber,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.velto_shield_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = (if (isShieldActive) ShieldEmerald else WarningAmber).copy(alpha = 0.16f)
+                        ) {
+                            Text(
+                                text = if (isShieldActive) "Active" else "Paused",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (isShieldActive) ShieldEmerald else WarningAmber,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                    Text(
+                        text = stringResource(R.string.velto_shield_subtitle),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.testTag("shield_dashboard_close_button")
+                ) {
+                    Icon(Icons.Filled.Close, contentDescription = "Close Shield Dashboard")
+                }
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                ShieldMetricCard(
+                    label = stringResource(R.string.velto_shield_total_blocked),
+                    value = total.toString(),
+                    accent = ShieldEmerald,
+                    modifier = Modifier.weight(1f)
+                )
+                ShieldMetricCard(
+                    label = stringResource(R.string.velto_shield_saved_data),
+                    value = shieldStats.formattedSavedData(),
+                    accent = VeltoCyan,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                ShieldMetricCard(
+                    label = stringResource(R.string.velto_shield_youtube_ads),
+                    value = shieldStats.youtubeAdsBlocked.toString(),
+                    accent = DangerRose,
+                    modifier = Modifier.weight(1f)
+                )
+                ShieldMetricCard(
+                    label = "${stringResource(R.string.velto_shield_display_ads)} & ${stringResource(R.string.velto_shield_trackers)}",
+                    value = "${shieldStats.adsBlocked} · ${shieldStats.trackersBlocked}",
+                    accent = VeltoBlue,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.padding(14.dp)
+                ) {
+                    Text(
+                        text = "Blocked Traffic Breakdown",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(10.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                    ) {
+                        if (total <= 0) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+                            )
+                        } else {
+                            if (displayShare > 0f) {
+                                Box(
+                                    modifier = Modifier
+                                        .weight(displayShare)
+                                        .fillMaxHeight()
+                                        .background(VeltoBlue)
+                                )
+                            }
+                            if (ytShare > 0f) {
+                                Box(
+                                    modifier = Modifier
+                                        .weight(ytShare)
+                                        .fillMaxHeight()
+                                        .background(DangerRose)
+                                )
+                            }
+                            if (trackerShare > 0f) {
+                                Box(
+                                    modifier = Modifier
+                                        .weight(trackerShare)
+                                        .fillMaxHeight()
+                                        .background(ShieldEmerald)
+                                )
+                            }
+                        }
+                    }
+
+                    ShieldBreakdownRow(
+                        color = VeltoBlue,
+                        label = stringResource(R.string.velto_shield_display_ads),
+                        count = shieldStats.adsBlocked,
+                        total = total
+                    )
+                    ShieldBreakdownRow(
+                        color = DangerRose,
+                        label = stringResource(R.string.velto_shield_youtube_ads),
+                        count = shieldStats.youtubeAdsBlocked,
+                        total = total
+                    )
+                    ShieldBreakdownRow(
+                        color = ShieldEmerald,
+                        label = stringResource(R.string.velto_shield_trackers),
+                        count = shieldStats.trackersBlocked,
+                        total = total
+                    )
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) {
+                    ShieldToggleRow(
+                        title = "Velto Ad-Blocker",
+                        subtitle = "Display ads & YouTube video ad filtering",
+                        checked = adBlockerEnabled,
+                        onToggle = onToggleAdBlocker,
+                        testTag = "shield_toggle_adblock"
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+                    ShieldToggleRow(
+                        title = "Tracker & Fingerprint Shield",
+                        subtitle = "Analytics & cross-site tracking prevention",
+                        checked = trackerShieldEnabled,
+                        onToggle = onToggleTrackerShield,
+                        testTag = "shield_toggle_tracker"
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+                    ShieldToggleRow(
+                        title = "HTTPS-Only Mode",
+                        subtitle = "Upgrade plain HTTP navigations automatically",
+                        checked = httpsOnlyEnabled,
+                        onToggle = onToggleHttpsOnly,
+                        testTag = "shield_toggle_https"
+                    )
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(14.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.velto_shield_top_domains),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    if (shieldStats.topDomains.isEmpty()) {
+                        Text(
+                            text = "No blocked domains recorded yet. Browse websites or YouTube to watch live protection metrics populate here.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        shieldStats.topDomains.take(8).forEachIndexed { idx, domainStat ->
+                            if (idx > 0) {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+                            }
+                            val catColor = when (domainStat.category) {
+                                ShieldBlockCategory.YOUTUBE_AD -> DangerRose
+                                ShieldBlockCategory.AD -> VeltoBlue
+                                ShieldBlockCategory.TRACKER -> ShieldEmerald
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 2.dp)
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = domainStat.domain,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "${domainStat.category.label} · ${ShieldStatistics.formatShieldBytes(domainStat.savedBytes)} saved",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = catColor.copy(alpha = 0.14f)
+                                ) {
+                                    Text(
+                                        text = "${domainStat.count}×",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = catColor,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                OutlinedButton(
+                    onClick = onResetStats,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("shield_reset_stats_button")
+                ) {
+                    Icon(Icons.Filled.DeleteOutline, null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(stringResource(R.string.velto_shield_reset_stats), maxLines = 1)
+                }
+                Button(
+                    onClick = onOpenPrivacySettings,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("shield_privacy_settings_button")
+                ) {
+                    Text("Privacy Settings", maxLines = 1)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ShieldMetricCard(
+    label: String,
+    value: String,
+    accent: Color,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = accent.copy(alpha = 0.10f),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.30f)),
+        modifier = modifier
+    ) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+        ) {
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleLarge,
+                color = accent,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun ShieldBreakdownRow(
+    color: Color,
+    label: String,
+    count: Int,
+    total: Int
+) {
+    val pct = if (total > 0) ((count * 100f) / total).toInt() else 0
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Box(
+            modifier = Modifier
+                .size(9.dp)
+                .clip(CircleShape)
+                .background(color)
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f)
+        )
+        Text(
+            text = "$count ($pct%)",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontWeight = FontWeight.SemiBold
+        )
+    }
+}
+
+@Composable
+private fun ShieldToggleRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onToggle: () -> Unit,
+    testTag: String
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onToggle() }
+            .padding(vertical = 6.dp)
+            .testTag(testTag)
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        Switch(
+            checked = checked,
+            onCheckedChange = { onToggle() }
+        )
+    }
+}
+
 

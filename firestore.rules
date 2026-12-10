@@ -138,6 +138,7 @@ service cloud.firestore {
       return data.keys().hasOnly([
           'name', 'version', 'description', 'capabilitySummary',
           'category', 'accentIndex', 'enabled', 'builtIn', 'scriptKey',
+          'urlPattern', 'customJs', 'customCss', 'sourceLabel',
           'createdAt', 'updatedAt'
         ])
         && isValidStr(data.name, 1, 120)
@@ -149,13 +150,20 @@ service cloud.firestore {
         && data.enabled is bool
         && data.builtIn is bool
         && isValidStr(data.scriptKey, 1, 64)
+        && (!('urlPattern' in data) || isValidStr(data.urlPattern, 0, 500))
+        && (!('customJs' in data) || isValidStr(data.customJs, 0, 20000))
+        && (!('customCss' in data) || isValidStr(data.customCss, 0, 10000))
+        && (!('sourceLabel' in data) || isValidStr(data.sourceLabel, 0, 120))
         && data.createdAt is timestamp && data.createdAt <= request.time
         && data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
     function isValidExtensionUpdate(data) {
       return request.resource.data.diff(resource.data).affectedKeys()
-          .hasOnly(['enabled', 'version', 'description', 'capabilitySummary', 'updatedAt'])
+          .hasOnly([
+            'enabled', 'version', 'description', 'capabilitySummary',
+            'urlPattern', 'customJs', 'customCss', 'sourceLabel', 'updatedAt'
+          ])
         && data.createdAt == resource.data.createdAt
         && data.builtIn == resource.data.builtIn
         && data.scriptKey == resource.data.scriptKey
@@ -163,6 +171,143 @@ service cloud.firestore {
         && isValidStr(data.version, 1, 32)
         && isValidStr(data.description, 1, 600)
         && isValidStr(data.capabilitySummary, 1, 200)
+        && (!('urlPattern' in data) || isValidStr(data.urlPattern, 0, 500))
+        && (!('customJs' in data) || isValidStr(data.customJs, 0, 20000))
+        && (!('customCss' in data) || isValidStr(data.customCss, 0, 10000))
+        && (!('sourceLabel' in data) || isValidStr(data.sourceLabel, 0, 120))
+        && data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidDesktopConfigCreate(data) {
+      return data.keys().hasOnly([
+          'themeId', 'uiLayoutId', 'accentPreset', 'customWallpaperFile',
+          'wallpaperBlurPx', 'wallpaperDimPercent', 'sidebarExpanded',
+          'youTubeAdBlockEnabled', 'customProxyAddress', 'createdAt', 'updatedAt'
+        ])
+        && isValidStr(data.themeId, 1, 64)
+        && isValidStr(data.uiLayoutId, 1, 64)
+        && isValidStr(data.accentPreset, 1, 64)
+        && isValidStr(data.customWallpaperFile, 0, 512)
+        && data.wallpaperBlurPx is int && data.wallpaperBlurPx >= 0 && data.wallpaperBlurPx <= 50
+        && data.wallpaperDimPercent is int && data.wallpaperDimPercent >= 0 && data.wallpaperDimPercent <= 95
+        && data.sidebarExpanded is bool
+        && data.youTubeAdBlockEnabled is bool
+        && isValidStr(data.customProxyAddress, 0, 256)
+        && data.createdAt is timestamp && data.createdAt <= request.time
+        && data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidDesktopConfigUpdate(data) {
+      return request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly([
+            'themeId', 'uiLayoutId', 'accentPreset', 'customWallpaperFile',
+            'wallpaperBlurPx', 'wallpaperDimPercent', 'sidebarExpanded',
+            'youTubeAdBlockEnabled', 'customProxyAddress', 'updatedAt'
+          ])
+        && data.createdAt == resource.data.createdAt
+        && isValidStr(data.themeId, 1, 64)
+        && isValidStr(data.uiLayoutId, 1, 64)
+        && isValidStr(data.accentPreset, 1, 64)
+        && isValidStr(data.customWallpaperFile, 0, 512)
+        && data.wallpaperBlurPx is int && data.wallpaperBlurPx >= 0 && data.wallpaperBlurPx <= 50
+        && data.wallpaperDimPercent is int && data.wallpaperDimPercent >= 0 && data.wallpaperDimPercent <= 95
+        && data.sidebarExpanded is bool
+        && data.youTubeAdBlockEnabled is bool
+        && isValidStr(data.customProxyAddress, 0, 256)
+        && data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidShieldStatsCreate(data) {
+      return data.keys().hasOnly([
+          'adsBlocked', 'youtubeAdsBlocked', 'trackersBlocked',
+          'totalBlocked', 'savedBytes', 'topDomainsJson',
+          'createdAt', 'updatedAt'
+        ])
+        && data.adsBlocked is int && data.adsBlocked >= 0
+        && data.youtubeAdsBlocked is int && data.youtubeAdsBlocked >= 0
+        && data.trackersBlocked is int && data.trackersBlocked >= 0
+        && data.totalBlocked is int && data.totalBlocked >= 0
+        && data.savedBytes is int && data.savedBytes >= 0
+        && isValidStr(data.topDomainsJson, 0, 8192)
+        && data.createdAt is timestamp && data.createdAt <= request.time
+        && data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidShieldStatsUpdate(data) {
+      return request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly([
+            'adsBlocked', 'youtubeAdsBlocked', 'trackersBlocked',
+            'totalBlocked', 'savedBytes', 'topDomainsJson', 'updatedAt'
+          ])
+        && data.createdAt == resource.data.createdAt
+        && data.adsBlocked is int && data.adsBlocked >= 0
+        && data.youtubeAdsBlocked is int && data.youtubeAdsBlocked >= 0
+        && data.trackersBlocked is int && data.trackersBlocked >= 0
+        && data.totalBlocked is int && data.totalBlocked >= 0
+        && data.savedBytes is int && data.savedBytes >= 0
+        && isValidStr(data.topDomainsJson, 0, 8192)
+        && data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidPasswordCreate(data) {
+      return data.keys().hasOnly([
+          'siteName', 'siteUrl', 'username', 'encryptedPassword',
+          'notes', 'updatedAtLabel', 'createdAt', 'updatedAt'
+        ])
+        && isValidStr(data.siteName, 1, 160)
+        && isValidStr(data.siteUrl, 1, 2048)
+        && isValidStr(data.username, 0, 320)
+        && isValidStr(data.encryptedPassword, 1, 4096)
+        && isValidStr(data.notes, 0, 2048)
+        && isValidStr(data.updatedAtLabel, 0, 64)
+        && data.createdAt is timestamp && data.createdAt <= request.time
+        && data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidPasswordUpdate(data) {
+      return request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly([
+            'siteName', 'siteUrl', 'username', 'encryptedPassword',
+            'notes', 'updatedAtLabel', 'updatedAt'
+          ])
+        && data.createdAt == resource.data.createdAt
+        && isValidStr(data.siteName, 1, 160)
+        && isValidStr(data.siteUrl, 1, 2048)
+        && isValidStr(data.username, 0, 320)
+        && isValidStr(data.encryptedPassword, 1, 4096)
+        && isValidStr(data.notes, 0, 2048)
+        && isValidStr(data.updatedAtLabel, 0, 64)
+        && data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidDownloadCreate(data) {
+      return data.keys().hasOnly([
+          'fileName', 'url', 'totalBytes', 'downloadedBytes',
+          'status', 'speedLabel', 'createdAt', 'updatedAt'
+        ])
+        && isValidStr(data.fileName, 1, 256)
+        && isValidStr(data.url, 1, 2048)
+        && data.totalBytes is int && data.totalBytes >= 0
+        && data.downloadedBytes is int && data.downloadedBytes >= 0
+        && isValidStr(data.status, 1, 32)
+        && isValidStr(data.speedLabel, 0, 64)
+        && data.createdAt is timestamp && data.createdAt <= request.time
+        && data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidDownloadUpdate(data) {
+      return request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly([
+            'fileName', 'url', 'totalBytes', 'downloadedBytes',
+            'status', 'speedLabel', 'updatedAt'
+          ])
+        && data.createdAt == resource.data.createdAt
+        && isValidStr(data.fileName, 1, 256)
+        && isValidStr(data.url, 1, 2048)
+        && data.totalBytes is int && data.totalBytes >= 0
+        && data.downloadedBytes is int && data.downloadedBytes >= 0
+        && isValidStr(data.status, 1, 32)
+        && isValidStr(data.speedLabel, 0, 64)
         && data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
@@ -198,6 +343,34 @@ service cloud.firestore {
         allow create: if isOwner(userId) && isValidId(extensionId) && isValidExtensionCreate(incoming());
         allow update: if isOwner(userId) && isValidId(extensionId) && isValidExtensionUpdate(incoming());
         allow delete: if isOwner(userId) && resource.data.builtIn == false;
+      }
+
+      match /desktopConfig/{configId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(configId) && isValidDesktopConfigCreate(incoming());
+        allow update: if isOwner(userId) && isValidId(configId) && isValidDesktopConfigUpdate(incoming());
+        allow delete: if isOwner(userId);
+      }
+
+      match /shieldStats/{statId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(statId) && isValidShieldStatsCreate(incoming());
+        allow update: if isOwner(userId) && isValidId(statId) && isValidShieldStatsUpdate(incoming());
+        allow delete: if isOwner(userId);
+      }
+
+      match /passwords/{pwId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(pwId) && isValidPasswordCreate(incoming());
+        allow update: if isOwner(userId) && isValidId(pwId) && isValidPasswordUpdate(incoming());
+        allow delete: if isOwner(userId);
+      }
+
+      match /downloads/{dlId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(dlId) && isValidDownloadCreate(incoming());
+        allow update: if isOwner(userId) && isValidId(dlId) && isValidDownloadUpdate(incoming());
+        allow delete: if isOwner(userId);
       }
     }
 

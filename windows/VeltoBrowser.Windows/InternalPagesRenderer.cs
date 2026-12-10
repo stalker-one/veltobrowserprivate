@@ -45,6 +45,8 @@ public sealed class VeltoInternalStatePayload
     public NetworkDiagnosticsInfo Diagnostics { get; init; } = VeltoSpeedTestService.GetLocalDiagnostics();
     public SpeedTestSnapshot SpeedTest { get; init; } = new("Ready to test connection to Cloudflare Edge", 0, 0, 0, 0, 0, false, false, null);
     public ReleaseCheckResult? ReleaseInfo { get; init; }
+    public CloudAccountState Account { get; init; } = new();
+    public ShieldStatsData ShieldStats { get; init; } = new();
 }
 
 public static class InternalPagesRenderer
@@ -68,6 +70,7 @@ public static class InternalPagesRenderer
         return host switch
         {
             "incognito" => "incognito",
+            "shield" => "shield",
             "passwords" => "passwords",
             "extensions" => "extensions",
             "downloads" => "downloads",
@@ -82,6 +85,7 @@ public static class InternalPagesRenderer
     public static string BuildPageTitle(string route, bool incognito) => route switch
     {
         "incognito" => "Velto Incognito",
+        "shield" => "Velto Shield Breakdown",
         "passwords" => "Password Manager",
         "extensions" => "Extensions",
         "downloads" => "Downloads",
@@ -1414,9 +1418,19 @@ public static class InternalPagesRenderer
       cpu: `<rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M15 2v2"/><path d="M15 20v2"/><path d="M2 15h2"/><path d="M20 15h2"/><path d="M9 2v2"/><path d="M9 20v2"/><path d="M2 9h2"/><path d="M20 9h2"/>`,
       lock: `<rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>`,
       unlock: `<rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/>`,
-      sidebar: `<rect x="3" y="3" width="18" height="18" rx="3"/><line x1="9" y1="3" x2="9" y2="21"/>`
+      sidebar: `<rect x="3" y="3" width="18" height="18" rx="3"/><line x1="9" y1="3" x2="9" y2="21"/>`,
+      user: `<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>`,
+      cloud: `<path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/>`
     };
     return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${map[name] || ""}</svg>`;
+  };
+
+  const fmtSavedBytes = (bytes) => {
+    const b = Number(bytes || 0);
+    if (b < 1024) return b + " B";
+    if (b < 1024 * 1024) return (b / 1024).toFixed(1) + " KB";
+    if (b < 1024 * 1024 * 1024) return (b / (1024 * 1024)).toFixed(2) + " MB";
+    return (b / (1024 * 1024 * 1024)).toFixed(2) + " GB";
   };
 
   const hostOf = (url) => {
@@ -1639,9 +1653,11 @@ public static class InternalPagesRenderer
 
   const renderTelemetryStrip = (t) => {
     const pt = t || state.pcTelemetry || { cpuPercent: 8, ramUsedGb: 4.1, ramTotalGb: 16, batteryPercent: 100, hasBattery: false, isCharging: true, isOnline: true, localTimeLabel: "" };
+    const sh = state.shieldStats || { adsBlocked: 0, youTubeAdsBlocked: 0, trackersBlocked: 0, totalBlocked: 0, savedBytes: 0, topDomains: [] };
+    const totalBlocked = (sh.totalBlocked ?? ((sh.adsBlocked || 0) + (sh.youTubeAdsBlocked || 0) + (sh.trackersBlocked || 0)));
     const batChip = pt.hasBattery ? `<span class="tele-chip">🔋 ${pt.batteryPercent}%${pt.isCharging ? " ⚡" : ""}</span>` : `<span class="tele-chip">⚡ AC Power</span>`;
     return `
-      <span class="tele-chip ok">${iconSvg("shield", 12, "currentColor")} ${state.adBlockerEnabled ? "Shield Active" : "Shield Paused"}</span>
+      <span class="tele-chip ok" style="cursor:pointer" onclick="window.__nav('velto://shield')">${iconSvg("shield", 12, "currentColor")} Shield ${totalBlocked} (${fmtSavedBytes(sh.savedBytes)} saved)</span>
       <span class="tele-chip">${iconSvg("key", 12, "currentColor")} Vault Active</span>
       <span class="tele-chip">${iconSvg("cpu", 12, "currentColor")} CPU ${pt.cpuPercent}%</span>
       <span class="tele-chip">RAM ${Number(pt.ramUsedGb || 0).toFixed(1)} GB</span>
@@ -1657,8 +1673,12 @@ public static class InternalPagesRenderer
     const hasUpdate = !!(state.releaseInfo && state.releaseInfo.isUpdateAvailable);
     const cur = (state.route === "incognito") ? "start" : state.route;
     const vaultBadge = (state.vaultHasPin && !state.vaultUnlocked) ? "Locked" : (state.passwords.length || "");
+    const sh = state.shieldStats || {};
+    const shieldTotal = sh.totalBlocked ?? ((sh.adsBlocked || 0) + (sh.youTubeAdsBlocked || 0) + (sh.trackersBlocked || 0));
+    const acc = state.account || {};
     const navItems = [
       { id: "start", label: "Start Page", icon: "home", badge: "" },
+      { id: "shield", label: "Velto Shield", icon: "shield", badge: shieldTotal > 0 ? shieldTotal : "" },
       { id: "passwords", label: "Passwords", icon: "key", badge: vaultBadge },
       { id: "extensions", label: "Extensions", icon: "ext", badge: state.extensions.filter(e => e.enabled).length || "" },
       { id: "downloads", label: "Downloads", icon: "dl", badge: state.downloads.length || "" },
@@ -1698,6 +1718,10 @@ public static class InternalPagesRenderer
         </button>
 
         <div class="sb-bottom">
+          <button class="sb-nav-item" title="${acc.isSignedIn ? "Synced: " + esc(acc.email) : "Sign in with Google for Cloud Sync"}" onclick="${acc.isSignedIn ? "window.__nav('velto://settings')" : "send('velto_auth_signin')"}" style="color:${acc.isSignedIn ? "var(--emerald)" : "var(--text)"}">
+            ${iconSvg(acc.isSignedIn ? "cloud" : "user", 16, "currentColor")}
+            <span class="sb-nav-label">${acc.isSignedIn ? esc(acc.displayName || acc.email || "Google Sync") : "Google Sign-In"}</span>
+          </button>
           <button class="sb-nav-item" title="Switch Light / Dark Appearance" onclick="send('velto_toggle_theme')">
             ${iconSvg(state.darkMode ? "sun" : "moon", 16, "currentColor")}
             <span class="sb-nav-label">${state.darkMode ? "Light Theme" : "Dark Theme"}</span>
@@ -1981,6 +2005,16 @@ public static class InternalPagesRenderer
           </div>
           <div class="top-actions">
             ${layoutSwitcherHtml}
+            ${!state.isIncognito ? `
+              <button class="top-chip ${(state.account && state.account.isSignedIn) ? "ok" : ""}" onclick="${(state.account && state.account.isSignedIn) ? "window.__nav('velto://settings')" : "send('velto_auth_signin')"}" title="${(state.account && state.account.isSignedIn) ? esc(state.account.syncStatusText || state.account.email) : "Sign in with Google to sync data across PC & Android"}">
+                ${iconSvg((state.account && state.account.isSignedIn) ? "cloud" : "user", 14, "currentColor")}
+                <span>${(state.account && state.account.isSignedIn) ? esc(state.account.displayName || state.account.email) : "Sign in"}</span>
+              </button>
+            ` : ""}
+            <button class="top-chip ok" onclick="window.__nav('velto://shield')" title="View live Velto Shield breakdown">
+              ${iconSvg("shield", 14, "currentColor")}
+              <span id="start-shield-chip">${(state.shieldStats && state.shieldStats.totalBlocked) || 0} Blocked · ${fmtSavedBytes(state.shieldStats && state.shieldStats.savedBytes)}</span>
+            </button>
             <button class="top-chip ${state.pcInstalled ? "ok" : "alert"}" onclick="${state.pcInstalled ? "window.__nav('velto://settings')" : "send('velto_pc_install')"}">
               ${iconSvg("desktop", 14, "currentColor")}
               <span>${state.pcInstalled ? "Installed on PC" : "Install on PC"}</span>
@@ -2564,13 +2598,137 @@ public static class InternalPagesRenderer
     `;
   };
 
+  const renderShieldDashboard = () => {
+    const sh = state.shieldStats || { adsBlocked: 0, youTubeAdsBlocked: 0, trackersBlocked: 0, savedBytes: 0, topDomains: [] };
+    const ads = sh.adsBlocked || 0;
+    const yt = sh.youTubeAdsBlocked || 0;
+    const trk = sh.trackersBlocked || 0;
+    const total = Math.max(0, sh.totalBlocked ?? (ads + yt + trk));
+    const safeDenom = Math.max(1, total);
+    const pAds = Math.round((ads * 100) / safeDenom);
+    const pYt = Math.round((yt * 100) / safeDenom);
+    const pTrk = Math.max(0, 100 - pAds - pYt);
+    const domains = Array.isArray(sh.topDomains) ? sh.topDomains : [];
+    const maxDom = Math.max(1, domains.length > 0 ? (domains[0].count || 1) : 1);
+
+    const domRows = domains.length === 0
+      ? `<div style="padding:18px 0;color:var(--muted);font-size:13px">No blocked requests recorded yet. Browse any website or YouTube video to watch live protection metrics populate in real time.</div>`
+      : domains.map(d => {
+          const pct = Math.max(6, Math.round(((d.count || 0) * 100) / maxDom));
+          const catColor = d.category === "YouTubeAd" ? "var(--rose)" : (d.category === "Tracker" ? "var(--cyan)" : "var(--amber)");
+          const catLabel = d.category === "YouTubeAd" ? "YouTube Ad" : (d.category === "Tracker" ? "Tracker" : "Display Ad");
+          return `
+            <div style="display:flex;flex-direction:column;gap:6px;padding:10px 12px;border-radius:12px;background:var(--card-soft);border:1px solid var(--border)">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:10px">
+                <div style="display:flex;align-items:center;gap:8px;min-width:0">
+                  <span style="width:9px;height:9px;border-radius:50%;background:${catColor};flex-shrink:0"></span>
+                  <strong style="font-size:13.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(d.domain)}</strong>
+                  <span class="pill" style="font-size:10.5px;padding:2px 8px;color:${catColor};border-color:var(--border)">${catLabel}</span>
+                </div>
+                <div style="display:flex;align-items:center;gap:12px;flex-shrink:0;font-size:12.5px">
+                  <span style="color:var(--emerald);font-weight:700">${fmtSavedBytes(d.savedBytes)}</span>
+                  <strong>${d.count} hits</strong>
+                </div>
+              </div>
+              <div style="height:5px;border-radius:999px;background:rgba(148,163,184,0.16);overflow:hidden">
+                <div style="height:100%;width:${pct}%;background:${catColor};border-radius:999px"></div>
+              </div>
+            </div>
+          `;
+        }).join("");
+
+    return `
+      <div class="page-header">
+        <div>
+          <h1 class="page-title">Velto Shield Live Breakdown</h1>
+          <p class="page-sub">Real-time network filtering across Display Ads, YouTube Video Ads, Trackers &amp; saved data bandwidth.</p>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <span class="status-pill ok">${iconSvg("shield", 14, "currentColor")} ${state.adBlockerEnabled ? "Shield Active" : "Shield Paused"}</span>
+          <button class="btn-soft" onclick="send('velto_shield_reset')">${iconSvg("trash", 14, "currentColor")} Reset Stats</button>
+        </div>
+      </div>
+
+      <div class="kpi-row" style="grid-template-columns:repeat(auto-fit,minmax(170px,1fr));margin-bottom:18px">
+        <div class="kpi">
+          <small>Total Blocked</small>
+          <strong id="sh-kpi-total" style="color:var(--emerald)">${total}</strong>
+        </div>
+        <div class="kpi">
+          <small>Display &amp; Banner Ads</small>
+          <strong id="sh-kpi-ads" style="color:var(--amber)">${ads}</strong>
+        </div>
+        <div class="kpi">
+          <small>YouTube / Video Ads</small>
+          <strong id="sh-kpi-yt" style="color:var(--rose)">${yt}</strong>
+        </div>
+        <div class="kpi">
+          <small>Trackers &amp; Analytics</small>
+          <strong id="sh-kpi-trk" style="color:var(--cyan)">${trk}</strong>
+        </div>
+        <div class="kpi">
+          <small>Data Bandwidth Saved</small>
+          <strong id="sh-kpi-bytes" style="color:var(--accent)">${fmtSavedBytes(sh.savedBytes)}</strong>
+        </div>
+      </div>
+
+      <div class="cards-grid" style="margin-bottom:16px">
+        <div class="card">
+          <div style="font-weight:800;font-size:16px">Threat Category Distribution</div>
+          <div style="font-size:12.5px;color:var(--muted)">Live split of filtered ad networks, YouTube ad streams, and telemetry beacons.</div>
+          <div id="sh-bar-wrap" style="height:14px;border-radius:999px;background:var(--card-soft);border:1px solid var(--border);overflow:hidden;display:flex;margin:6px 0">
+            ${total > 0 ? `
+              <div style="width:${pAds}%;background:var(--amber)" title="Ads ${pAds}%"></div>
+              <div style="width:${pYt}%;background:var(--rose)" title="YouTube Ads ${pYt}%"></div>
+              <div style="width:${pTrk}%;background:var(--cyan)" title="Trackers ${pTrk}%"></div>
+            ` : `<div style="width:100%;background:rgba(148,163,184,0.2)"></div>`}
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:14px;font-size:12.5px">
+            <span><strong style="color:var(--amber)">● Ads</strong> ${ads} (${total > 0 ? pAds : 0}%)</span>
+            <span><strong style="color:var(--rose)">● YouTube</strong> ${yt} (${total > 0 ? pYt : 0}%)</span>
+            <span><strong style="color:var(--cyan)">● Trackers</strong> ${trk} (${total > 0 ? pTrk : 0}%)</span>
+          </div>
+        </div>
+
+        <div class="card">
+          <div style="font-weight:800;font-size:16px">Protection Engine Controls</div>
+          <div style="display:flex;align-items:center;justify-content:space-between;padding:4px 0">
+            <div><div style="font-weight:600">Ad &amp; Tracker Shield</div><div style="font-size:12px;color:var(--muted)">Blocks ad networks &amp; telemetry scripts</div></div>
+            <label class="switch"><input type="checkbox" ${state.adBlockerEnabled ? "checked" : ""} onchange="window.__saveSetting('adBlockerEnabled', this.checked)"><span class="slider"></span></label>
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;padding:4px 0">
+            <div><div style="font-weight:600">YouTube Ad &amp; Sponsor Skipper</div><div style="font-size:12px;color:var(--muted)">Blocks video ad streams &amp; auto-skips overlays</div></div>
+            <label class="switch"><input type="checkbox" ${state.youTubeAdBlockEnabled ? "checked" : ""} onchange="window.__saveSetting('youTubeAdBlockEnabled', this.checked)"><span class="slider"></span></label>
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;padding:4px 0">
+            <div><div style="font-weight:600">HTTPS-Only Mode</div><div style="font-size:12px;color:var(--muted)">Upgrade insecure connections automatically</div></div>
+            <label class="switch"><input type="checkbox" ${state.httpsOnlyEnabled ? "checked" : ""} onchange="window.__saveSetting('httpsOnlyEnabled', this.checked)"><span class="slider"></span></label>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:6px">
+          <div>
+            <div style="font-weight:800;font-size:16px">Top Blocked Domains</div>
+            <div style="font-size:12px;color:var(--muted)">Most active ad servers and tracker hosts blocked across your tabs</div>
+          </div>
+          <span class="pill ok">${domains.length} hosts tracked</span>
+        </div>
+        <div id="sh-domains-list" style="display:flex;flex-direction:column;gap:8px">${domRows}</div>
+      </div>
+    `;
+  };
+
   const renderSettings = () => {
     const r = state.releaseInfo;
+    const acc = state.account || {};
+    const sh = state.shieldStats || {};
     return `
       <div class="page-header">
         <div>
           <h1 class="page-title">Settings</h1>
-          <p class="page-sub">Themes, custom wallpaper uploads, Velto Shield protection, PC installation &amp; in-app updates.</p>
+          <p class="page-sub">Google Account sync, themes, custom wallpaper uploads, Velto Shield protection &amp; in-app updates.</p>
         </div>
       </div>
 
@@ -2579,6 +2737,29 @@ public static class InternalPagesRenderer
       </div>
 
       <div class="cards-grid">
+        <div class="card">
+          <div style="display:flex;align-items:center;gap:12px">
+            <div class="quick-icon" style="background:${acc.isSignedIn ? "rgba(16,185,129,0.16)" : "rgba(59,130,246,0.14)"}">
+              ${iconSvg(acc.isSignedIn ? "cloud" : "user", 20, acc.isSignedIn ? "var(--emerald)" : "var(--accent)")}
+            </div>
+            <div style="min-width:0;flex:1">
+              <div style="font-weight:800;font-size:16px">${acc.isSignedIn ? esc(acc.displayName || "Google Account") : "Google Account &amp; Cloud Sync"}</div>
+              <div style="font-size:12px;color:var(--muted);overflow:hidden;text-overflow:ellipsis">${acc.isSignedIn ? esc(acc.email) : "Sign in to sync passwords, themes, bookmarks, history &amp; Shield stats across PC and Android"}</div>
+            </div>
+          </div>
+          <div style="font-size:12.5px;color:${acc.isSignedIn ? "var(--emerald)" : "var(--muted)"}">
+            ${esc(acc.syncStatusText || "")}${acc.isSignedIn && acc.lastSyncLabel ? " · Last sync: " + esc(acc.lastSyncLabel) : ""}
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:auto">
+            ${acc.isSignedIn ? `
+              <button class="btn-primary" onclick="send('velto_auth_sync_now')" ${acc.isSyncing ? "disabled" : ""}>${iconSvg("cloud", 14, "#fff")} ${acc.isSyncing ? "Syncing..." : "Sync Now"}</button>
+              <button class="btn-soft" onclick="send('velto_auth_signout')">Sign Out</button>
+            ` : `
+              <button class="btn-primary" onclick="send('velto_auth_signin')">${iconSvg("user", 14, "#fff")} Sign in with Google</button>
+            `}
+          </div>
+        </div>
+
         <div class="card">
           <div style="font-weight:800;font-size:16px">Appearance &amp; Shell</div>
           <div style="display:flex;align-items:center;justify-content:space-between;padding:6px 0">
@@ -2600,7 +2781,10 @@ public static class InternalPagesRenderer
         </div>
 
         <div class="card">
-          <div style="font-weight:800;font-size:16px">Velto Shield &amp; Privacy</div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+            <div style="font-weight:800;font-size:16px">Velto Shield &amp; Privacy</div>
+            <button class="btn-soft" style="padding:5px 10px;font-size:12px" onclick="window.__nav('velto://shield')">${sh.totalBlocked || 0} blocked · View Breakdown</button>
+          </div>
           <div style="display:flex;align-items:center;justify-content:space-between;padding:6px 0">
             <div><div style="font-weight:600">Ad &amp; Tracker Blocker</div><div style="font-size:12px;color:var(--muted)">Filter analytics &amp; ad-network requests</div></div>
             <label class="switch"><input type="checkbox" ${state.adBlockerEnabled ? "checked" : ""} onchange="window.__saveSetting('adBlockerEnabled', this.checked)"><span class="slider"></span></label>
@@ -2750,7 +2934,8 @@ public static class InternalPagesRenderer
       mainContent = renderStartPage();
     } else {
       let body = "";
-      if (state.route === "passwords") body = renderPasswords();
+      if (state.route === "shield") body = renderShieldDashboard();
+      else if (state.route === "passwords") body = renderPasswords();
       else if (state.route === "extensions") body = renderExtensions();
       else if (state.route === "downloads") body = renderDownloads();
       else if (state.route === "bookmarks") body = renderBookmarks();
@@ -2967,6 +3152,28 @@ public static class InternalPagesRenderer
     if (strip) strip.innerHTML = renderTelemetryStrip(pcTelemetry);
     const hudWrap = document.getElementById("cockpit-hud-wrap");
     if (hudWrap) hudWrap.innerHTML = renderCockpitHudPanel();
+  };
+
+  window.veltoUpdateShieldStats = (shieldStats) => {
+    if (!shieldStats) return;
+    state.shieldStats = shieldStats;
+    const total = shieldStats.totalBlocked ?? ((shieldStats.adsBlocked || 0) + (shieldStats.youTubeAdsBlocked || 0) + (shieldStats.trackersBlocked || 0));
+    const sbBadge = document.getElementById("sb-badge-shield");
+    if (sbBadge) {
+      sbBadge.textContent = total > 0 ? total : "";
+      sbBadge.style.display = total > 0 ? "" : "none";
+    }
+    const startChip = document.getElementById("start-shield-chip");
+    if (startChip) {
+      startChip.textContent = `${total} Blocked · ${fmtSavedBytes(shieldStats.savedBytes)}`;
+    }
+    const strip = document.getElementById("live-telemetry-strip");
+    if (strip) strip.innerHTML = renderTelemetryStrip(state.pcTelemetry);
+    if (state.route === "shield") {
+      const mainPane = document.querySelector(".main-pane");
+      if (mainPane) mainPane.innerHTML = renderShieldDashboard();
+      else render();
+    }
   };
 
   window.veltoToast = (msg) => toast(msg);

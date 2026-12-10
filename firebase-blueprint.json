@@ -104,6 +104,10 @@
         "enabled": { "type": "boolean" },
         "builtIn": { "type": "boolean" },
         "scriptKey": { "type": "string" },
+        "urlPattern": { "type": "string" },
+        "customJs": { "type": "string" },
+        "customCss": { "type": "string" },
+        "sourceLabel": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -117,6 +121,112 @@
         "enabled",
         "builtIn",
         "scriptKey",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DesktopConfig": {
+      "title": "DesktopConfig",
+      "description": "Windows desktop theme, layout, wallpaper, and proxy settings under /users/{userId}/desktopConfig/{configId}.",
+      "type": "object",
+      "properties": {
+        "themeId": { "type": "string" },
+        "uiLayoutId": { "type": "string" },
+        "accentPreset": { "type": "string" },
+        "customWallpaperFile": { "type": "string" },
+        "wallpaperBlurPx": { "type": "integer" },
+        "wallpaperDimPercent": { "type": "integer" },
+        "sidebarExpanded": { "type": "boolean" },
+        "youTubeAdBlockEnabled": { "type": "boolean" },
+        "customProxyAddress": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "themeId",
+        "uiLayoutId",
+        "accentPreset",
+        "customWallpaperFile",
+        "wallpaperBlurPx",
+        "wallpaperDimPercent",
+        "sidebarExpanded",
+        "youTubeAdBlockEnabled",
+        "customProxyAddress",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ShieldStats": {
+      "title": "ShieldStats",
+      "description": "Live Velto Shield breakdown counters and top blocked domains under /users/{userId}/shieldStats/{statId}.",
+      "type": "object",
+      "properties": {
+        "adsBlocked": { "type": "integer" },
+        "youtubeAdsBlocked": { "type": "integer" },
+        "trackersBlocked": { "type": "integer" },
+        "totalBlocked": { "type": "integer" },
+        "savedBytes": { "type": "integer" },
+        "topDomainsJson": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "adsBlocked",
+        "youtubeAdsBlocked",
+        "trackersBlocked",
+        "totalBlocked",
+        "savedBytes",
+        "topDomainsJson",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SavedPassword": {
+      "title": "SavedPassword",
+      "description": "AES-256-GCM encrypted credential entry under /users/{userId}/passwords/{pwId}.",
+      "type": "object",
+      "properties": {
+        "siteName": { "type": "string" },
+        "siteUrl": { "type": "string" },
+        "username": { "type": "string" },
+        "encryptedPassword": { "type": "string" },
+        "notes": { "type": "string" },
+        "updatedAtLabel": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "siteName",
+        "siteUrl",
+        "username",
+        "encryptedPassword",
+        "notes",
+        "updatedAtLabel",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DownloadRecord": {
+      "title": "DownloadRecord",
+      "description": "Synced download history metadata under /users/{userId}/downloads/{dlId}.",
+      "type": "object",
+      "properties": {
+        "fileName": { "type": "string" },
+        "url": { "type": "string" },
+        "totalBytes": { "type": "integer" },
+        "downloadedBytes": { "type": "integer" },
+        "status": { "type": "string" },
+        "speedLabel": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "fileName",
+        "url",
+        "totalBytes",
+        "downloadedBytes",
+        "status",
+        "speedLabel",
         "createdAt",
         "updatedAt"
       ]
@@ -148,6 +258,26 @@
         "path": "/users/{userId}/extensions/{extensionId}",
         "entity": "BrowserExtension",
         "description": "Owner-only installed and active browser extensions."
+      },
+      {
+        "path": "/users/{userId}/desktopConfig/{configId}",
+        "entity": "DesktopConfig",
+        "description": "Owner-only Windows desktop appearance and configuration."
+      },
+      {
+        "path": "/users/{userId}/shieldStats/{statId}",
+        "entity": "ShieldStats",
+        "description": "Owner-only live Velto Shield breakdown counters and top blocked domains."
+      },
+      {
+        "path": "/users/{userId}/passwords/{pwId}",
+        "entity": "SavedPassword",
+        "description": "Owner-only AES-256-GCM encrypted vault credentials."
+      },
+      {
+        "path": "/users/{userId}/downloads/{dlId}",
+        "entity": "DownloadRecord",
+        "description": "Owner-only synced download history metadata."
       }
     ]
   }

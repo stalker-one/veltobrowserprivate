@@ -51,7 +51,9 @@ public enum VeltoIconKind
     ArrowGo,
     WindowMinimize,
     WindowMaximize,
-    WindowRestore
+    WindowRestore,
+    UserAccount,
+    CloudSync
 }
 
 public sealed class VeltoThemePalette
@@ -768,6 +770,18 @@ public static class VeltoVectorIcons
                 });
                 break;
             }
+
+            case VeltoIconKind.UserAccount:
+                g.DrawEllipse(pen, b.X + w * 0.31f, b.Y + h * 0.16f, w * 0.38f, h * 0.38f);
+                g.DrawArc(pen, b.X + w * 0.16f, b.Y + h * 0.56f, w * 0.68f, h * 0.46f, 195f, 150f);
+                break;
+
+            case VeltoIconKind.CloudSync:
+                g.DrawArc(pen, b.X + w * 0.14f, b.Y + h * 0.34f, w * 0.38f, h * 0.38f, 90f, 180f);
+                g.DrawArc(pen, b.X + w * 0.26f, b.Y + h * 0.20f, w * 0.44f, h * 0.44f, 190f, 165f);
+                g.DrawArc(pen, b.X + w * 0.52f, b.Y + h * 0.36f, w * 0.34f, h * 0.36f, 270f, 180f);
+                g.DrawLine(pen, b.X + w * 0.32f, b.Y + h * 0.72f, b.X + w * 0.70f, b.Y + h * 0.72f);
+                break;
         }
     }
 }

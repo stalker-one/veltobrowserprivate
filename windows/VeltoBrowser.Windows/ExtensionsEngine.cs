@@ -16,14 +16,27 @@ public static class ExtensionsEngine
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(20) };
     private static readonly Regex ChromeIdRegex = new("([a-p]{32})", RegexOptions.Compiled);
 
-    private static readonly HashSet<string> BlockedHosts = new(StringComparer.OrdinalIgnoreCase)
+    private static readonly HashSet<string> AdHosts = new(StringComparer.OrdinalIgnoreCase)
     {
         "doubleclick.net", "g.doubleclick.net", "googleads.g.doubleclick.net", "static.doubleclick.net",
         "googlesyndication.com", "pagead2.googlesyndication.com", "tpc.googlesyndication.com",
-        "googleadservices.com", "adservice.google.com", "google-analytics.com", "googletagmanager.com",
-        "connect.facebook.net", "taboola.com", "outbrain.com", "criteo.com", "pubmatic.com",
-        "rubiconproject.com", "scorecardresearch.com", "quantserve.com", "ads.yahoo.com",
-        "amazon-adsystem.com", "adnxs.com", "ads.youtube.com", "ad.youtube.com", "s0.2mdn.net"
+        "googleadservices.com", "pagead2.googleadservices.com", "adservice.google.com",
+        "taboola.com", "outbrain.com", "criteo.com", "pubmatic.com", "rubiconproject.com",
+        "ads.yahoo.com", "amazon-adsystem.com", "adnxs.com", "s0.2mdn.net",
+        "media.net", "openx.net", "casalemedia.com", "adsrvr.org", "moatads.com", "adsafeprotected.com"
+    };
+
+    private static readonly HashSet<string> YouTubeAdHosts = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "ads.youtube.com", "ad.youtube.com"
+    };
+
+    private static readonly HashSet<string> TrackerHosts = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "google-analytics.com", "googletagmanager.com", "connect.facebook.net",
+        "scorecardresearch.com", "quantserve.com", "branch.io", "adjust.com",
+        "appsflyer.com", "hotjar.com", "mixpanel.com", "segment.io",
+        "amplitude.com", "demdex.net", "krxd.net", "bluekai.com", "bat.bing.com"
     };
 
     static ExtensionsEngine()
@@ -33,40 +46,77 @@ public static class ExtensionsEngine
 
     public static bool ShouldBlockRequest(string url, bool adBlockEnabled, bool youtubeAdBlockEnabled)
     {
-        if (!adBlockEnabled && !youtubeAdBlockEnabled) return false;
-        if (!Uri.TryCreate(url, UriKind.Absolute, out Uri? uri)) return false;
-        string host = uri.Host.ToLowerInvariant();
-        if (IsBlockedHost(host)) return true;
-
-        if (!youtubeAdBlockEnabled) return false;
-        string lower = url.ToLowerInvariant();
-        if (host.Contains("youtube.com") || host.Contains("youtu.be"))
-        {
-            if (lower.Contains("/pagead/") || lower.Contains("/api/stats/ads") ||
-                lower.Contains("/ptracking") || lower.Contains("/get_midroll_") ||
-                lower.Contains("/pcs/activeview") || lower.Contains("youtubei/v1/player/ad_break"))
-            {
-                return true;
-            }
-        }
-        if (host.Contains("googlevideo.com") &&
-            (lower.Contains("&oad=") || lower.Contains("&ctier=l") || lower.Contains("adformat=")))
-        {
-            return true;
-        }
-        return false;
+        return EvaluateRequest(url, adBlockEnabled, youtubeAdBlockEnabled).Blocked;
     }
 
-    private static bool IsBlockedHost(string host)
+    public static (bool Blocked, string Category, string Host, long EstimatedBytesSaved) EvaluateRequest(
+        string url,
+        bool adBlockEnabled,
+        bool youtubeAdBlockEnabled)
     {
-        if (BlockedHosts.Contains(host)) return true;
+        if (!adBlockEnabled && !youtubeAdBlockEnabled) return (false, "", "", 0);
+        if (!Uri.TryCreate(url, UriKind.Absolute, out Uri? uri)) return (false, "", "", 0);
+        string host = uri.Host.ToLowerInvariant();
+        if (host.StartsWith("www.")) host = host[4..];
+
+        if ((adBlockEnabled || youtubeAdBlockEnabled) && MatchesHostSet(host, YouTubeAdHosts, out string ytMatch))
+        {
+            return (true, "YouTubeAd", ytMatch, 420_000L);
+        }
+
+        if (youtubeAdBlockEnabled)
+        {
+            string lower = url.ToLowerInvariant();
+            if (host.Contains("youtube.com") || host.Contains("youtu.be"))
+            {
+                if (lower.Contains("/pagead/") || lower.Contains("/api/stats/ads") ||
+                    lower.Contains("/ptracking") || lower.Contains("/get_midroll_") ||
+                    lower.Contains("/pcs/activeview") || lower.Contains("youtubei/v1/player/ad_break"))
+                {
+                    return (true, "YouTubeAd", host, 420_000L);
+                }
+            }
+            if (host.Contains("googlevideo.com") &&
+                (lower.Contains("&oad=") || lower.Contains("&ctier=l") || lower.Contains("adformat=")))
+            {
+                return (true, "YouTubeAd", "googlevideo.com", 480_000L);
+            }
+        }
+
+        if (adBlockEnabled)
+        {
+            if (MatchesHostSet(host, AdHosts, out string adMatch))
+            {
+                return (true, "Ad", adMatch, 85_000L);
+            }
+            if (MatchesHostSet(host, TrackerHosts, out string trkMatch))
+            {
+                return (true, "Tracker", trkMatch, 28_000L);
+            }
+        }
+
+        return (false, "", "", 0);
+    }
+
+    private static bool MatchesHostSet(string host, HashSet<string> set, out string matchedHost)
+    {
+        if (set.Contains(host))
+        {
+            matchedHost = host;
+            return true;
+        }
         int dot = host.IndexOf('.');
         while (dot >= 0 && dot + 1 < host.Length)
         {
             string parent = host[(dot + 1)..];
-            if (BlockedHosts.Contains(parent)) return true;
+            if (set.Contains(parent))
+            {
+                matchedHost = parent;
+                return true;
+            }
             dot = host.IndexOf('.', dot + 1);
         }
+        matchedHost = "";
         return false;
     }
 

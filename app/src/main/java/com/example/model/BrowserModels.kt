@@ -422,3 +422,51 @@ data class NetworkSpeedTestState(
             phase == SpeedTestPhase.UPLOAD
 }
 
+enum class ShieldBlockCategory(val wireValue: String, val label: String) {
+    AD("Ad", "Display Ad"),
+    YOUTUBE_AD("YouTubeAd", "YouTube Ad"),
+    TRACKER("Tracker", "Tracker");
+
+    companion object {
+        fun fromWire(value: String?): ShieldBlockCategory = when (value?.trim()?.lowercase()) {
+            "youtubead", "youtube_ad", "youtube ad" -> YOUTUBE_AD
+            "tracker" -> TRACKER
+            else -> AD
+        }
+    }
+}
+
+@Immutable
+data class ShieldDomainStat(
+    val domain: String,
+    val category: ShieldBlockCategory,
+    val count: Int,
+    val savedBytes: Long
+)
+
+@Immutable
+data class ShieldStatistics(
+    val adsBlocked: Int = 0,
+    val youtubeAdsBlocked: Int = 0,
+    val trackersBlocked: Int = 0,
+    val savedBytes: Long = 0L,
+    val topDomains: List<ShieldDomainStat> = emptyList()
+) {
+    val totalBlocked: Int
+        get() = adsBlocked + youtubeAdsBlocked + trackersBlocked
+
+    fun formattedSavedData(): String = formatShieldBytes(savedBytes)
+
+    companion object {
+        fun formatShieldBytes(bytes: Long): String {
+            val safe = bytes.coerceAtLeast(0L)
+            return when {
+                safe < 1024L -> "$safe B"
+                safe < 1024L * 1024L -> String.format(java.util.Locale.US, "%.1f KB", safe / 1024.0)
+                safe < 1024L * 1024L * 1024L -> String.format(java.util.Locale.US, "%.2f MB", safe / (1024.0 * 1024.0))
+                else -> String.format(java.util.Locale.US, "%.2f GB", safe / (1024.0 * 1024.0 * 1024.0))
+            }
+        }
+    }
+}
+

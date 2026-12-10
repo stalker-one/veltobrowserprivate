@@ -93,6 +93,7 @@ fun StartPageScreen(
     onCycleWallpaper: () -> Unit,
     onAddSpeedDial: (title: String, url: String) -> Unit,
     onRemoveSpeedDial: (id: String) -> Unit,
+    onOpenShieldDashboard: () -> Unit = {},
     onShowToast: (String) -> Unit
 ) {
     var searchQuery by rememberSaveable { mutableStateOf("") }
@@ -213,33 +214,40 @@ fun StartPageScreen(
                             }
                         }
 
-                        if (uiState.totalTrackersBlocked > 0) {
-                            Surface(
-                                shape = RoundedCornerShape(20.dp),
-                                color = ShieldEmerald.copy(alpha = 0.14f),
-                                border = androidx.compose.foundation.BorderStroke(
-                                    1.dp,
-                                    ShieldEmerald.copy(alpha = 0.35f)
-                                )
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = ShieldEmerald.copy(alpha = 0.14f),
+                            border = androidx.compose.foundation.BorderStroke(
+                                1.dp,
+                                ShieldEmerald.copy(alpha = 0.35f)
+                            ),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(20.dp))
+                                .clickable { onOpenShieldDashboard() }
+                                .testTag("start_shield_chip")
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                ) {
-                                    Icon(
-                                        Icons.Filled.Shield,
-                                        contentDescription = "Velto Shield",
-                                        tint = ShieldEmerald,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    Spacer(Modifier.width(5.dp))
-                                    Text(
-                                        text = "${uiState.totalTrackersBlocked} blocked",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = ShieldEmerald,
-                                        fontWeight = FontWeight.Bold
-                                    )
+                                Icon(
+                                    Icons.Filled.Shield,
+                                    contentDescription = "Velto Shield",
+                                    tint = ShieldEmerald,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(Modifier.width(5.dp))
+                                val chipLabel = if (uiState.shieldStats.totalBlocked > 0) {
+                                    "${uiState.shieldStats.totalBlocked} blocked · ${uiState.shieldStats.formattedSavedData()}"
+                                } else {
+                                    "Shield Active"
                                 }
+                                Text(
+                                    text = chipLabel,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = ShieldEmerald,
+                                    fontWeight = FontWeight.Bold
+                                )
                             }
                         }
                     }

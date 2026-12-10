@@ -95,6 +95,130 @@ public sealed class DownloadRecord
     public string SpeedLabel { get; set; } = "";
 }
 
+public sealed class ShieldDomainStat
+{
+    public string Domain { get; set; } = "";
+    public string Category { get; set; } = "Ad"; // Ad, YouTubeAd, Tracker
+    public int Count { get; set; }
+    public long SavedBytes { get; set; }
+}
+
+public sealed class ShieldStatsData
+{
+    private readonly object _gate = new();
+
+    public int AdsBlocked { get; set; }
+    public int YouTubeAdsBlocked { get; set; }
+    public int TrackersBlocked { get; set; }
+    public long SavedBytes { get; set; }
+    public List<ShieldDomainStat> TopDomains { get; set; } = new();
+
+    public int TotalBlocked => AdsBlocked + YouTubeAdsBlocked + TrackersBlocked;
+
+    public void RecordBlock(string category, string host, long bytesSaved)
+    {
+        lock (_gate)
+        {
+            switch (category)
+            {
+                case "YouTubeAd":
+                    YouTubeAdsBlocked++;
+                    break;
+                case "Tracker":
+                    TrackersBlocked++;
+                    break;
+                default:
+                    AdsBlocked++;
+                    break;
+            }
+            SavedBytes += Math.Max(0, bytesSaved);
+
+            string cleanHost = (host ?? "").Trim().ToLowerInvariant();
+            if (!string.IsNullOrEmpty(cleanHost))
+            {
+                var existing = TopDomains.FirstOrDefault(d =>
+                    string.Equals(d.Domain, cleanHost, StringComparison.OrdinalIgnoreCase));
+                if (existing != null)
+                {
+                    existing.Count++;
+                    existing.SavedBytes += Math.Max(0, bytesSaved);
+                    existing.Category = category;
+                }
+                else
+                {
+                    TopDomains.Add(new ShieldDomainStat
+                    {
+                        Domain = cleanHost,
+                        Category = category,
+                        Count = 1,
+                        SavedBytes = Math.Max(0, bytesSaved)
+                    });
+                }
+                TopDomains = TopDomains
+                    .OrderByDescending(d => d.Count)
+                    .Take(25)
+                    .ToList();
+            }
+        }
+    }
+
+    public ShieldStatsData CreateSnapshot()
+    {
+        lock (_gate)
+        {
+            return new ShieldStatsData
+            {
+                AdsBlocked = AdsBlocked,
+                YouTubeAdsBlocked = YouTubeAdsBlocked,
+                TrackersBlocked = TrackersBlocked,
+                SavedBytes = SavedBytes,
+                TopDomains = TopDomains
+                    .OrderByDescending(d => d.Count)
+                    .Take(15)
+                    .Select(d => new ShieldDomainStat
+                    {
+                        Domain = d.Domain,
+                        Category = d.Category,
+                        Count = d.Count,
+                        SavedBytes = d.SavedBytes
+                    })
+                    .ToList()
+            };
+        }
+    }
+
+    public void Reset()
+    {
+        lock (_gate)
+        {
+            AdsBlocked = 0;
+            YouTubeAdsBlocked = 0;
+            TrackersBlocked = 0;
+            SavedBytes = 0;
+            TopDomains.Clear();
+        }
+    }
+
+    public static string FormatBytes(long bytes)
+    {
+        if (bytes < 1024) return $"{bytes} B";
+        if (bytes < 1024L * 1024L) return $"{bytes / 1024.0:F1} KB";
+        if (bytes < 1024L * 1024L * 1024L) return $"{bytes / (1024.0 * 1024.0):F2} MB";
+        return $"{bytes / (1024.0 * 1024.0 * 1024.0):F2} GB";
+    }
+}
+
+public sealed class CloudAccountState
+{
+    public bool IsSignedIn { get; set; }
+    public string Uid { get; set; } = "";
+    public string Email { get; set; } = "";
+    public string DisplayName { get; set; } = "";
+    public bool IsSyncing { get; set; }
+    public string LastSyncLabel { get; set; } = "Not synced";
+    public string SyncStatusText { get; set; } = "Sign in with Google to sync bookmarks, history, themes, Shield stats & passwords";
+}
+
 public static class VeltoStorage
 {
     private static readonly JsonSerializerOptions JsonOpts = new() { WriteIndented = true };
@@ -165,6 +289,22 @@ public static class VeltoStorage
     }
 
     public static void SaveSettings(BrowserSettingsData settings) => WriteJson("settings.json", settings);
+
+    public static ShieldStatsData LoadShieldStats()
+    {
+        return ReadJson<ShieldStatsData>("shield_stats.json") ?? new ShieldStatsData();
+    }
+
+    private static readonly object ShieldWriteLock = new();
+
+    public static void SaveShieldStats(ShieldStatsData stats)
+    {
+        var snap = stats.CreateSnapshot();
+        lock (ShieldWriteLock)
+        {
+            WriteJson("shield_stats.json", snap);
+        }
+    }
 
     public static List<BookmarkEntry> LoadBookmarks()
     {

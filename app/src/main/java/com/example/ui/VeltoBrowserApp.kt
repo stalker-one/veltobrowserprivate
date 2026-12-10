@@ -81,6 +81,7 @@ import com.example.firebase.attemptAutoSignIn
 import com.example.firebase.authStateFlow
 import com.example.firebase.ensureFirebaseAndAppCheckInitialized
 import com.example.model.PlatformMode
+import com.example.model.SettingsSection
 import com.example.model.UpdateDownloadUiState
 import com.example.model.VeltoPage
 import com.example.ui.components.AddBookmarkDialog
@@ -90,6 +91,7 @@ import com.example.ui.components.DesktopBrowserShell
 import com.example.ui.components.QrScannerDialog
 import com.example.ui.components.VeltoAiSheet
 import com.example.ui.components.VeltoCompassLogo
+import com.example.ui.components.VeltoShieldDashboardSheet
 import com.example.ui.components.VeltoSidebarDrawerContent
 import com.example.ui.components.VeltoToastBanner
 import com.example.ui.components.VeltoUpdateModalDialog
@@ -602,11 +604,12 @@ private fun AuthenticatedVeltoBrowser(
         }
     }
 
-    val backHandlerEnabled by remember(drawerState, engineState, uiState.showAiSheet, uiState.showUpdateModal) {
+    val backHandlerEnabled by remember(drawerState, engineState, uiState.showAiSheet, uiState.showUpdateModal, uiState.showShieldDashboard) {
         derivedStateOf {
             drawerState.isOpen ||
                 engineState.showFindInPage ||
                 engineState.showSearchOverlay ||
+                uiState.showShieldDashboard ||
                 uiState.showAiSheet ||
                 uiState.showUpdateModal ||
                 engineState.showBottomMenuSheet ||
@@ -619,6 +622,7 @@ private fun AuthenticatedVeltoBrowser(
             drawerState.isOpen -> scope.launch { drawerState.close() }
             engineState.showFindInPage -> engineState.setFindInPageVisible(false)
             engineState.showSearchOverlay -> engineState.setSearchOverlayVisible(false)
+            uiState.showShieldDashboard -> viewModel.dismissShieldDashboard()
             uiState.showAiSheet -> viewModel.dismissAiSheet()
             uiState.showUpdateModal -> {
                 if (uiState.updateDownloadUiState !is UpdateDownloadUiState.Downloading) {
@@ -650,7 +654,8 @@ private fun AuthenticatedVeltoBrowser(
                     onNavigatePage = onNavigatePage,
                     onToggleDesktopSite = viewModel::toggleDesktopSite,
                     onToggleDarkMode = viewModel::toggleDarkMode,
-                    onToggleBottomAddressBar = viewModel::toggleBottomAddressBar
+                    onToggleBottomAddressBar = viewModel::toggleBottomAddressBar,
+                    onOpenShieldDashboard = viewModel::openShieldDashboard
                 )
             }
         ) {
@@ -706,6 +711,7 @@ private fun AuthenticatedVeltoBrowser(
                             onFindInPage = onOpenFindInPage,
                             onPrintOrPdf = onPrintOrPdf,
                             onSummarizeAi = onSummarizeActivePage,
+                            onOpenShieldDashboard = viewModel::openShieldDashboard,
                             onAutofillCredential = { item ->
                                 viewModel.autofillTabCredentials(activeTab.id, item)
                             }
@@ -754,6 +760,7 @@ private fun AuthenticatedVeltoBrowser(
                             onToggleBottomAddressBar = viewModel::toggleBottomAddressBar,
                             onAskVeltoAi = viewModel::askVeltoAi,
                             onSummarizePage = onSummarizeActivePage,
+                            onOpenShieldDashboard = viewModel::openShieldDashboard,
                             onShowToast = viewModel::showToast
                         ) {
                             VeltoPageViewport(
@@ -820,6 +827,25 @@ private fun AuthenticatedVeltoBrowser(
                 onDismiss = viewModel::dismissAiSheet,
                 onAskPrompt = viewModel::askVeltoAi,
                 onSummarizePage = onSummarizeActivePage
+            )
+        }
+
+        if (uiState.showShieldDashboard) {
+            VeltoShieldDashboardSheet(
+                shieldStats = uiState.shieldStats,
+                adBlockerEnabled = uiState.settings.adBlockerEnabled,
+                trackerShieldEnabled = uiState.settings.trackerShieldEnabled,
+                httpsOnlyEnabled = uiState.settings.httpsOnlyEnabled,
+                onToggleAdBlocker = viewModel::toggleAdBlocker,
+                onToggleTrackerShield = viewModel::toggleTrackerShield,
+                onToggleHttpsOnly = viewModel::toggleHttpsOnly,
+                onResetStats = viewModel::resetShieldStats,
+                onOpenPrivacySettings = {
+                    viewModel.dismissShieldDashboard()
+                    engineState.selectSettingsSection(SettingsSection.PRIVACY)
+                    navigateUrl("velto://settings", "Settings & Themes")
+                },
+                onDismiss = viewModel::dismissShieldDashboard
             )
         }
 
@@ -917,9 +943,9 @@ private fun VeltoPageViewport(
                 }
             },
             onTrackerBlocked = remember(engineState, viewModel, activeTab.id) {
-                {
+                { category, host, bytesSaved ->
                     engineState.incrementTabTrackerBlocked(activeTab.id)
-                    viewModel.incrementTotalTrackersBlocked()
+                    viewModel.recordBlockedRequest(category, host, bytesSaved)
                 }
             },
             onStartDownload = viewModel::enqueueRealDownload,
@@ -950,6 +976,7 @@ private fun VeltoPageViewport(
                     onCycleWallpaper = viewModel::cycleWallpaper,
                     onAddSpeedDial = viewModel::addSpeedDialShortcut,
                     onRemoveSpeedDial = viewModel::removeSpeedDialShortcut,
+                    onOpenShieldDashboard = viewModel::openShieldDashboard,
                     onShowToast = viewModel::showToast
                 )
             }
@@ -1085,7 +1112,8 @@ private fun VeltoPageViewport(
                     onInspectLocalApk = viewModel::inspectLocalApk,
                     onOpenDeviceDownloads = viewModel::openDeviceDownloadsToInstallApk,
                     onOpenAuth = { navigateUrl("velto://auth", "Account Sign In") },
-                    onSignOut = onSignOut
+                    onSignOut = onSignOut,
+                    onOpenShieldDashboard = viewModel::openShieldDashboard
                 )
             }
             is VeltoPage.Auth -> {

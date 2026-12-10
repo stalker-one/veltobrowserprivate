@@ -1,3 +1,13 @@
 <resources>
     <string name="app_name">Velto-Browser</string>
+    <string name="velto_shield_title">Velto Shield</string>
+    <string name="velto_shield_subtitle">Live ad, YouTube video ad &amp; tracker protection</string>
+    <string name="velto_shield_total_blocked">Total Blocked</string>
+    <string name="velto_shield_saved_data">Saved Bandwidth</string>
+    <string name="velto_shield_youtube_ads">YouTube Ads</string>
+    <string name="velto_shield_display_ads">Display Ads</string>
+    <string name="velto_shield_trackers">Trackers</string>
+    <string name="velto_shield_top_domains">Top Blocked Domains</string>
+    <string name="velto_shield_reset_stats">Reset Stats</string>
+    <string name="velto_shield_open_dashboard">Open Live Shield Dashboard</string>
 </resources>

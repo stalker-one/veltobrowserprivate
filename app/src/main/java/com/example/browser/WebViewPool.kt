@@ -19,6 +19,7 @@ import android.print.PrintAttributes
 import android.print.PrintManager
 import android.webkit.JavascriptInterface
 import com.example.model.ExtensionItem
+import com.example.model.ShieldBlockCategory
 import com.example.vpn.VpnManager
 import java.io.ByteArrayInputStream
 import java.io.FilterInputStream
@@ -71,7 +72,14 @@ object WebViewPool {
         }
     }
 
-    private val blockedHosts = hashSetOf(
+    private data class RequestBlockDecision(
+        val blocked: Boolean,
+        val category: ShieldBlockCategory = ShieldBlockCategory.AD,
+        val matchedHost: String = "",
+        val bytesSaved: Long = 0L
+    )
+
+    private val adHosts = hashSetOf(
         "doubleclick.net",
         "g.doubleclick.net",
         "googleads.g.doubleclick.net",
@@ -80,23 +88,47 @@ object WebViewPool {
         "pagead2.googlesyndication.com",
         "tpc.googlesyndication.com",
         "googleadservices.com",
+        "pagead2.googleadservices.com",
         "adservice.google.com",
-        "google-analytics.com",
-        "googletagmanager.com",
-        "connect.facebook.net",
         "taboola.com",
         "outbrain.com",
         "criteo.com",
         "pubmatic.com",
         "rubiconproject.com",
-        "scorecardresearch.com",
-        "quantserve.com",
         "ads.yahoo.com",
         "amazon-adsystem.com",
         "adnxs.com",
+        "s0.2mdn.net",
+        "media.net",
+        "openx.net",
+        "casalemedia.com",
+        "adsrvr.org",
+        "moatads.com",
+        "adsafeprotected.com"
+    )
+
+    private val youtubeAdHosts = hashSetOf(
         "ads.youtube.com",
-        "ad.youtube.com",
-        "s0.2mdn.net"
+        "ad.youtube.com"
+    )
+
+    private val trackerHosts = hashSetOf(
+        "google-analytics.com",
+        "googletagmanager.com",
+        "connect.facebook.net",
+        "scorecardresearch.com",
+        "quantserve.com",
+        "branch.io",
+        "adjust.com",
+        "appsflyer.com",
+        "hotjar.com",
+        "mixpanel.com",
+        "segment.io",
+        "amplitude.com",
+        "demdex.net",
+        "krxd.net",
+        "bluekai.com",
+        "bat.bing.com"
     )
 
     private const val DESKTOP_USER_AGENT =
@@ -336,7 +368,7 @@ object WebViewPool {
         zoomPercent: Int,
         extensionFlagsProvider: () -> WebExtensionFlags,
         onMetadataUpdate: (title: String?, isLoading: Boolean, currentUrl: String?, progress: Int) -> Unit,
-        onTrackerBlocked: () -> Unit,
+        onTrackerBlocked: (category: ShieldBlockCategory, host: String, bytesSaved: Long) -> Unit,
         onStartDownload: (url: String, fileName: String, mimeType: String) -> Unit,
         onCredentialsCaptured: (url: String, username: String, password: String) -> Unit = { _, _, _ -> },
         onLoginFieldFocused: (url: String, isPasswordField: Boolean) -> Unit = { _, _ -> }
@@ -416,13 +448,12 @@ object WebViewPool {
                 ): WebResourceResponse? {
                     val flags = extensionFlagsProvider()
                     val uri = request?.url
-                    val host = uri?.host?.lowercase().orEmpty()
+                    val host = uri?.host?.lowercase()?.removePrefix("www.").orEmpty()
                     val fullUrl = uri?.toString()?.lowercase().orEmpty()
 
-                    if ((flags.adBlockEnabled || flags.youtubeAdBlockEnabled) &&
-                        shouldBlockRequest(host, fullUrl, flags.youtubeAdBlockEnabled)
-                    ) {
-                        onTrackerBlocked()
+                    val decision = evaluateRequest(host, fullUrl, flags.adBlockEnabled, flags.youtubeAdBlockEnabled)
+                    if (decision.blocked) {
+                        onTrackerBlocked(decision.category, decision.matchedHost, decision.bytesSaved)
                         return WebResourceResponse(
                             "text/plain",
                             "utf-8",
@@ -734,37 +765,60 @@ object WebViewPool {
         }
     }
 
-    private fun shouldBlockRequest(host: String, fullUrl: String, youtubeBlockerActive: Boolean): Boolean {
-        if (host.isNotEmpty() && isBlockedHost(host)) return true
-        if (!youtubeBlockerActive) return false
-        if (host.contains("youtube.com") || host.contains("youtu.be")) {
-            if (fullUrl.contains("/pagead/") ||
-                fullUrl.contains("/api/stats/ads") ||
-                fullUrl.contains("/ptracking") ||
-                fullUrl.contains("/get_midroll_") ||
-                fullUrl.contains("/pcs/activeview") ||
-                fullUrl.contains("youtubei/v1/player/ad_break")
-            ) {
-                return true
+    private fun evaluateRequest(
+        host: String,
+        fullUrl: String,
+        adBlockEnabled: Boolean,
+        youtubeBlockerActive: Boolean
+    ): RequestBlockDecision {
+        if (!adBlockEnabled && !youtubeBlockerActive) return RequestBlockDecision(false)
+
+        if (host.isNotEmpty() && (adBlockEnabled || youtubeBlockerActive)) {
+            findMatchingHost(host, youtubeAdHosts)?.let { matched ->
+                return RequestBlockDecision(true, ShieldBlockCategory.YOUTUBE_AD, matched, 420_000L)
             }
         }
-        if (host.contains("googlevideo.com") &&
-            (fullUrl.contains("&oad=") || fullUrl.contains("&ctier=l") || fullUrl.contains("adformat="))
-        ) {
-            return true
+
+        if (youtubeBlockerActive) {
+            if (host.contains("youtube.com") || host.contains("youtu.be")) {
+                if (fullUrl.contains("/pagead/") ||
+                    fullUrl.contains("/api/stats/ads") ||
+                    fullUrl.contains("/ptracking") ||
+                    fullUrl.contains("/get_midroll_") ||
+                    fullUrl.contains("/pcs/activeview") ||
+                    fullUrl.contains("youtubei/v1/player/ad_break")
+                ) {
+                    return RequestBlockDecision(true, ShieldBlockCategory.YOUTUBE_AD, host.ifBlank { "youtube.com" }, 420_000L)
+                }
+            }
+            if (host.contains("googlevideo.com") &&
+                (fullUrl.contains("&oad=") || fullUrl.contains("&ctier=l") || fullUrl.contains("adformat="))
+            ) {
+                return RequestBlockDecision(true, ShieldBlockCategory.YOUTUBE_AD, "googlevideo.com", 480_000L)
+            }
         }
-        return false
+
+        if (adBlockEnabled && host.isNotEmpty()) {
+            findMatchingHost(host, adHosts)?.let { matched ->
+                return RequestBlockDecision(true, ShieldBlockCategory.AD, matched, 85_000L)
+            }
+            findMatchingHost(host, trackerHosts)?.let { matched ->
+                return RequestBlockDecision(true, ShieldBlockCategory.TRACKER, matched, 28_000L)
+            }
+        }
+
+        return RequestBlockDecision(false)
     }
 
-    private fun isBlockedHost(host: String): Boolean {
-        if (blockedHosts.contains(host)) return true
+    private fun findMatchingHost(host: String, set: HashSet<String>): String? {
+        if (set.contains(host)) return host
         var dotIdx = host.indexOf('.')
         while (dotIdx >= 0 && dotIdx + 1 < host.length) {
             val parent = host.substring(dotIdx + 1)
-            if (blockedHosts.contains(parent)) return true
+            if (set.contains(parent)) return parent
             dotIdx = host.indexOf('.', dotIdx + 1)
         }
-        return false
+        return null
     }
 
     private fun fetchViaVpnProxy(

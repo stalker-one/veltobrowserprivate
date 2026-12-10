@@ -150,12 +150,14 @@ fun AndroidBrowserShell(
     onToggleBottomAddressBar: () -> Unit,
     onAskVeltoAi: (String) -> Unit,
     onSummarizePage: () -> Unit,
+    onOpenShieldDashboard: () -> Unit = {},
     onShowToast: (String) -> Unit,
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
     val isBottomAddress = uiState.settings.isBottomAddressBar
     var autoStartVoice by rememberSaveable { mutableStateOf(false) }
+    val shieldBadgeCount = maxOf(activeTab.trackersBlocked, uiState.shieldStats.totalBlocked)
     val isStartPage by remember(activeTab.url) {
         derivedStateOf { activeTab.url.equals("velto://start", ignoreCase = true) }
     }
@@ -173,11 +175,12 @@ fun AndroidBrowserShell(
                 AndroidAddressBar(
                     url = activeTab.url,
                     isIncognito = activeTab.isIncognito,
-                    trackersBlocked = activeTab.trackersBlocked,
+                    trackersBlocked = shieldBadgeCount,
                     isBookmarked = isBookmarked,
                     applyStatusBarInsets = true,
                     showSidebarButton = true,
                     onOpenSidebar = onOpenSidebar,
+                    onOpenShieldDashboard = onOpenShieldDashboard,
                     onTapOmnibox = {
                         autoStartVoice = false
                         onOpenSearchOverlay(true)
@@ -192,8 +195,9 @@ fun AndroidBrowserShell(
             } else {
                 AndroidTopSidebarHeader(
                     isIncognito = activeTab.isIncognito,
-                    trackersBlocked = activeTab.trackersBlocked,
+                    trackersBlocked = shieldBadgeCount,
                     onOpenSidebar = onOpenSidebar,
+                    onOpenShieldDashboard = onOpenShieldDashboard,
                     onReload = onReload
                 )
             }
@@ -211,11 +215,12 @@ fun AndroidBrowserShell(
                 AndroidAddressBar(
                     url = activeTab.url,
                     isIncognito = activeTab.isIncognito,
-                    trackersBlocked = activeTab.trackersBlocked,
+                    trackersBlocked = shieldBadgeCount,
                     isBookmarked = isBookmarked,
                     applyStatusBarInsets = false,
                     showSidebarButton = false,
                     onOpenSidebar = onOpenSidebar,
+                    onOpenShieldDashboard = onOpenShieldDashboard,
                     onTapOmnibox = {
                         autoStartVoice = false
                         onOpenSearchOverlay(true)
@@ -324,6 +329,7 @@ private fun AndroidTopSidebarHeader(
     isIncognito: Boolean,
     trackersBlocked: Int,
     onOpenSidebar: () -> Unit,
+    onOpenShieldDashboard: () -> Unit,
     onReload: () -> Unit
 ) {
     Surface(
@@ -363,7 +369,9 @@ private fun AndroidTopSidebarHeader(
                 modifier = Modifier
                     .clip(RoundedCornerShape(12.dp))
                     .background(ShieldEmerald.copy(alpha = 0.14f))
+                    .clickable { onOpenShieldDashboard() }
                     .padding(horizontal = 8.dp, vertical = 4.dp)
+                    .testTag("android_header_shield_badge")
             ) {
                 Icon(
                     imageVector = Icons.Filled.Shield,
@@ -404,6 +412,7 @@ private fun AndroidAddressBar(
     applyStatusBarInsets: Boolean,
     showSidebarButton: Boolean,
     onOpenSidebar: () -> Unit,
+    onOpenShieldDashboard: () -> Unit,
     onTapOmnibox: () -> Unit,
     onTapVoiceSearch: () -> Unit,
     onToggleBookmark: () -> Unit,
@@ -468,28 +477,28 @@ private fun AndroidAddressBar(
                     modifier = Modifier.weight(1f)
                 )
                 Spacer(Modifier.width(4.dp))
-                if (trackersBlocked > 0) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(ShieldEmerald.copy(alpha = 0.14f))
-                            .padding(horizontal = 6.dp, vertical = 2.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Shield,
-                            contentDescription = "Blocked trackers",
-                            tint = ShieldEmerald,
-                            modifier = Modifier.size(11.dp)
-                        )
-                        Spacer(Modifier.width(3.dp))
-                        Text(
-                            text = "$trackersBlocked",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = ShieldEmerald,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(ShieldEmerald.copy(alpha = 0.14f))
+                        .clickable { onOpenShieldDashboard() }
+                        .padding(horizontal = 6.dp, vertical = 3.dp)
+                        .testTag("android_address_shield_badge")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Shield,
+                        contentDescription = "Velto Shield Dashboard",
+                        tint = ShieldEmerald,
+                        modifier = Modifier.size(11.dp)
+                    )
+                    Spacer(Modifier.width(3.dp))
+                    Text(
+                        text = "$trackersBlocked",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ShieldEmerald,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
                 IconButton(
                     onClick = onTapVoiceSearch,

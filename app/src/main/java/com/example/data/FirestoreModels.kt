@@ -3,9 +3,11 @@ package com.example.data
 import androidx.annotation.Keep
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentId
+import com.google.firebase.firestore.IgnoreExtraProperties
 import com.google.firebase.firestore.ServerTimestamp
 
 @Keep
+@IgnoreExtraProperties
 data class FirestoreUserProfile(
     @DocumentId val id: String = "",
     val userId: String = "",
@@ -30,6 +32,7 @@ data class FirestoreUserProfile(
 )
 
 @Keep
+@IgnoreExtraProperties
 data class FirestoreBookmark(
     @DocumentId val id: String = "",
     val title: String = "",
@@ -41,6 +44,7 @@ data class FirestoreBookmark(
 )
 
 @Keep
+@IgnoreExtraProperties
 data class FirestoreSpeedDial(
     @DocumentId val id: String = "",
     val title: String = "",
@@ -53,6 +57,7 @@ data class FirestoreSpeedDial(
 )
 
 @Keep
+@IgnoreExtraProperties
 data class FirestoreHistory(
     @DocumentId val id: String = "",
     val title: String = "",
@@ -64,6 +69,7 @@ data class FirestoreHistory(
 )
 
 @Keep
+@IgnoreExtraProperties
 data class FirestoreExtension(
     @DocumentId val id: String = "",
     val name: String = "",
@@ -75,6 +81,70 @@ data class FirestoreExtension(
     val enabled: Boolean = true,
     val builtIn: Boolean = false,
     val scriptKey: String = "",
+    val urlPattern: String = "*",
+    val customJs: String = "",
+    val customCss: String = "",
+    val sourceLabel: String = "Velto Built-in",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
+
+@Keep
+@IgnoreExtraProperties
+data class FirestoreShieldStats(
+    @DocumentId val id: String = "",
+    val adsBlocked: Int = 0,
+    val youtubeAdsBlocked: Int = 0,
+    val trackersBlocked: Int = 0,
+    val totalBlocked: Int = 0,
+    val savedBytes: Long = 0L,
+    val topDomainsJson: String = "[]",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class FirestorePassword(
+    @DocumentId val id: String = "",
+    val siteName: String = "",
+    val siteUrl: String = "",
+    val username: String = "",
+    val encryptedPassword: String = "",
+    val notes: String = "",
+    val updatedAtLabel: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class FirestoreDesktopConfig(
+    @DocumentId val id: String = "",
+    val themeId: String = "AuroraViolet",
+    val uiLayoutId: String = "VeltoModern",
+    val accentPreset: String = "NeonViolet",
+    val customWallpaperFile: String = "",
+    val wallpaperBlurPx: Int = 10,
+    val wallpaperDimPercent: Int = 28,
+    val sidebarExpanded: Boolean = true,
+    val youTubeAdBlockEnabled: Boolean = true,
+    val customProxyAddress: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class FirestoreDownload(
+    @DocumentId val id: String = "",
+    val fileName: String = "",
+    val url: String = "",
+    val totalBytes: Long = 0L,
+    val downloadedBytes: Long = 0L,
+    val status: String = "Completed",
+    val speedLabel: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+

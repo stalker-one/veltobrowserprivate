@@ -110,7 +110,8 @@ fun SettingsScreen(
     onInspectLocalApk: (Uri) -> Unit,
     onOpenDeviceDownloads: () -> Unit,
     onOpenAuth: () -> Unit,
-    onSignOut: () -> Unit
+    onSignOut: () -> Unit,
+    onOpenShieldDashboard: () -> Unit = {}
 ) {
     val settings = uiState.settings
     val isCheckingUpdates by remember(uiState.appUpdateState) {
@@ -387,6 +388,41 @@ fun SettingsScreen(
                             onCheckedChange = { onToggleHttpsOnly() },
                             testTag = "settings_https_switch"
                         )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+                        Spacer(Modifier.height(10.dp))
+                        Surface(
+                            shape = MaterialTheme.shapes.small,
+                            color = ShieldEmerald.copy(alpha = 0.10f),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, ShieldEmerald.copy(alpha = 0.30f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.padding(12.dp)
+                            ) {
+                                Text(
+                                    text = "${uiState.shieldStats.totalBlocked} blocked · ${uiState.shieldStats.formattedSavedData()} saved",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = ShieldEmerald,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "${uiState.shieldStats.adsBlocked} Display Ads · ${uiState.shieldStats.youtubeAdsBlocked} YouTube Ads · ${uiState.shieldStats.trackersBlocked} Trackers",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                OutlinedButton(
+                                    onClick = onOpenShieldDashboard,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("settings_open_shield_dashboard")
+                                ) {
+                                    Icon(Icons.Filled.Shield, null, tint = ShieldEmerald, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Open Live Shield Dashboard")
+                                }
+                            }
+                        }
                     }
                 }
             }

@@ -72,6 +72,7 @@ import com.example.browser.WebExtensionFlags
 import com.example.browser.WebViewPool
 import com.example.model.PendingPasswordSavePrompt
 import com.example.model.SavedPasswordItem
+import com.example.model.ShieldBlockCategory
 
 @Composable
 fun WebPageScreen(
@@ -96,7 +97,7 @@ fun WebPageScreen(
     pendingPasswordSavePrompt: PendingPasswordSavePrompt?,
     onSaveWebBundle: (Bundle) -> Unit,
     onMetadataUpdate: (title: String?, isLoading: Boolean, currentUrl: String?, progress: Int) -> Unit,
-    onTrackerBlocked: () -> Unit,
+    onTrackerBlocked: (category: ShieldBlockCategory, host: String, bytesSaved: Long) -> Unit,
     onStartDownload: (url: String, fileName: String, mimeType: String) -> Unit,
     onCredentialsCaptured: (url: String, username: String, password: String) -> Unit,
     onLoginFieldFocused: (url: String, isPasswordField: Boolean) -> Unit = { _, _ -> },
@@ -169,7 +170,9 @@ fun WebPageScreen(
                                 onMetadataUpdate = { title, loading, currentUrl, progress ->
                                     latestMetadataCallback(title, loading, currentUrl, progress)
                                 },
-                                onTrackerBlocked = { latestTrackerCallback() },
+                                onTrackerBlocked = { category, host, bytesSaved ->
+                                    latestTrackerCallback(category, host, bytesSaved)
+                                },
                                 onStartDownload = { dlUrl, fileName, mimeType ->
                                     latestDownloadCallback(dlUrl, fileName, mimeType)
                                 },

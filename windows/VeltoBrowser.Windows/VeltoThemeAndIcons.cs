@@ -46,7 +46,9 @@ public enum VeltoIconKind
     Palette,
     ImageUpload,
     Unlock,
-    Sidebar
+    Sidebar,
+    LayoutGrid,
+    ArrowGo
 }
 
 public sealed class VeltoThemePalette
@@ -708,6 +710,32 @@ public static class VeltoVectorIcons
                 }
                 g.DrawLine(pen, b.X + w * 0.38f, b.Y + h * 0.19f, b.X + w * 0.38f, b.Y + h * 0.81f);
                 break;
+
+            case VeltoIconKind.LayoutGrid:
+            {
+                float pad = w * 0.16f;
+                float cell = w * 0.28f;
+                float gap = w * 0.12f;
+                using var r1 = VeltoGeometry.RoundedRect(new RectangleF(b.X + pad, b.Y + pad, cell, cell), 1.8f);
+                using var r2 = VeltoGeometry.RoundedRect(new RectangleF(b.X + pad + cell + gap, b.Y + pad, cell, cell), 1.8f);
+                using var r3 = VeltoGeometry.RoundedRect(new RectangleF(b.X + pad, b.Y + pad + cell + gap, cell, cell), 1.8f);
+                using var r4 = VeltoGeometry.RoundedRect(new RectangleF(b.X + pad + cell + gap, b.Y + pad + cell + gap, cell, cell), 1.8f);
+                g.DrawPath(pen, r1);
+                g.DrawPath(pen, r2);
+                g.DrawPath(pen, r3);
+                g.DrawPath(pen, r4);
+                break;
+            }
+
+            case VeltoIconKind.ArrowGo:
+                g.DrawLine(pen, b.X + w * 0.20f, cy, b.X + w * 0.78f, cy);
+                g.DrawLines(pen, new[]
+                {
+                    new PointF(b.X + w * 0.54f, b.Y + h * 0.26f),
+                    new PointF(b.X + w * 0.80f, cy),
+                    new PointF(b.X + w * 0.54f, b.Y + h * 0.74f)
+                });
+                break;
         }
     }
 }
@@ -1009,6 +1037,7 @@ public sealed class VeltoChromeTabStrip : Control
     private bool _hoveredAddTab;
 
     public VeltoThemePalette Palette { get; set; } = VeltoThemePalette.For(false);
+    public string UiLayoutId { get; set; } = "glass";
 
     public event Action<string>? TabSelected;
     public event Action<string>? TabCloseRequested;
@@ -1148,8 +1177,10 @@ public sealed class VeltoChromeTabStrip : Control
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.Clear(Palette.TabStripBg);
 
-        using (var bottomPen = new Pen(Palette.Border, 1f))
+        string layoutMode = (UiLayoutId ?? "glass").Trim().ToLowerInvariant();
+        if (layoutMode != "classic")
         {
+            using var bottomPen = new Pen(Palette.Border, 1f);
             g.DrawLine(bottomPen, 0, Height - 1, Width, Height - 1);
         }
 
@@ -1167,30 +1198,94 @@ public sealed class VeltoChromeTabStrip : Control
             bool active = tab.TabId == _activeTabId;
             bool hovered = i == _hoveredTabIndex;
 
-            if (active)
+            if (layoutMode == "classic")
             {
-                using var fill = new SolidBrush(Palette.ToolbarBg);
-                using var path = VeltoGeometry.RoundedRect(rect, 9f);
-                g.FillPath(fill, path);
-
-                // Crisp Chrome/Arc-inspired border + subtle top accent highlight pill
-                using var borderPen = new Pen(Color.FromArgb(140, Palette.Accent), 1.15f);
-                g.DrawPath(borderPen, path);
-
-                var topBarRect = new RectangleF(rect.X + 12f, rect.Y + 1f, Math.Max(14f, rect.Width - 24f), 2.2f);
-                using var topGrad = new LinearGradientBrush(
-                    new PointF(topBarRect.Left, topBarRect.Top),
-                    new PointF(topBarRect.Right, topBarRect.Bottom),
-                    Palette.Accent,
-                    Palette.Cyan);
-                using var topPath = VeltoGeometry.RoundedRect(topBarRect, 1.1f);
-                g.FillPath(topGrad, topPath);
+                var classicRect = new RectangleF(rect.X, 6f, rect.Width, Height - 6f);
+                if (active)
+                {
+                    using var fill = new SolidBrush(Palette.ToolbarBg);
+                    using var path = VeltoGeometry.TopRoundedRect(classicRect, 10f);
+                    g.FillPath(fill, path);
+                    using var borderPen = new Pen(Palette.Border, 1f);
+                    g.DrawArc(borderPen, classicRect.X, classicRect.Y, 20f, 20f, 180, 90);
+                    g.DrawLine(borderPen, classicRect.X + 10f, classicRect.Y, classicRect.Right - 10f, classicRect.Y);
+                    g.DrawArc(borderPen, classicRect.Right - 20f, classicRect.Y, 20f, 20f, 270, 90);
+                }
+                else if (hovered)
+                {
+                    using var fill = new SolidBrush(Palette.HoverOverlay);
+                    using var path = VeltoGeometry.RoundedRect(new RectangleF(rect.X, rect.Y, rect.Width, rect.Height - 2f), 8f);
+                    g.FillPath(fill, path);
+                }
             }
-            else if (hovered)
+            else if (layoutMode == "zen")
             {
-                using var fill = new SolidBrush(Palette.HoverOverlay);
-                using var path = VeltoGeometry.RoundedRect(rect, 9f);
-                g.FillPath(fill, path);
+                if (active)
+                {
+                    using var fill = new SolidBrush(Palette.ToolbarBg);
+                    using var path = VeltoGeometry.RoundedRect(rect, 13f);
+                    g.FillPath(fill, path);
+                    using var borderPen = new Pen(Color.FromArgb(65, Palette.Border), 1f);
+                    g.DrawPath(borderPen, path);
+                }
+                else if (hovered)
+                {
+                    using var fill = new SolidBrush(Color.FromArgb(140, Palette.HoverOverlay));
+                    using var path = VeltoGeometry.RoundedRect(rect, 13f);
+                    g.FillPath(fill, path);
+                }
+            }
+            else if (layoutMode == "cockpit")
+            {
+                if (active)
+                {
+                    using var fill = new SolidBrush(Palette.ToolbarBg);
+                    using var path = VeltoGeometry.RoundedRect(rect, 5f);
+                    g.FillPath(fill, path);
+                    using var borderPen = new Pen(Palette.Border, 1f);
+                    g.DrawPath(borderPen, path);
+
+                    var bottomAccent = new RectangleF(rect.X + 6f, rect.Bottom - 2.4f, Math.Max(14f, rect.Width - 12f), 2.4f);
+                    using var grad = new LinearGradientBrush(
+                        new PointF(bottomAccent.Left, bottomAccent.Top),
+                        new PointF(bottomAccent.Right, bottomAccent.Bottom),
+                        Palette.Accent,
+                        Palette.Cyan);
+                    g.FillRectangle(grad, bottomAccent);
+                }
+                else if (hovered)
+                {
+                    using var fill = new SolidBrush(Palette.HoverOverlay);
+                    using var path = VeltoGeometry.RoundedRect(rect, 5f);
+                    g.FillPath(fill, path);
+                }
+            }
+            else
+            {
+                if (active)
+                {
+                    using var fill = new SolidBrush(Palette.ToolbarBg);
+                    using var path = VeltoGeometry.RoundedRect(rect, 10f);
+                    g.FillPath(fill, path);
+
+                    using var borderPen = new Pen(Color.FromArgb(140, Palette.Accent), 1.15f);
+                    g.DrawPath(borderPen, path);
+
+                    var topBarRect = new RectangleF(rect.X + 12f, rect.Y + 1f, Math.Max(14f, rect.Width - 24f), 2.2f);
+                    using var topGrad = new LinearGradientBrush(
+                        new PointF(topBarRect.Left, topBarRect.Top),
+                        new PointF(topBarRect.Right, topBarRect.Bottom),
+                        Palette.Accent,
+                        Palette.Cyan);
+                    using var topPath = VeltoGeometry.RoundedRect(topBarRect, 1.1f);
+                    g.FillPath(topGrad, topPath);
+                }
+                else if (hovered)
+                {
+                    using var fill = new SolidBrush(Palette.HoverOverlay);
+                    using var path = VeltoGeometry.RoundedRect(rect, 10f);
+                    g.FillPath(fill, path);
+                }
             }
 
             // Tab Icon

@@ -171,33 +171,15 @@ class BrowserViewModel(
         val totalTrackersBlocked: Int
     )
 
-    private val initialBootstrap: CachedBootstrap = run {
-        val useCacheIdentity = firestore == null && userId == "local_device"
-        val cachedSignedIn = useCacheIdentity && uiPrefs.getBoolean("cached_is_signed_in", false)
-        val cachedUid = if (cachedSignedIn) {
-            uiPrefs.getString("cached_user_id", null)?.takeIf { it.isNotBlank() }
-        } else null
-        val resolvedUserId = cachedUid ?: userId
-        val resolvedName = if (cachedUid != null) {
-            uiPrefs.getString("cached_display_name", null)?.takeIf { it.isNotBlank() } ?: "Velto User"
-        } else {
-            userDisplayName.ifBlank { "Velto User" }
-        }
-        val resolvedEmail = if (cachedUid != null) {
-            uiPrefs.getString("cached_email", null).orEmpty()
-        } else {
-            userEmail
-        }
-        CachedBootstrap(
-            userId = resolvedUserId,
-            displayName = resolvedName,
-            email = resolvedEmail,
-            isSignedIn = if (cachedUid != null) true else isSignedIn,
-            settings = loadCachedSettings() ?: BrowserSettings(),
-            speedDial = loadCachedSpeedDial() ?: BrowserRepository.defaultSpeedDial(),
-            totalTrackersBlocked = uiPrefs.getInt("cached_trackers_blocked", 0).coerceAtLeast(0)
-        )
-    }
+    private val initialBootstrap: CachedBootstrap = CachedBootstrap(
+        userId = userId,
+        displayName = userDisplayName.ifBlank { "Velto User" },
+        email = userEmail,
+        isSignedIn = isSignedIn,
+        settings = BrowserSettings(),
+        speedDial = BrowserRepository.defaultSpeedDial(),
+        totalTrackersBlocked = 0
+    )
 
     @Volatile
     private var repository = BrowserRepository(
@@ -218,32 +200,16 @@ class BrowserViewModel(
     private var modalUpdateJob: Job? = null
 
     private val _uiState = MutableStateFlow(
-        run {
-            VeltoDownloadManager.ensureInitialized(application, initialBootstrap.userId)
-            val savedDownloads = VeltoDownloadManager.downloadsFlow.value
-            val localCustom = repository.loadCustomExtensions()
-            val hasPin = PasswordVaultStore.hasVaultPin(application, initialBootstrap.userId)
-            val savedVault = if (hasPin) emptyList() else PasswordVaultStore.loadPasswords(application, initialBootstrap.userId)
-            val entryCount = if (hasPin) PasswordVaultStore.savedEntryCount(application, initialBootstrap.userId) else savedVault.size
-            BrowserUiState(
-                userId = initialBootstrap.userId,
-                userDisplayName = initialBootstrap.displayName,
-                userEmail = initialBootstrap.email,
-                isSignedIn = initialBootstrap.isSignedIn,
-                settings = initialBootstrap.settings,
-                speedDial = initialBootstrap.speedDial,
-                downloads = savedDownloads,
-                extensions = mergeExtensionsWithLocalCustom(
-                    BrowserRepository.defaultBuiltInExtensions(),
-                    localCustom
-                ),
-                savedPasswords = savedVault,
-                vaultEntryCount = entryCount,
-                isVaultPinEnabled = hasPin,
-                isVaultUnlocked = !hasPin,
-                totalTrackersBlocked = initialBootstrap.totalTrackersBlocked
-            )
-        }
+        BrowserUiState(
+            userId = initialBootstrap.userId,
+            userDisplayName = initialBootstrap.displayName,
+            userEmail = initialBootstrap.email,
+            isSignedIn = initialBootstrap.isSignedIn,
+            settings = initialBootstrap.settings,
+            speedDial = initialBootstrap.speedDial,
+            extensions = BrowserRepository.defaultBuiltInExtensions(),
+            totalTrackersBlocked = initialBootstrap.totalTrackersBlocked
+        )
     )
     val uiState: StateFlow<BrowserUiState> = _uiState.asStateFlow()
 
@@ -263,8 +229,67 @@ class BrowserViewModel(
     fun loadLocalCachesAsync() {
         if (localCachesLoaded) return
         localCachesLoaded = true
-        if (_uiState.value.downloads.any { it.status == DownloadStatus.DOWNLOADING && it.systemDownloadId > 0L }) {
-            startDownloadProgressPolling()
+        viewModelScope.launch(Dispatchers.IO) {
+            val app = getApplication<Application>()
+            val currentUserId = _uiState.value.userId
+            val cachedSignedIn = currentUserId == "local_device" && uiPrefs.getBoolean("cached_is_signed_in", false)
+            val cachedUid = if (cachedSignedIn) {
+                uiPrefs.getString("cached_user_id", null)?.takeIf { it.isNotBlank() }
+            } else null
+            val resolvedUserId = cachedUid ?: currentUserId
+            val resolvedName = if (cachedUid != null) {
+                uiPrefs.getString("cached_display_name", null)?.takeIf { it.isNotBlank() } ?: "Velto User"
+            } else {
+                _uiState.value.userDisplayName.ifBlank { "Velto User" }
+            }
+            val resolvedEmail = if (cachedUid != null) {
+                uiPrefs.getString("cached_email", null).orEmpty()
+            } else {
+                _uiState.value.userEmail
+            }
+            val cachedSettings = loadCachedSettings()
+            val cachedSpeedDial = loadCachedSpeedDial()
+            val cachedTrackers = uiPrefs.getInt("cached_trackers_blocked", 0).coerceAtLeast(0)
+
+            VeltoDownloadManager.ensureInitialized(app, resolvedUserId)
+            val savedDownloads = VeltoDownloadManager.downloadsFlow.value
+            val activeRepo = if (resolvedUserId != currentUserId) {
+                BrowserRepository(
+                    context = app,
+                    firestore = null,
+                    userId = resolvedUserId,
+                    userDisplayName = resolvedName,
+                    userEmail = resolvedEmail
+                ).also { repository = it }
+            } else repository
+            val localCustom = activeRepo.loadCustomExtensions()
+            val hasPin = PasswordVaultStore.hasVaultPin(app, resolvedUserId)
+            val savedVault = if (hasPin) emptyList() else PasswordVaultStore.loadPasswords(app, resolvedUserId)
+            val entryCount = if (hasPin) PasswordVaultStore.savedEntryCount(app, resolvedUserId) else savedVault.size
+
+            _uiState.update { cur ->
+                cur.copy(
+                    userId = resolvedUserId,
+                    userDisplayName = resolvedName,
+                    userEmail = resolvedEmail,
+                    isSignedIn = if (cachedUid != null) true else cur.isSignedIn,
+                    settings = cachedSettings ?: cur.settings,
+                    speedDial = cachedSpeedDial ?: cur.speedDial,
+                    downloads = savedDownloads,
+                    extensions = mergeExtensionsWithLocalCustom(cur.extensions, localCustom),
+                    savedPasswords = savedVault,
+                    vaultEntryCount = entryCount,
+                    isVaultPinEnabled = hasPin,
+                    isVaultUnlocked = !hasPin,
+                    totalTrackersBlocked = maxOf(cur.totalTrackersBlocked, cachedTrackers)
+                )
+            }
+
+            if (savedDownloads.any { it.status == DownloadStatus.DOWNLOADING && it.systemDownloadId > 0L }) {
+                withContext(Dispatchers.Main.immediate) {
+                    startDownloadProgressPolling()
+                }
+            }
         }
     }
 

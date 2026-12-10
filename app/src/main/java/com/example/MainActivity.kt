@@ -8,10 +8,13 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.lifecycleScope
 import com.example.browser.VeltoDownloadNotifications
-import com.example.firebase.configureAppCheck
+import com.example.firebase.ensureFirebaseAndAppCheckInitialized
 import com.example.firebase.extractAppCheckDebugToken
 import com.example.ui.VeltoBrowserApp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 data class NotificationNavigationRequest(
     val navigatePage: String? = null,
@@ -23,13 +26,13 @@ data class NotificationNavigationRequest(
 class MainActivity : ComponentActivity() {
 
     private var notificationNavigationRequest by mutableStateOf<NotificationNavigationRequest?>(null)
+    private var appCheckDebugToken by mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        configureAppCheck(this, intent)
-        extractNotificationNavigation(intent)?.let { notificationNavigationRequest = it }
         enableEdgeToEdge()
-        val appCheckDebugToken = extractAppCheckDebugToken(intent)
+        appCheckDebugToken = extractAppCheckDebugToken(intent)
+        extractNotificationNavigation(intent)?.let { notificationNavigationRequest = it }
         setContent {
             VeltoBrowserApp(
                 appCheckDebugToken = appCheckDebugToken,
@@ -42,7 +45,13 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        configureAppCheck(this, intent)
+        val token = extractAppCheckDebugToken(intent)
+        if (!token.isNullOrEmpty()) {
+            appCheckDebugToken = token
+            lifecycleScope.launch(Dispatchers.IO) {
+                ensureFirebaseAndAppCheckInitialized(applicationContext, token)
+            }
+        }
         extractNotificationNavigation(intent)?.let { notificationNavigationRequest = it }
     }
 

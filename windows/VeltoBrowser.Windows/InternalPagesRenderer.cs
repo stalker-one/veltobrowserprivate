@@ -10,6 +10,7 @@ public sealed class VeltoInternalStatePayload
     public string Route { get; init; } = "start";
     public bool DarkMode { get; init; }
     public bool IsIncognito { get; init; }
+    public string UiLayoutId { get; init; } = "glass";
     public string ThemeId { get; init; } = "aurora";
     public string CustomWallpaperFile { get; init; } = "";
     public string CustomWallpaperUrl { get; init; } = "";
@@ -1098,6 +1099,222 @@ public static class InternalPagesRenderer
   }
   #toast.show { opacity: 1; transform: translateY(0); }
 
+  /* DESKTOP UI LAYOUT MODES (GLASS / ZEN / COCKPIT / CLASSIC) */
+  .ui-pill-switcher {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 3px;
+    border-radius: 999px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    box-shadow: var(--inset-highlight);
+    backdrop-filter: blur(18px);
+  }
+  .ui-pill-btn {
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    border-radius: 999px;
+    padding: 5px 11px;
+    font-size: 11.5px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: background .15s, color .15s, box-shadow .15s;
+  }
+  .ui-pill-btn:hover { color: var(--text); }
+  .ui-pill-btn.active {
+    background: linear-gradient(135deg, var(--accent), var(--cyan));
+    color: #fff;
+    box-shadow: 0 3px 10px rgba(37,99,235,0.28);
+  }
+
+  /* Layout Preview Cards (Theme Studio & Settings) */
+  .layout-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
+    gap: 10px;
+    margin: 10px 0 18px;
+  }
+  .layout-option {
+    border-radius: 14px;
+    border: 1.5px solid var(--border);
+    background: var(--card-soft);
+    padding: 9px;
+    cursor: pointer;
+    text-align: left;
+    color: var(--text);
+    transition: border-color .15s, transform .15s, box-shadow .15s;
+  }
+  .layout-option:hover { border-color: var(--accent); transform: translateY(-1px); }
+  .layout-option.active {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px rgba(59,130,246,0.24);
+  }
+  .layout-wireframe {
+    height: 60px;
+    border-radius: 9px;
+    margin-bottom: 8px;
+    background: rgba(15,23,42,0.22);
+    border: 1px solid var(--border);
+    padding: 7px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 4px;
+    overflow: hidden;
+  }
+  body:not(.dark) .layout-wireframe { background: rgba(255,255,255,0.62); }
+  .wf-bar { height: 7px; border-radius: 99px; background: var(--accent); opacity: 0.72; }
+  .wf-row { display: flex; gap: 4px; }
+  .wf-box { flex: 1; height: 14px; border-radius: 4px; background: var(--border-strong); opacity: 0.52; }
+
+  /* UI: ARC ZEN FOCUS */
+  body.ui-zen .velto-sidebar {
+    margin: 12px 0 12px 12px;
+    height: calc(100vh - 24px);
+    border-radius: 20px;
+    border: 1px solid var(--border);
+    box-shadow: var(--shadow), var(--inset-highlight);
+  }
+  .zen-center {
+    max-width: 720px;
+    width: 100%;
+    margin: auto;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    gap: 18px;
+    padding: 18px 0 28px;
+  }
+  .zen-clock {
+    font-size: clamp(46px, 7vw, 72px);
+    font-weight: 800;
+    letter-spacing: -0.04em;
+    line-height: 1;
+    background: linear-gradient(135deg, var(--text) 35%, var(--accent) 80%, var(--cyan));
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+  }
+  .zen-date {
+    font-size: 13.5px;
+    font-weight: 600;
+    color: var(--muted);
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+  .zen-dock {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+    padding: 7px 10px;
+    border-radius: 999px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    backdrop-filter: blur(22px);
+    box-shadow: var(--shadow), var(--inset-highlight);
+  }
+  .zen-dock-btn {
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text);
+    border-radius: 999px;
+    padding: 7px 13px;
+    font-size: 12.5px;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+    transition: background .15s, border-color .15s;
+  }
+  .zen-dock-btn:hover { background: var(--card-soft); border-color: var(--border); color: var(--accent); }
+
+  /* UI: PRO COCKPIT HUD */
+  body.ui-cockpit .card,
+  body.ui-cockpit .row-card,
+  body.ui-cockpit .kpi-card,
+  body.ui-cockpit .metric-box,
+  body.ui-cockpit .gauge-card,
+  body.ui-cockpit .diag-list,
+  body.ui-cockpit .quick-card,
+  body.ui-cockpit .dial-tile {
+    border-radius: 11px;
+  }
+  body.ui-cockpit .search-box {
+    border-radius: 12px;
+    width: 100%;
+  }
+  .cockpit-shell {
+    max-width: 1220px;
+    width: 100%;
+    margin: 18px auto;
+    display: grid;
+    grid-template-columns: minmax(0, 1.55fr) minmax(300px, 1fr);
+    gap: 18px;
+    align-items: start;
+  }
+  .cockpit-panel {
+    background: var(--card);
+    backdrop-filter: blur(22px);
+    border: 1px solid var(--border);
+    border-radius: 13px;
+    padding: 18px 20px;
+    box-shadow: var(--shadow), var(--inset-highlight);
+  }
+  .hud-stat-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 9px;
+    margin: 12px 0;
+  }
+  .hud-stat-cell {
+    background: var(--card-soft);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 10px 12px;
+  }
+  .hud-stat-cell small {
+    display: block;
+    font-size: 10.5px;
+    font-weight: 700;
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+  .hud-stat-cell strong {
+    display: block;
+    font-size: 16px;
+    font-weight: 800;
+    margin-top: 3px;
+  }
+
+  /* UI: CHROME CLEAN CLASSIC */
+  body.ui-classic .theme-aurora-svg { opacity: 0.28; }
+  body.ui-classic .dial-tile {
+    background: transparent;
+    border-color: transparent;
+    box-shadow: none;
+    backdrop-filter: none;
+  }
+  body.ui-classic .dial-tile:hover {
+    background: var(--card);
+    border-color: var(--border);
+    box-shadow: var(--shadow);
+  }
+  body.ui-classic .classic-avatar {
+    border-radius: 999px !important;
+  }
+  body.ui-classic .search-box {
+    background: var(--bg-elevated);
+    box-shadow: 0 6px 24px rgba(0,0,0,0.16);
+  }
+
+  @media (max-width: 980px) {
+    .cockpit-shell { grid-template-columns: 1fr; }
+  }
   @media (max-width: 900px) {
     .quick-tools { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     .main-pane { padding: 22px 18px 40px; }
@@ -1287,6 +1504,13 @@ public static class InternalPagesRenderer
     { id: "daylight", name: "Daylight Glass", sub: "Clean luminous sky", grad: "linear-gradient(135deg,#f3f7ff,#bfdbfe 52%,#67e8f9)", dark: false }
   ];
 
+  const UI_LAYOUTS = [
+    { id: "glass", name: "Aurora Glass", sub: "Frosted Bento workspace" },
+    { id: "zen", name: "Arc Zen Focus", sub: "Live clock & floating dock" },
+    { id: "cockpit", name: "Pro Cockpit HUD", sub: "Split command & live speed" },
+    { id: "classic", name: "Chrome Classic", sub: "Clean search & shortcuts" }
+  ];
+
   const ACCENT_PRESETS = [
     { id: "auto", label: "Theme Auto", c1: "var(--accent)", c2: "var(--cyan)" },
     { id: "aurora", label: "Aurora Pink", c1: "#d946ef", c2: "#06d6f2" },
@@ -1370,14 +1594,23 @@ public static class InternalPagesRenderer
     `;
   };
 
+  const activeLayoutId = () => {
+    const raw = (state.uiLayoutId || "glass").toLowerCase();
+    return ["glass", "zen", "cockpit", "classic"].includes(raw) ? raw : "glass";
+  };
+
   const applyBodyClass = () => {
     const tid = (state.themeId || "aurora").toLowerCase();
+    const lid = activeLayoutId();
     const isLightTheme = tid === "daylight" || (!state.darkMode && (tid === "custom" || tid === "obsidian"));
     const useDark = state.isIncognito || (!isLightTheme && (state.darkMode || tid !== "daylight"));
     document.body.classList.toggle("dark", useDark);
     document.body.classList.toggle("incognito", !!state.isIncognito);
     ["aurora", "obsidian", "cyberpunk", "emerald", "crimson", "daylight", "custom"].forEach(k => {
       document.body.classList.toggle("theme-" + k, tid === k && !state.isIncognito);
+    });
+    ["glass", "zen", "cockpit", "classic"].forEach(k => {
+      document.body.classList.toggle("ui-" + k, lid === k);
     });
 
     const preset = ACCENT_MAP[(state.accentPreset || "auto").toLowerCase()];
@@ -1459,9 +1692,9 @@ public static class InternalPagesRenderer
         `).join("")}
 
         <div class="sb-divider"></div>
-        <button class="sb-nav-item" title="Theme Studio & Upload Image" onclick="window.__openThemeStudio()" style="color:var(--accent)">
+        <button class="sb-nav-item" title="UI Styles & Theme Studio" onclick="window.__openThemeStudio()" style="color:var(--accent)">
           ${iconSvg("palette", 16, "var(--accent)")}
-          <span class="sb-nav-label">Theme Studio</span>
+          <span class="sb-nav-label">UI &amp; Themes</span>
         </button>
 
         <div class="sb-bottom">
@@ -1478,7 +1711,60 @@ public static class InternalPagesRenderer
     `;
   };
 
+  const renderCockpitHudPanel = () => {
+    const s = state.speedTest || {};
+    const d = state.diagnostics || {};
+    const pt = state.pcTelemetry || { cpuPercent: 8, ramUsedGb: 4.1, ramTotalGb: 16, batteryPercent: 100, hasBattery: false, isCharging: true, isOnline: true };
+    const dlTxt = s.downloadMbps > 0 ? s.downloadMbps.toFixed(1) + " Mbps" : "-- Mbps";
+    const ulTxt = s.uploadMbps > 0 ? s.uploadMbps.toFixed(1) + " Mbps" : "-- Mbps";
+    const pingTxt = s.pingMs > 0 ? s.pingMs.toFixed(0) + " ms" : "-- ms";
+    return `
+      <div class="cockpit-panel">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px">
+          <div style="display:flex;align-items:center;gap:8px">
+            <div class="quick-icon" style="width:32px;height:32px;border-radius:9px;background:rgba(52,211,153,0.16)">${iconSvg("speed", 16, "var(--emerald)")}</div>
+            <div>
+              <div style="font-weight:800;font-size:14px">Live Network &amp; System HUD</div>
+              <div id="hud-st-phase" style="font-size:11px;color:var(--muted)">${esc(s.phase || "Ready for speed test")}</div>
+            </div>
+          </div>
+          <button class="btn-soft" style="padding:5px 10px;font-size:11.5px" onclick="window.__nav('velto://speedtest')">Full View</button>
+        </div>
+
+        <div class="hud-stat-grid">
+          <div class="hud-stat-cell"><small>Download</small><strong id="hud-st-dl" style="color:var(--accent)">${dlTxt}</strong></div>
+          <div class="hud-stat-cell"><small>Upload</small><strong id="hud-st-ul" style="color:var(--emerald)">${ulTxt}</strong></div>
+          <div class="hud-stat-cell"><small>Ping / Jitter</small><strong id="hud-st-ping">${pingTxt}</strong></div>
+          <div class="hud-stat-cell"><small>PC CPU · RAM</small><strong>${pt.cpuPercent}% · ${Number(pt.ramUsedGb || 0).toFixed(1)}G</strong></div>
+        </div>
+
+        <div style="display:flex;flex-direction:column;gap:5px;font-size:12px;color:var(--muted);background:var(--card-soft);border:1px solid var(--border);border-radius:10px;padding:10px 12px;margin-bottom:12px">
+          <div style="display:flex;justify-content:space-between;gap:8px"><span>Public IP</span><strong style="color:var(--text)">${esc(d.publicIp || "Detecting...")}</strong></div>
+          <div style="display:flex;justify-content:space-between;gap:8px"><span>Interface</span><strong style="color:var(--text)">${esc(d.interfaceName || "Adapter")}</strong></div>
+          <div style="display:flex;justify-content:space-between;gap:8px"><span>Edge Server</span><strong style="color:var(--text)">${esc(d.server || "Cloudflare Anycast")}</strong></div>
+        </div>
+
+        <div style="display:flex;gap:8px">
+          ${s.isRunning
+            ? `<button class="btn-danger" style="flex:1;justify-content:center" onclick="send('velto_speedtest_stop')">Stop Test</button>`
+            : `<button class="btn-primary" style="flex:1;justify-content:center" onclick="send('velto_speedtest_start')">${iconSvg("speed", 14, "#fff")} Quick Speed Test</button>`}
+          <button class="btn-soft" onclick="window.__openThemeStudio()" title="Customize UI & Wallpaper">${iconSvg("palette", 14, "currentColor")}</button>
+        </div>
+      </div>
+    `;
+  };
+
+  const formatZenTime = () => {
+    const now = new Date();
+    return now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  };
+  const formatZenDate = () => {
+    const now = new Date();
+    return now.toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" });
+  };
+
   const renderStartPage = () => {
+    const layoutId = activeLayoutId();
     const activeExt = state.extensions.filter(e => e.enabled).length;
     const hasUpdate = !!(state.releaseInfo && state.releaseInfo.isUpdateAvailable);
     const activeThemeObj = THEME_PRESETS.find(t => t.id === state.themeId) || { name: state.themeId === "custom" ? "Custom Image" : "Aurora Nebula" };
@@ -1495,33 +1781,161 @@ public static class InternalPagesRenderer
       </div>
     `).join("");
 
-    return `
-      <div class="start-page">
-        <div class="start-topbar">
-          <div class="greet-pill">
-            <span style="width:8px;height:8px;border-radius:50%;background:${state.isIncognito ? "var(--accent)" : "var(--cyan)"}"></span>
-            <span>${state.isIncognito ? "Private Incognito Window · Isolated Session" : greetingText() + " · Velto Desktop"}</span>
+    const searchBoxHtml = `
+      <form class="search-box" onsubmit="event.preventDefault(); window.__search(document.getElementById('start-q').value);">
+        ${iconSvg("search", 18, "var(--muted)")}
+        <input id="start-q" placeholder="Search ${esc(state.searchEngine)} or enter any URL..." autofocus />
+        <span class="kbd-hint">Ctrl+L</span>
+        <select class="engine-select" aria-label="Search engine" onchange="window.__saveSetting('searchEngine', this.value)">
+          ${["Google", "DuckDuckGo", "Brave", "Bing"].map(eng => `<option value="${eng}" ${state.searchEngine === eng ? "selected" : ""}>${eng}</option>`).join("")}
+        </select>
+        <button class="btn-primary" type="submit" style="border-radius:999px;padding:10px 22px">Search</button>
+      </form>
+    `;
+
+    const quickToolsHtml = `
+      <div class="quick-tools">
+        <button class="quick-card" onclick="window.__nav('velto://passwords')">
+          <div class="quick-icon" style="background:rgba(217,70,239,0.18)">${iconSvg("key", 18, "var(--accent)")}</div>
+          <div class="quick-card-title">Passwords</div>
+          <div class="quick-card-sub">${state.vaultHasPin && !state.vaultUnlocked ? "Locked" : state.passwords.length + " saved"}</div>
+        </button>
+        <button class="quick-card" onclick="window.__nav('velto://extensions')">
+          <div class="quick-icon" style="background:rgba(59,130,246,0.18)">${iconSvg("ext", 18, "#60a5fa")}</div>
+          <div class="quick-card-title">Extensions</div>
+          <div class="quick-card-sub">${activeExt} active</div>
+        </button>
+        <button class="quick-card" onclick="window.__nav('velto://downloads')">
+          <div class="quick-icon" style="background:rgba(56,189,248,0.18)">${iconSvg("dl", 18, "var(--cyan)")}</div>
+          <div class="quick-card-title">Downloads</div>
+          <div class="quick-card-sub">${state.downloads.length} files</div>
+        </button>
+        <button class="quick-card" onclick="window.__nav('velto://speedtest')">
+          <div class="quick-icon" style="background:rgba(52,211,153,0.18)">${iconSvg("speed", 18, "var(--emerald)")}</div>
+          <div class="quick-card-title">Speed Test</div>
+          <div class="quick-card-sub">Live Mbps</div>
+        </button>
+        <button class="quick-card" onclick="window.__nav('velto://history')">
+          <div class="quick-icon" style="background:rgba(168,85,247,0.18)">${iconSvg("hist", 18, "#c084fc")}</div>
+          <div class="quick-card-title">History</div>
+          <div class="quick-card-sub">${state.history.length} visits</div>
+        </button>
+        <button class="quick-card" onclick="window.__nav('velto://settings')">
+          <div class="quick-icon" style="background:rgba(251,191,36,0.18)">${iconSvg("gear", 18, "var(--amber)")}</div>
+          <div class="quick-card-title">Settings</div>
+          <div class="quick-card-sub">Preferences</div>
+        </button>
+      </div>
+    `;
+
+    const layoutSwitcherHtml = `
+      <div class="ui-pill-switcher" role="group" aria-label="Desktop UI layout">
+        ${UI_LAYOUTS.map(l => `
+          <button class="ui-pill-btn ${layoutId === l.id ? "active" : ""}" onclick="window.__setUiLayout('${l.id}')" title="${esc(l.sub)}">
+            ${esc(l.id === "glass" ? "Glass" : l.id === "zen" ? "Zen" : l.id === "cockpit" ? "Cockpit" : "Classic")}
+          </button>
+        `).join("")}
+      </div>
+    `;
+
+    let bodySection = "";
+    if (layoutId === "zen") {
+      bodySection = `
+        <div class="zen-center">
+          <div>
+            <div id="zen-clock" class="zen-clock">${esc(formatZenTime())}</div>
+            <div class="zen-date">${esc(formatZenDate())} · ${state.isIncognito ? "Private Incognito" : greetingText()}</div>
           </div>
-          <div class="top-actions">
-            <button class="top-chip ${state.pcInstalled ? "ok" : "alert"}" onclick="${state.pcInstalled ? "window.__nav('velto://settings')" : "send('velto_pc_install')"}">
-              ${iconSvg("desktop", 14, "currentColor")}
-              <span>${state.pcInstalled ? "Installed on PC" : "Install on PC"}</span>
-            </button>
-            <button class="top-chip ${hasUpdate ? "alert" : ""}" onclick="send('velto_open_update_modal')">
-              ${iconSvg("update", 14, "currentColor")}
-              <span>${hasUpdate ? "Update " + esc(state.releaseInfo.tagName) : "v" + esc(state.currentVersion)}</span>
-            </button>
-            <button class="top-chip" onclick="window.__openThemeStudio()" title="Choose Theme or Upload Image from PC">
-              ${iconSvg("palette", 14, "var(--accent)")}
-              <span>${esc(activeThemeObj.name)}</span>
-            </button>
-            <button class="top-chip" onclick="send('velto_theme_upload_image')" title="Upload Wallpaper Image from PC">
-              ${iconSvg("upload", 14, "var(--cyan)")}
-              <span>Wallpaper</span>
-            </button>
+
+          ${searchBoxHtml}
+
+          <div class="zen-dock">
+            <button class="zen-dock-btn" onclick="window.__nav('velto://passwords')">${iconSvg("key", 14, "var(--accent)")} Passwords</button>
+            <button class="zen-dock-btn" onclick="window.__nav('velto://extensions')">${iconSvg("ext", 14, "#60a5fa")} Extensions</button>
+            <button class="zen-dock-btn" onclick="window.__nav('velto://downloads')">${iconSvg("dl", 14, "var(--cyan)")} Downloads</button>
+            <button class="zen-dock-btn" onclick="window.__nav('velto://speedtest')">${iconSvg("speed", 14, "var(--emerald)")} Speed Test</button>
+            <button class="zen-dock-btn" onclick="window.__nav('velto://settings')">${iconSvg("gear", 14, "var(--amber)")} Settings</button>
+          </div>
+
+          <div class="dial-grid" style="margin-top:6px">
+            ${dialHtml}
+            <div class="dial-tile add-tile" onclick="window.__openAddShortcut()">
+              <div style="width:44px;height:44px;border-radius:14px;border:1px dashed var(--border);display:flex;align-items:center;justify-content:center">${iconSvg("plus", 20, "currentColor")}</div>
+              <div class="dial-label">+ Add Site</div>
+            </div>
           </div>
         </div>
+      `;
+    } else if (layoutId === "cockpit") {
+      bodySection = `
+        <div class="cockpit-shell">
+          <div style="display:flex;flex-direction:column;gap:16px">
+            <div class="cockpit-panel">
+              <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-bottom:14px">
+                <div class="brand-row">
+                  ${veltoBrandSvg(44, true)}
+                  <div>
+                    <div class="brand-title" style="font-size:26px">${state.isIncognito ? "Velto Incognito" : "Velto-Browser Cockpit"}</div>
+                    <div class="hero-sub">${state.isIncognito ? "Isolated Incognito session · Shield active" : "Command Deck · Chromium Engine, Extensions & DPAPI Vault"}</div>
+                  </div>
+                </div>
+                <div style="display:flex;gap:6px;flex-wrap:wrap">
+                  <span class="status-pill ok">${iconSvg("shield", 13, "currentColor")} ${state.adBlockerEnabled ? "Shield ON" : "Paused"}</span>
+                  <span class="status-pill">${iconSvg("ext", 13, "currentColor")} ${activeExt} Ext</span>
+                  <span class="status-pill">${iconSvg(state.vaultHasPin && !state.vaultUnlocked ? "lock" : "key", 13, "currentColor")} ${esc(vaultLabel)}</span>
+                </div>
+              </div>
+              ${searchBoxHtml}
+            </div>
 
+            ${quickToolsHtml}
+
+            <div class="section-bar" style="margin-top:6px">
+              <span class="section-title">Speed Dial &amp; Pinned Sites</span>
+              <div id="live-telemetry-strip" class="telemetry-strip">${renderTelemetryStrip(state.pcTelemetry)}</div>
+            </div>
+            <div class="dial-grid">
+              ${dialHtml}
+              <div class="dial-tile add-tile" onclick="window.__openAddShortcut()">
+                <div style="width:44px;height:44px;border-radius:10px;border:1px dashed var(--border);display:flex;align-items:center;justify-content:center">${iconSvg("plus", 20, "currentColor")}</div>
+                <div class="dial-label">+ Add Site</div>
+              </div>
+            </div>
+          </div>
+
+          <div id="cockpit-hud-wrap" style="position:sticky;top:20px">
+            ${renderCockpitHudPanel()}
+          </div>
+        </div>
+      `;
+    } else if (layoutId === "classic") {
+      bodySection = `
+        <div class="start-center" style="max-width:760px;margin-top:44px">
+          <div class="hero-header" style="margin-bottom:22px">
+            <div class="brand-row">
+              ${veltoBrandSvg(52, true)}
+              <div class="brand-title" style="font-size:38px">${state.isIncognito ? "Velto Incognito" : "Velto-Browser"}</div>
+            </div>
+            <div class="hero-badges">
+              <span class="status-pill ok">${iconSvg("shield", 13, "currentColor")} ${state.adBlockerEnabled ? "Velto Shield" : "Shield Paused"}</span>
+              <span class="status-pill">${iconSvg("ext", 13, "currentColor")} ${activeExt} Extensions</span>
+              <span class="status-pill">${iconSvg("key", 13, "currentColor")} ${esc(vaultLabel)}</span>
+            </div>
+          </div>
+
+          ${searchBoxHtml}
+
+          <div class="dial-grid" style="margin-top:26px;grid-template-columns:repeat(auto-fill,minmax(112px,1fr))">
+            ${dialHtml}
+            <div class="dial-tile add-tile" onclick="window.__openAddShortcut()">
+              <div class="classic-avatar" style="width:44px;height:44px;border-radius:999px;border:1px dashed var(--border);display:flex;align-items:center;justify-content:center">${iconSvg("plus", 20, "currentColor")}</div>
+              <div class="dial-label">Add site</div>
+            </div>
+          </div>
+        </div>
+      `;
+    } else {
+      bodySection = `
         <div class="start-center">
           <div class="hero-header">
             <div class="brand-row">
@@ -1538,48 +1952,8 @@ public static class InternalPagesRenderer
             </div>
           </div>
 
-          <form class="search-box" onsubmit="event.preventDefault(); window.__search(document.getElementById('start-q').value);">
-            ${iconSvg("search", 18, "var(--muted)")}
-            <input id="start-q" placeholder="Search ${esc(state.searchEngine)} or enter any URL..." autofocus />
-            <span class="kbd-hint">Ctrl+L</span>
-            <select class="engine-select" aria-label="Search engine" onchange="window.__saveSetting('searchEngine', this.value)">
-              ${["Google", "DuckDuckGo", "Brave", "Bing"].map(eng => `<option value="${eng}" ${state.searchEngine === eng ? "selected" : ""}>${eng}</option>`).join("")}
-            </select>
-            <button class="btn-primary" type="submit" style="border-radius:999px;padding:10px 22px">Search</button>
-          </form>
-
-          <div class="quick-tools">
-            <button class="quick-card" onclick="window.__nav('velto://passwords')">
-              <div class="quick-icon" style="background:rgba(217,70,239,0.18)">${iconSvg("key", 18, "var(--accent)")}</div>
-              <div class="quick-card-title">Passwords</div>
-              <div class="quick-card-sub">${state.vaultHasPin && !state.vaultUnlocked ? "Locked" : state.passwords.length + " saved"}</div>
-            </button>
-            <button class="quick-card" onclick="window.__nav('velto://extensions')">
-              <div class="quick-icon" style="background:rgba(59,130,246,0.18)">${iconSvg("ext", 18, "#60a5fa")}</div>
-              <div class="quick-card-title">Extensions</div>
-              <div class="quick-card-sub">${activeExt} active</div>
-            </button>
-            <button class="quick-card" onclick="window.__nav('velto://downloads')">
-              <div class="quick-icon" style="background:rgba(56,189,248,0.18)">${iconSvg("dl", 18, "var(--cyan)")}</div>
-              <div class="quick-card-title">Downloads</div>
-              <div class="quick-card-sub">${state.downloads.length} files</div>
-            </button>
-            <button class="quick-card" onclick="window.__nav('velto://speedtest')">
-              <div class="quick-icon" style="background:rgba(52,211,153,0.18)">${iconSvg("speed", 18, "var(--emerald)")}</div>
-              <div class="quick-card-title">Speed Test</div>
-              <div class="quick-card-sub">Live Mbps</div>
-            </button>
-            <button class="quick-card" onclick="window.__nav('velto://history')">
-              <div class="quick-icon" style="background:rgba(168,85,247,0.18)">${iconSvg("hist", 18, "#c084fc")}</div>
-              <div class="quick-card-title">History</div>
-              <div class="quick-card-sub">${state.history.length} visits</div>
-            </button>
-            <button class="quick-card" onclick="window.__nav('velto://settings')">
-              <div class="quick-icon" style="background:rgba(251,191,36,0.18)">${iconSvg("gear", 18, "var(--amber)")}</div>
-              <div class="quick-card-title">Settings</div>
-              <div class="quick-card-sub">Preferences</div>
-            </button>
-          </div>
+          ${searchBoxHtml}
+          ${quickToolsHtml}
 
           <div class="section-bar">
             <span class="section-title">Speed Dial &amp; Pinned Sites</span>
@@ -1595,6 +1969,38 @@ public static class InternalPagesRenderer
             </div>
           </div>
         </div>
+      `;
+    }
+
+    return `
+      <div class="start-page">
+        <div class="start-topbar">
+          <div class="greet-pill">
+            <span style="width:8px;height:8px;border-radius:50%;background:${state.isIncognito ? "var(--accent)" : "var(--cyan)"}"></span>
+            <span>${state.isIncognito ? "Private Incognito Window · Isolated Session" : greetingText() + " · Velto Desktop"}</span>
+          </div>
+          <div class="top-actions">
+            ${layoutSwitcherHtml}
+            <button class="top-chip ${state.pcInstalled ? "ok" : "alert"}" onclick="${state.pcInstalled ? "window.__nav('velto://settings')" : "send('velto_pc_install')"}">
+              ${iconSvg("desktop", 14, "currentColor")}
+              <span>${state.pcInstalled ? "Installed on PC" : "Install on PC"}</span>
+            </button>
+            <button class="top-chip ${hasUpdate ? "alert" : ""}" onclick="send('velto_open_update_modal')">
+              ${iconSvg("update", 14, "currentColor")}
+              <span>${hasUpdate ? "Update " + esc(state.releaseInfo.tagName) : "v" + esc(state.currentVersion)}</span>
+            </button>
+            <button class="top-chip" onclick="window.__openThemeStudio()" title="Choose UI Layout, Theme or Upload Image from PC">
+              ${iconSvg("palette", 14, "var(--accent)")}
+              <span>${esc(activeThemeObj.name)}</span>
+            </button>
+            <button class="top-chip" onclick="send('velto_theme_upload_image')" title="Upload Wallpaper Image from PC">
+              ${iconSvg("upload", 14, "var(--cyan)")}
+              <span>Wallpaper</span>
+            </button>
+          </div>
+        </div>
+
+        ${bodySection}
 
         <div class="start-footer">
           <span>${iconSvg("shield", 13, "var(--accent)")} Velto-Browser Desktop v${esc(state.currentVersion)} · AES-256-GCM + DPAPI Vault</span>
@@ -2085,9 +2491,31 @@ public static class InternalPagesRenderer
       `;
     }).join("");
 
+    const lid = activeLayoutId();
+    const wireframeFor = (id) => {
+      if (id === "zen") return `<div class="layout-wireframe" style="align-items:center"><div class="wf-bar" style="width:42%"></div><div class="wf-bar" style="width:74%;height:9px;opacity:.45"></div><div class="wf-bar" style="width:58%;height:6px;opacity:.3"></div></div>`;
+      if (id === "cockpit") return `<div class="layout-wireframe"><div class="wf-row"><div style="flex:1.5;display:flex;flex-direction:column;gap:4px"><div class="wf-bar"></div><div class="wf-row"><div class="wf-box"></div><div class="wf-box"></div></div></div><div class="wf-box" style="flex:1;height:42px"></div></div></div>`;
+      if (id === "classic") return `<div class="layout-wireframe" style="align-items:center"><div class="wf-bar" style="width:30%"></div><div class="wf-bar" style="width:78%;height:10px"></div><div class="wf-row" style="gap:6px"><div class="wf-box" style="width:12px;height:12px;border-radius:99px"></div><div class="wf-box" style="width:12px;height:12px;border-radius:99px"></div><div class="wf-box" style="width:12px;height:12px;border-radius:99px"></div></div></div>`;
+      return `<div class="layout-wireframe"><div class="wf-bar" style="width:68%;margin:0 auto"></div><div class="wf-row"><div class="wf-box"></div><div class="wf-box"></div><div class="wf-box"></div></div></div>`;
+    };
+
+    const layoutCards = UI_LAYOUTS.map(l => `
+      <button class="layout-option ${lid === l.id ? "active" : ""}" onclick="window.__setUiLayout('${l.id}')">
+        ${wireframeFor(l.id)}
+        <div style="font-weight:700;font-size:12.5px">${esc(l.name)}</div>
+        <div style="font-size:11px;color:var(--muted)">${esc(l.sub)}</div>
+      </button>
+    `).join("");
+
     const blurId = compact ? "m-blur-lbl" : "s-blur-lbl";
     const dimId = compact ? "m-dim-lbl" : "s-dim-lbl";
     return `
+      <div style="margin-bottom:6px">
+        <div style="font-weight:800;font-size:15px">Desktop UI Style</div>
+        <div style="font-size:12px;color:var(--muted)">Switch the browser shell, tab bar style, URL omnibox look &amp; start workspace.</div>
+      </div>
+      <div class="layout-grid">${layoutCards}</div>
+
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:8px">
         <div>
           <div style="font-weight:800;font-size:16px">Themes &amp; Custom PC Wallpaper</div>
@@ -2339,6 +2767,18 @@ public static class InternalPagesRenderer
     }
   };
 
+  window.__setUiLayout = (layoutId) => {
+    state.uiLayoutId = layoutId;
+    send("velto_layout_select", { uiLayoutId: layoutId });
+    render();
+    const mr = document.getElementById("modal-root");
+    if (mr && mr.classList.contains("open") && mr.querySelector(".theme-grid")) {
+      window.__openThemeStudio();
+    }
+    const found = UI_LAYOUTS.find(l => l.id === layoutId);
+    toast((found ? found.name : "UI Style") + " applied");
+  };
+
   window.__toggleSidebar = () => {
     const next = !isSidebarExpanded();
     state.sidebarExpanded = next;
@@ -2525,6 +2965,8 @@ public static class InternalPagesRenderer
     state.pcTelemetry = pcTelemetry;
     const strip = document.getElementById("live-telemetry-strip");
     if (strip) strip.innerHTML = renderTelemetryStrip(pcTelemetry);
+    const hudWrap = document.getElementById("cockpit-hud-wrap");
+    if (hudWrap) hudWrap.innerHTML = renderCockpitHudPanel();
   };
 
   window.veltoToast = (msg) => toast(msg);
@@ -2552,6 +2994,10 @@ public static class InternalPagesRenderer
   window.veltoUpdateSpeedTest = (speedTest, diagnostics) => {
     if (speedTest) state.speedTest = speedTest;
     if (diagnostics) state.diagnostics = diagnostics;
+
+    const hudWrap = document.getElementById("cockpit-hud-wrap");
+    if (hudWrap) hudWrap.innerHTML = renderCockpitHudPanel();
+
     if (state.route !== "speedtest") return;
 
     const s = state.speedTest;
@@ -2594,6 +3040,11 @@ public static class InternalPagesRenderer
     if (updateDownload) state.updateDownload = updateDownload;
     renderUpdateModal();
   };
+
+  setInterval(() => {
+    const zc = document.getElementById("zen-clock");
+    if (zc) zc.textContent = formatZenTime();
+  }, 15000);
 
   render();
 })();

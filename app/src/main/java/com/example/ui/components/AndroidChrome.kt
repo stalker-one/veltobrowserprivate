@@ -4,6 +4,7 @@ import android.content.Intent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -22,34 +23,46 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DesktopWindows
+import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.NetworkPing
+import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.filled.Router
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.VpnLock
 import androidx.compose.material.icons.outlined.DarkMode
@@ -61,6 +74,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -70,6 +84,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -91,11 +106,16 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.browser.rememberVoiceSearchController
 import com.example.model.BrowserTab
+import com.example.model.NetworkSpeedTestState
+import com.example.model.SpeedTestPhase
+import com.example.network.NetworkSpeedTestEngine
 import com.example.ui.theme.DangerRose
 import com.example.ui.theme.IncognitoAccent
 import com.example.ui.theme.ShieldEmerald
+import com.example.ui.theme.VeltoIndigo
 import com.example.ui.theme.WarningAmber
 import com.example.viewmodel.BrowserUiState
 
@@ -878,6 +898,15 @@ private fun AndroidBottomSheetMenu(
     onShare: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val context = LocalContext.current
+    val speedState by NetworkSpeedTestEngine.state.collectAsStateWithLifecycle()
+
+    DisposableEffect(context) {
+        NetworkSpeedTestEngine.startLiveObserving(context)
+        onDispose {
+            NetworkSpeedTestEngine.stopLiveObserving()
+        }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -887,6 +916,7 @@ private fun AndroidBottomSheetMenu(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 18.dp)
                 .padding(bottom = 26.dp)
         ) {
@@ -943,6 +973,17 @@ private fun AndroidBottomSheetMenu(
                     MenuGridTile(Icons.Filled.Print, "Print / PDF", Modifier.weight(1f), onPrintOrPdf)
                 }
             }
+
+            Spacer(Modifier.height(12.dp))
+
+            MenuLiveSpeedTestCard(
+                state = speedState,
+                onStartOrStopTest = {
+                    if (speedState.isRunning) NetworkSpeedTestEngine.stopTest()
+                    else NetworkSpeedTestEngine.startTest(context)
+                },
+                onOpenFullSpeedTest = { onNavigateUrl("velto://speedtest") }
+            )
 
             Spacer(Modifier.height(14.dp))
             HorizontalDivider(color = MaterialTheme.colorScheme.outline)
@@ -1103,5 +1144,249 @@ private fun MenuToggleRow(
             modifier = Modifier.weight(1f)
         )
         Switch(checked = checked, onCheckedChange = { onToggle() })
+    }
+}
+
+@Composable
+private fun MenuLiveSpeedTestCard(
+    state: NetworkSpeedTestState,
+    onStartOrStopTest: () -> Unit,
+    onOpenFullSpeedTest: () -> Unit
+) {
+    val downloadDisplay = when {
+        state.phase == SpeedTestPhase.DOWNLOAD -> NetworkSpeedTestEngine.formatMbps(state.liveSpeedMbps)
+        state.downloadMbps != null -> NetworkSpeedTestEngine.formatMbps(state.downloadMbps)
+        else -> "—"
+    }
+    val uploadDisplay = when {
+        state.phase == SpeedTestPhase.UPLOAD -> NetworkSpeedTestEngine.formatMbps(state.liveSpeedMbps)
+        state.uploadMbps != null -> NetworkSpeedTestEngine.formatMbps(state.uploadMbps)
+        else -> "—"
+    }
+    val pingDisplay = state.pingMs?.let { "$it ms" } ?: "—"
+
+    Surface(
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("bottom_menu_speed_test_card")
+    ) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.padding(14.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f))
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Speed,
+                        contentDescription = "Network Speed Test",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+                Spacer(Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Network Speed Test",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "${state.networkTypeLabel} · ${state.publicIp}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Surface(
+                    shape = CircleShape,
+                    color = if (state.isRunning) ShieldEmerald.copy(alpha = 0.18f) else MaterialTheme.colorScheme.primaryContainer,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable { onStartOrStopTest() }
+                        .testTag("menu_speed_test_toggle_button")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (state.isRunning) Icons.Filled.Stop else Icons.Filled.PlayArrow,
+                            contentDescription = if (state.isRunning) "Stop speed test" else "Run speed test",
+                            tint = if (state.isRunning) DangerRose else MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = if (state.isRunning) "Stop" else "Test",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = if (state.isRunning) DangerRose else MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    }
+                }
+            }
+
+            if (state.isRunning) {
+                LinearProgressIndicator(
+                    progress = { state.progress.coerceIn(0f, 1f) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .clip(CircleShape)
+                )
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                MenuSpeedStatChip(
+                    icon = Icons.Filled.ArrowDownward,
+                    label = "Download",
+                    value = "$downloadDisplay Mbps",
+                    tint = ShieldEmerald,
+                    modifier = Modifier.weight(1f)
+                )
+                MenuSpeedStatChip(
+                    icon = Icons.Filled.ArrowUpward,
+                    label = "Upload",
+                    value = "$uploadDisplay Mbps",
+                    tint = VeltoIndigo,
+                    modifier = Modifier.weight(1f)
+                )
+                MenuSpeedStatChip(
+                    icon = Icons.Filled.NetworkPing,
+                    label = "Ping",
+                    value = pingDisplay,
+                    tint = WarningAmber,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                MenuTelemetryLine(
+                    icon = Icons.Filled.Dns,
+                    label = "Server",
+                    value = "${state.serverLabel} (${state.serverEdgeNode}) · ${state.serverIp}"
+                )
+                MenuTelemetryLine(
+                    icon = Icons.Filled.Router,
+                    label = "Network",
+                    value = "${state.networkTypeLabel} · ${state.ispName} (${state.networkInterfaceName})"
+                )
+                MenuTelemetryLine(
+                    icon = Icons.Filled.PhoneAndroid,
+                    label = "Device",
+                    value = state.deviceName.ifBlank { "Android Device" }
+                )
+                MenuTelemetryLine(
+                    icon = Icons.Filled.Language,
+                    label = "User IP",
+                    value = "Public ${state.publicIp} · Local ${state.localIp}"
+                )
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.End,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = "Open Full Speedometer →",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { onOpenFullSpeedTest() }
+                        .padding(horizontal = 6.dp, vertical = 4.dp)
+                        .testTag("menu_open_full_speed_test")
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MenuSpeedStatChip(
+    icon: ImageVector,
+    label: String,
+    value: String,
+    tint: Color,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = MaterialTheme.shapes.small,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
+        modifier = modifier
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(13.dp))
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+            }
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = value,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun MenuTelemetryLine(
+    icon: ImageVector,
+    label: String,
+    value: String
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(14.dp)
+        )
+        Spacer(Modifier.width(6.dp))
+        Text(
+            text = "$label:",
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(Modifier.width(5.dp))
+        Text(
+            text = value,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
     }
 }

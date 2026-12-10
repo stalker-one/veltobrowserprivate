@@ -2,6 +2,8 @@ package com.example.network
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.LinkProperties
+import android.net.Network
 import android.net.NetworkCapabilities
 import android.os.Build
 import com.example.model.NetworkSpeedTestState
@@ -20,6 +22,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
@@ -44,8 +47,17 @@ object NetworkSpeedTestEngine {
     private val engineScope by lazy { CoroutineScope(SupervisorJob() + Dispatchers.IO) }
     private var activeTestJob: Job? = null
     private var diagnosticsJob: Job? = null
+    private var liveHeartbeatJob: Job? = null
+    private val observerCount = AtomicInteger(0)
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var observedConnectivityManager: ConnectivityManager? = null
 
-    private val _state = MutableStateFlow(NetworkSpeedTestState())
+    private val _state = MutableStateFlow(
+        NetworkSpeedTestState(
+            deviceName = resolveDeviceName(),
+            deviceOsLabel = resolveDeviceOsLabel()
+        )
+    )
     val state: StateFlow<NetworkSpeedTestState> = _state.asStateFlow()
 
     private data class SpeedServerEndpoint(
@@ -117,6 +129,103 @@ object NetworkSpeedTestEngine {
         diagnosticsJob = engineScope.launch {
             fetchAndPublishLiveDiagnostics(proxy)
         }
+    }
+
+    fun startLiveObserving(context: Context) {
+        val appContext = context.applicationContext
+        val count = observerCount.incrementAndGet()
+        refreshNetworkInfo(appContext)
+        if (count != 1) return
+
+        val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        if (cm != null && networkCallback == null) {
+            val callback = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    refreshNetworkInfo(appContext)
+                }
+
+                override fun onLost(network: Network) {
+                    refreshNetworkInfo(appContext)
+                }
+
+                override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                    val snap = inspectLocalNetwork(appContext)
+                    _state.update {
+                        it.copy(
+                            networkTypeLabel = snap.transportLabel,
+                            networkInterfaceName = snap.interfaceName,
+                            localIp = snap.localIp,
+                            dnsServers = snap.dnsServers,
+                            linkSpecsLabel = snap.linkSpecsLabel
+                        )
+                    }
+                }
+
+                override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
+                    val snap = inspectLocalNetwork(appContext)
+                    _state.update {
+                        it.copy(
+                            networkTypeLabel = snap.transportLabel,
+                            networkInterfaceName = snap.interfaceName,
+                            localIp = snap.localIp,
+                            dnsServers = snap.dnsServers,
+                            linkSpecsLabel = snap.linkSpecsLabel
+                        )
+                    }
+                }
+            }
+            if (runCatching { cm.registerDefaultNetworkCallback(callback) }.isSuccess) {
+                observedConnectivityManager = cm
+                networkCallback = callback
+            }
+        }
+
+        liveHeartbeatJob?.cancel()
+        liveHeartbeatJob = engineScope.launch {
+            while (isActive && observerCount.get() > 0) {
+                val snap = inspectLocalNetwork(appContext)
+                val proxy = VpnManager.activeHttpProxy()
+                _state.update {
+                    it.copy(
+                        networkTypeLabel = snap.transportLabel,
+                        networkInterfaceName = snap.interfaceName,
+                        localIp = snap.localIp,
+                        dnsServers = snap.dnsServers,
+                        linkSpecsLabel = snap.linkSpecsLabel,
+                        deviceName = resolveDeviceName(),
+                        deviceOsLabel = resolveDeviceOsLabel()
+                    )
+                }
+                if (snap.isOnline && !_state.value.isRunning) {
+                    val livePing = if (proxy == null) {
+                        probeTcpLatency("1.1.1.1", 443) ?: probeTcpLatency("8.8.8.8", 443)
+                    } else {
+                        probeHttpLatency("https://speed.cloudflare.com/__down?bytes=0", proxy)
+                    }
+                    if (livePing != null) {
+                        _state.update { current ->
+                            if (!current.isRunning) current.copy(pingMs = livePing) else current
+                        }
+                    }
+                }
+                delay(4_000L)
+            }
+        }
+    }
+
+    fun stopLiveObserving() {
+        val remaining = observerCount.decrementAndGet().coerceAtLeast(0)
+        if (remaining > 0) return
+        observerCount.set(0)
+        liveHeartbeatJob?.cancel()
+        liveHeartbeatJob = null
+        val cb = networkCallback
+        val cm = observedConnectivityManager
+        if (cb != null && cm != null) {
+            runCatching { cm.unregisterNetworkCallback(cb) }
+        }
+        networkCallback = null
+        observedConnectivityManager = null
     }
 
     fun startTest(context: Context) {

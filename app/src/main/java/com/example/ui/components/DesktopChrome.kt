@@ -67,6 +67,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -81,14 +82,18 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.model.BookmarkItem
 import com.example.model.BrowserTab
 import com.example.model.SavedPasswordItem
+import com.example.model.SpeedTestPhase
+import com.example.network.NetworkSpeedTestEngine
 import com.example.ui.theme.IncognitoAccent
 import com.example.ui.theme.ShieldEmerald
 import com.example.ui.theme.VeltoBlue
@@ -133,6 +138,17 @@ fun DesktopBrowserShell(
     var omniboxText by rememberSaveable(activeTab.id, activeTab.url) { mutableStateOf(activeTab.url) }
     var omniboxFocused by remember { mutableStateOf(false) }
     var showDesktopVaultMenu by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val speedState by NetworkSpeedTestEngine.state.collectAsStateWithLifecycle()
+
+    if (showDesktopMenu) {
+        DisposableEffect(context) {
+            NetworkSpeedTestEngine.startLiveObserving(context)
+            onDispose {
+                NetworkSpeedTestEngine.stopLiveObserving()
+            }
+        }
+    }
 
     val avatarInitials by remember(uiState.userDisplayName) {
         derivedStateOf {
@@ -673,14 +689,38 @@ fun DesktopBrowserShell(
                                 onClick = { onNavigateUrl("velto://extensions") }
                             )
                             DropdownMenuItem(
-                                text = { Text("Network Speed Test") },
-                                leadingIcon = { Icon(Icons.Filled.Speed, null) },
-                                onClick = { onNavigateUrl("velto://speedtest") }
+                                text = {
+                                    val dl = when {
+                                        speedState.phase == SpeedTestPhase.DOWNLOAD -> "${NetworkSpeedTestEngine.formatMbps(speedState.liveSpeedMbps)} Mbps"
+                                        speedState.downloadMbps != null -> "${NetworkSpeedTestEngine.formatMbps(speedState.downloadMbps)} Mbps"
+                                        else -> "Tap to test"
+                                    }
+                                    val up = speedState.uploadMbps?.let { "${NetworkSpeedTestEngine.formatMbps(it)} ↑" } ?: ""
+                                    val ping = speedState.pingMs?.let { "${it}ms" } ?: "—"
+                                    Column {
+                                        Text("Network Speed Test ($ping · $dl)")
+                                        Text(
+                                            text = "${speedState.networkTypeLabel} · ${speedState.publicIp} · ${speedState.deviceName} $up".trim(),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                },
+                                leadingIcon = { Icon(Icons.Filled.Speed, null, tint = ShieldEmerald) },
+                                onClick = {
+                                    onToggleDesktopMenu(false)
+                                    onNavigateUrl("velto://speedtest")
+                                }
                             )
                             DropdownMenuItem(
                                 text = { Text("Settings") },
                                 leadingIcon = { Icon(Icons.Outlined.Settings, null) },
-                                onClick = { onNavigateUrl("velto://settings") }
+                                onClick = {
+                                    onToggleDesktopMenu(false)
+                                    onNavigateUrl("velto://settings")
+                                }
                             )
                         }
                     }

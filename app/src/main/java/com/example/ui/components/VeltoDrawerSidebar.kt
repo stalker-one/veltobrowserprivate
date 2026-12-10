@@ -38,6 +38,7 @@ import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.model.VpnConnectionStatus
+import com.example.network.NetworkSpeedTestEngine
 import com.example.vpn.VpnManager
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -87,6 +88,7 @@ fun VeltoSidebarDrawerContent(
     onToggleBottomAddressBar: () -> Unit
 ) {
     val vpnState by VpnManager.state.collectAsStateWithLifecycle()
+    val speedState by NetworkSpeedTestEngine.state.collectAsStateWithLifecycle()
     val bookmarkCount = uiState.bookmarks.size
     val passwordCount = uiState.savedPasswords.size
     val activeDownloadCount = uiState.activeDownloadCount
@@ -94,12 +96,17 @@ fun VeltoSidebarDrawerContent(
     val vpnBadge = if (vpnState.status == VpnConnectionStatus.CONNECTED) {
         "ON · ${vpnState.selectedCountry.code}"
     } else null
-    val pages by remember(tabCount, bookmarkCount, passwordCount, activeDownloadCount, enabledExtensionCount, vpnBadge) {
+    val speedBadge = when {
+        speedState.downloadMbps != null -> "${NetworkSpeedTestEngine.formatMbps(speedState.downloadMbps)} Mbps"
+        speedState.pingMs != null -> "${speedState.pingMs} ms"
+        else -> null
+    }
+    val pages by remember(tabCount, bookmarkCount, passwordCount, activeDownloadCount, enabledExtensionCount, vpnBadge, speedBadge) {
         derivedStateOf {
             listOf(
                 DrawerPageEntry("Start Page", "velto://start", Icons.Filled.Home),
                 DrawerPageEntry("Velto VPN & IP", "velto://vpn", Icons.Filled.VpnLock, vpnBadge),
-                DrawerPageEntry("Network Speed Test", "velto://speedtest", Icons.Filled.Speed),
+                DrawerPageEntry("Network Speed Test", "velto://speedtest", Icons.Filled.Speed, speedBadge),
                 DrawerPageEntry("Tabs Switcher", "velto://tabs", Icons.Filled.Tab, "$tabCount"),
                 DrawerPageEntry("Incognito Mode", "velto://incognito", Icons.Outlined.VisibilityOff),
                 DrawerPageEntry("Bookmarks", "velto://bookmarks", Icons.Filled.Bookmark, "$bookmarkCount"),

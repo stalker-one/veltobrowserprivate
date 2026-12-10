@@ -18,6 +18,7 @@ public sealed class BrowserSettingsData
 {
     public bool DarkMode { get; set; } = true;
     public string ThemeId { get; set; } = "aurora";
+    public string UiLayoutId { get; set; } = "glass"; // glass, zen, cockpit, classic
     public string CustomWallpaperFile { get; set; } = "";
     public int WallpaperBlurPx { get; set; } = 0;
     public int WallpaperDimPercent { get; set; } = 32;

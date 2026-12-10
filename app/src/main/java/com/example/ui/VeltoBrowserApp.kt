@@ -9,14 +9,39 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import com.example.NotificationNavigationRequest
-import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.VpnLock
 import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -32,8 +57,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -56,6 +89,7 @@ import com.example.ui.components.ClearBrowsingDataDialog
 import com.example.ui.components.DesktopBrowserShell
 import com.example.ui.components.QrScannerDialog
 import com.example.ui.components.VeltoAiSheet
+import com.example.ui.components.VeltoCompassLogo
 import com.example.ui.components.VeltoSidebarDrawerContent
 import com.example.ui.components.VeltoToastBanner
 import com.example.ui.components.VeltoUpdateModalDialog
@@ -90,6 +124,204 @@ fun VeltoBrowserApp(
     notificationNavigationRequest: NotificationNavigationRequest? = null,
     onConsumeNotificationNavigation: () -> Unit = {}
 ) {
+    var chromeHydrated by rememberSaveable { mutableStateOf(false) }
+    var pendingSearchQuery by remember { mutableStateOf<String?>(null) }
+    var pendingInitialRoute by remember { mutableStateOf<String?>(null) }
+
+    // Yield immediately after the first lightweight frame so the home UI paints without blocking
+    LaunchedEffect(Unit) {
+        if (!chromeHydrated) {
+            withFrameNanos { }
+            chromeHydrated = true
+        }
+    }
+
+    if (!chromeHydrated) {
+        MinimalInitialHomeLayout(
+            onSubmitSearch = { q -> pendingSearchQuery = q },
+            onQuickNavigate = { url -> pendingInitialRoute = url }
+        )
+        return
+    }
+
+    HydratedVeltoBrowserHost(
+        appCheckDebugToken = appCheckDebugToken,
+        notificationNavigationRequest = notificationNavigationRequest,
+        onConsumeNotificationNavigation = onConsumeNotificationNavigation,
+        pendingSearchQuery = pendingSearchQuery,
+        pendingInitialRoute = pendingInitialRoute,
+        onConsumePendingLaunchActions = {
+            pendingSearchQuery = null
+            pendingInitialRoute = null
+        }
+    )
+}
+
+@Composable
+private fun MinimalInitialHomeLayout(
+    onSubmitSearch: (String) -> Unit,
+    onQuickNavigate: (String) -> Unit
+) {
+    var draftQuery by remember { mutableStateOf("") }
+    VeltoBrowserTheme(darkTheme = false, isIncognito = false) {
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = MaterialTheme.colorScheme.background,
+            contentColor = MaterialTheme.colorScheme.onBackground
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Menu,
+                        contentDescription = "Menu",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(8.dp)
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(24.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(40.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 14.dp)
+                        ) {
+                            VeltoCompassLogo(size = 18.dp)
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "velto://start",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.weight(0.28f))
+
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.widthIn(max = 560.dp)
+                ) {
+                    VeltoCompassLogo(size = 54.dp)
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = "Velto-Browser",
+                        style = TextStyle(
+                            brush = Brush.linearGradient(
+                                listOf(
+                                    MaterialTheme.colorScheme.primary,
+                                    MaterialTheme.colorScheme.secondary
+                                )
+                            ),
+                            fontSize = 28.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                    )
+                    Spacer(Modifier.height(18.dp))
+
+                    OutlinedTextField(
+                        value = draftQuery,
+                        onValueChange = { draftQuery = it },
+                        placeholder = { Text("Search Google or enter URL…") },
+                        leadingIcon = {
+                            Icon(Icons.Filled.Search, contentDescription = null)
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(28.dp),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                        keyboardActions = KeyboardActions(onGo = {
+                            if (draftQuery.isNotBlank()) onSubmitSearch(draftQuery)
+                        }),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("minimal_boot_search_input")
+                    )
+
+                    Spacer(Modifier.height(16.dp))
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        MinimalQuickChip(Icons.Filled.Speed, "Speed Test", Modifier.weight(1f)) {
+                            onQuickNavigate("velto://speedtest")
+                        }
+                        MinimalQuickChip(Icons.Filled.VpnLock, "VPN", Modifier.weight(1f)) {
+                            onQuickNavigate("velto://vpn")
+                        }
+                        MinimalQuickChip(Icons.Filled.Key, "Vault", Modifier.weight(1f)) {
+                            onQuickNavigate("velto://passwords")
+                        }
+                        MinimalQuickChip(Icons.Filled.Bookmark, "Saved", Modifier.weight(1f)) {
+                            onQuickNavigate("velto://bookmarks")
+                        }
+                    }
+                }
+
+                Spacer(Modifier.weight(0.72f))
+            }
+        }
+    }
+}
+
+@Composable
+private fun MinimalQuickChip(
+    icon: ImageVector,
+    label: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.padding(vertical = 10.dp, horizontal = 6.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp)
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun HydratedVeltoBrowserHost(
+    appCheckDebugToken: String?,
+    notificationNavigationRequest: NotificationNavigationRequest?,
+    onConsumeNotificationNavigation: () -> Unit,
+    pendingSearchQuery: String?,
+    pendingInitialRoute: String?,
+    onConsumePendingLaunchActions: () -> Unit
+) {
     val context = LocalContext.current
     val engineState = rememberBrowserEngineState()
     val viewModel: BrowserViewModel = viewModel(
@@ -100,14 +332,32 @@ fun VeltoBrowserApp(
         }
     )
 
-    // Render Frame 1 (StartPageScreen) immediately using cached session & settings;
-    // warm WebView independently and resolve Firebase/Google auth without flashing Local Mode.
-    LaunchedEffect(Unit) {
-        withFrameNanos { }
+    // Execute any queued Frame-1 user action as soon as engine & caches attach
+    LaunchedEffect(pendingSearchQuery, pendingInitialRoute) {
+        val q = pendingSearchQuery
+        val r = pendingInitialRoute
+        if (q != null) {
+            engineState.navigateToInput(
+                rawInput = q,
+                searchEngine = viewModel.uiState.value.settings.searchEngine,
+                httpsOnlyEnabled = viewModel.uiState.value.settings.httpsOnlyEnabled,
+                stripTrackingParams = viewModel.uiState.value.utmStripperEnabled,
+                onRecordHistory = viewModel::recordHistory
+            )
+            onConsumePendingLaunchActions()
+        } else if (r != null) {
+            engineState.navigateToUrl(
+                url = r,
+                httpsOnlyEnabled = viewModel.uiState.value.settings.httpsOnlyEnabled
+            )
+            onConsumePendingLaunchActions()
+        }
+    }
 
+    // Lazily hydrate local storage caches, WebView engine, and Firebase Auth/Firestore off the UI frame
+    LaunchedEffect(Unit) {
         viewModel.loadLocalCachesAsync()
 
-        // Warm Chromium UA independently so it never delays Firebase Auth or Firestore sync
         launch(Dispatchers.IO) {
             WebViewPool.warmUp(context)
         }
@@ -128,7 +378,6 @@ fun VeltoBrowserApp(
 
             if (!silentSignInSettled) {
                 if (cachedSignedIn) {
-                    // Hold optimistic signed-in UI until silent sign-in resolves (prevents 2-3s guest flash)
                     withTimeoutOrNull(3_000L) {
                         attemptAutoSignIn(context)
                     }

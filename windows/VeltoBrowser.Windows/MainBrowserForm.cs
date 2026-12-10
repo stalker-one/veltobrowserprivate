@@ -4,6 +4,7 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -52,10 +53,30 @@ public sealed class MainBrowserForm : Form
 
     private sealed class BufferedContainerPanel : Panel
     {
+        public bool TopResizePassThrough { get; set; }
+
         public BufferedContainerPanel()
         {
             DoubleBuffered = true;
             SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.ResizeRedraw, true);
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            const int HTTRANSPARENT = -1;
+            if (TopResizePassThrough && m.Msg == WM_NCHITTEST && FindForm() is { WindowState: FormWindowState.Normal })
+            {
+                int sx = (short)(m.LParam.ToInt64() & 0xFFFF);
+                int sy = (short)((m.LParam.ToInt64() >> 16) & 0xFFFF);
+                var pt = PointToClient(new Point(sx, sy));
+                int topEdge = (int)Math.Round(5f * Math.Max(1f, DeviceDpi / 96f));
+                if (pt.Y >= 0 && pt.Y < topEdge)
+                {
+                    m.Result = (IntPtr)HTTRANSPARENT;
+                    return;
+                }
+            }
+            base.WndProc(ref m);
         }
     }
 
@@ -91,44 +112,49 @@ public sealed class MainBrowserForm : Form
     private UpdateDownloadSnapshot _updateDownload = new("Idle", 0, 0, 0, null, null);
     private CancellationTokenSource? _updateDownloadCts;
 
-    // Top chrome controls
-    private readonly BufferedContainerPanel _tabStripRow = new() { Dock = DockStyle.Top, Height = 44 };
+    // Top chrome controls (Single Chrome/Firefox integrated tab + window caption bar)
+    private readonly BufferedContainerPanel _tabStripRow = new() { Dock = DockStyle.Top, Height = 40, TopResizePassThrough = true };
     private readonly VeltoChromeTabStrip _tabStrip = new() { Dock = DockStyle.Fill };
-    private readonly FlowLayoutPanel _tabRightActions = new() { Dock = DockStyle.Right, Width = 146, Padding = new Padding(4, 7, 10, 4), WrapContents = false };
-    private readonly VeltoIconButton _incognitoQuickBtn = new() { IconKind = VeltoIconKind.Incognito, Size = new Size(32, 30), IconSize = 16 };
-    private readonly VeltoIconButton _uiLayoutQuickBtn = new() { IconKind = VeltoIconKind.LayoutGrid, Size = new Size(32, 30), IconSize = 16 };
-    private readonly VeltoIconButton _paletteQuickBtn = new() { IconKind = VeltoIconKind.Palette, Size = new Size(32, 30), IconSize = 16 };
-    private readonly VeltoIconButton _themeQuickBtn = new() { IconKind = VeltoIconKind.Moon, Size = new Size(32, 30), IconSize = 16 };
+    private readonly BufferedContainerPanel _tabRightActions = new() { Dock = DockStyle.Right, Width = 282, TopResizePassThrough = true };
+    private readonly VeltoIconButton _incognitoQuickBtn = new() { IconKind = VeltoIconKind.Incognito, Size = new Size(30, 28), IconSize = 15 };
+    private readonly VeltoIconButton _uiLayoutQuickBtn = new() { IconKind = VeltoIconKind.LayoutGrid, Size = new Size(30, 28), IconSize = 15 };
+    private readonly VeltoIconButton _paletteQuickBtn = new() { IconKind = VeltoIconKind.Palette, Size = new Size(30, 28), IconSize = 15 };
+    private readonly VeltoIconButton _themeQuickBtn = new() { IconKind = VeltoIconKind.Moon, Size = new Size(30, 28), IconSize = 15 };
+    private readonly VeltoIconButton _winMinBtn = new() { IconKind = VeltoIconKind.WindowMinimize, Size = new Size(44, 40), IconSize = 11, SharpCorners = true };
+    private readonly VeltoIconButton _winMaxBtn = new() { IconKind = VeltoIconKind.WindowMaximize, Size = new Size(44, 40), IconSize = 11, SharpCorners = true };
+    private readonly VeltoIconButton _winCloseBtn = new() { IconKind = VeltoIconKind.Close, Size = new Size(46, 40), IconSize = 11, SharpCorners = true };
+    private bool _layingOutToolbar;
+    private bool _layingOutOmnibox;
 
     private readonly System.Windows.Forms.Timer _telemetryTimer = new() { Interval = 2500 };
 
-    // 58px outer height - 18px vertical padding = 40px crisp centered URL box track
-    private readonly BufferedContainerPanel _toolbarRow = new() { Dock = DockStyle.Top, Height = 58, Padding = new Padding(12, 9, 12, 9) };
+    // 48px Chrome/Firefox-style toolbar row with crisp 36px centered URL box
+    private readonly BufferedContainerPanel _toolbarRow = new() { Dock = DockStyle.Top, Height = 48, Padding = Padding.Empty };
     private readonly VeltoLoadingBar _loadingBar = new();
-    private readonly BufferedContainerPanel _omniboxPill = new() { Dock = DockStyle.Fill, Margin = new Padding(10, 0, 10, 0), Padding = new Padding(7, 4, 7, 4) };
+    private readonly BufferedContainerPanel _omniboxPill = new() { Size = new Size(360, 36), Margin = Padding.Empty, Padding = Padding.Empty };
     private readonly TextBox _omnibox = new()
     {
         BorderStyle = BorderStyle.None,
-        Font = new Font("Segoe UI", 10.25f),
+        Font = new Font("Segoe UI", 10f),
         PlaceholderText = "Search Google or type a website address..."
     };
 
-    private readonly VeltoIconButton _backBtn = new() { IconKind = VeltoIconKind.Back, Size = new Size(34, 34), IconSize = 16, Margin = new Padding(2, 3, 2, 3) };
-    private readonly VeltoIconButton _fwdBtn = new() { IconKind = VeltoIconKind.Forward, Size = new Size(34, 34), IconSize = 16, Margin = new Padding(2, 3, 2, 3) };
-    private readonly VeltoIconButton _reloadBtn = new() { IconKind = VeltoIconKind.Reload, Size = new Size(34, 34), IconSize = 16, Margin = new Padding(2, 3, 2, 3) };
-    private readonly VeltoIconButton _homeBtn = new() { IconKind = VeltoIconKind.Home, Size = new Size(34, 34), IconSize = 16, Margin = new Padding(2, 3, 2, 3) };
-    private readonly VeltoIconButton _securityBtn = new() { IconKind = VeltoIconKind.Lock, PillText = "Velto", Size = new Size(68, 28), IconSize = 14, Margin = new Padding(2, 2, 6, 2) };
-    private readonly VeltoIconButton _clearUrlBtn = new() { IconKind = VeltoIconKind.Close, Size = new Size(26, 26), IconSize = 11, Visible = false, Margin = new Padding(2, 3, 2, 3) };
-    private readonly VeltoIconButton _goUrlBtn = new() { IconKind = VeltoIconKind.ArrowGo, Size = new Size(30, 26), IconSize = 13, Visible = false, Margin = new Padding(2, 3, 2, 3) };
-    private readonly VeltoIconButton _autofillBtn = new() { IconKind = VeltoIconKind.Key, PillText = "Fill", Size = new Size(62, 26), IconSize = 13, Visible = false, Margin = new Padding(3, 3, 3, 3) };
-    private readonly VeltoIconButton _bookmarkBtn = new() { IconKind = VeltoIconKind.Star, Size = new Size(28, 28), IconSize = 15, Margin = new Padding(2, 2, 2, 2) };
+    private readonly VeltoIconButton _backBtn = new() { IconKind = VeltoIconKind.Back, Size = new Size(32, 32), IconSize = 15 };
+    private readonly VeltoIconButton _fwdBtn = new() { IconKind = VeltoIconKind.Forward, Size = new Size(32, 32), IconSize = 15 };
+    private readonly VeltoIconButton _reloadBtn = new() { IconKind = VeltoIconKind.Reload, Size = new Size(32, 32), IconSize = 15 };
+    private readonly VeltoIconButton _homeBtn = new() { IconKind = VeltoIconKind.Home, Size = new Size(32, 32), IconSize = 15 };
+    private readonly VeltoIconButton _securityBtn = new() { IconKind = VeltoIconKind.Lock, PillText = "Velto", Size = new Size(72, 26), IconSize = 13 };
+    private readonly VeltoIconButton _clearUrlBtn = new() { IconKind = VeltoIconKind.Close, Size = new Size(24, 24), IconSize = 11, Visible = false };
+    private readonly VeltoIconButton _goUrlBtn = new() { IconKind = VeltoIconKind.ArrowGo, Size = new Size(28, 26), IconSize = 13, Visible = false };
+    private readonly VeltoIconButton _autofillBtn = new() { IconKind = VeltoIconKind.Key, PillText = "Fill", Size = new Size(60, 26), IconSize = 13, Visible = false };
+    private readonly VeltoIconButton _bookmarkBtn = new() { IconKind = VeltoIconKind.Star, Size = new Size(26, 26), IconSize = 15 };
 
-    private readonly VeltoIconButton _shieldBtn = new() { IconKind = VeltoIconKind.Shield, PillText = "0", Size = new Size(54, 32), IconSize = 14, Margin = new Padding(2, 4, 4, 4) };
-    private readonly VeltoIconButton _passwordsBtn = new() { IconKind = VeltoIconKind.Key, Size = new Size(34, 34), IconSize = 16, Margin = new Padding(2, 3, 2, 3) };
-    private readonly VeltoIconButton _downloadsBtn = new() { IconKind = VeltoIconKind.Download, Size = new Size(34, 34), IconSize = 16, Margin = new Padding(2, 3, 2, 3) };
-    private readonly VeltoIconButton _extBtn = new() { IconKind = VeltoIconKind.Extension, Size = new Size(34, 34), IconSize = 16, Margin = new Padding(2, 3, 2, 3) };
-    private readonly VeltoIconButton _speedTestBtn = new() { IconKind = VeltoIconKind.SpeedTest, Size = new Size(34, 34), IconSize = 16, Margin = new Padding(2, 3, 2, 3) };
-    private readonly VeltoIconButton _menuBtn = new() { IconKind = VeltoIconKind.MoreDots, Size = new Size(34, 34), IconSize = 16, Margin = new Padding(2, 3, 2, 3) };
+    private readonly VeltoIconButton _shieldBtn = new() { IconKind = VeltoIconKind.Shield, PillText = "0", Size = new Size(54, 30), IconSize = 14 };
+    private readonly VeltoIconButton _passwordsBtn = new() { IconKind = VeltoIconKind.Key, Size = new Size(32, 32), IconSize = 15 };
+    private readonly VeltoIconButton _downloadsBtn = new() { IconKind = VeltoIconKind.Download, Size = new Size(32, 32), IconSize = 15 };
+    private readonly VeltoIconButton _extBtn = new() { IconKind = VeltoIconKind.Extension, Size = new Size(32, 32), IconSize = 15 };
+    private readonly VeltoIconButton _speedTestBtn = new() { IconKind = VeltoIconKind.SpeedTest, Size = new Size(32, 32), IconSize = 15 };
+    private readonly VeltoIconButton _menuBtn = new() { IconKind = VeltoIconKind.MoreDots, Size = new Size(32, 32), IconSize = 15 };
 
     private readonly FlowLayoutPanel _bookmarksBar = new() { Dock = DockStyle.Top, Height = 34, Padding = new Padding(14, 4, 14, 4), AutoScroll = false, WrapContents = false };
     private readonly BufferedContainerPanel _findBar = new() { Dock = DockStyle.Top, Height = 40, Visible = false, Padding = new Padding(12, 5, 12, 5) };
@@ -141,6 +167,144 @@ public sealed class MainBrowserForm : Form
     private readonly Button _savePwYesBtn = new() { Text = "Save Password", AutoSize = true, Tag = "primary" };
     private readonly Button _savePwNoBtn = new() { Text = "Not Now", AutoSize = true };
     private (string Url, string Domain, string User, string Pass)? _pendingPassword;
+
+    private const int WM_NCCALCSIZE = 0x0083;
+    private const int WM_NCHITTEST = 0x0084;
+    private const int WM_NCLBUTTONDOWN = 0x00A1;
+    private const int HTCAPTION = 2;
+    private const int HTTOP = 12;
+    private const int HTTOPLEFT = 13;
+    private const int HTTOPRIGHT = 14;
+    private const int SM_CXSIZEFRAME = 32;
+    private const int SM_CYSIZEFRAME = 33;
+    private const int SM_CXPADDEDBORDER = 92;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RECT
+    {
+        public int Left, Top, Right, Bottom;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NCCALCSIZE_PARAMS
+    {
+        public RECT rgrc0;
+        public RECT rgrc1;
+        public RECT rgrc2;
+        public IntPtr lppos;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool ReleaseCapture();
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr SendMessage(IntPtr hWnd, int msg, int wParam, int lParam);
+
+    [DllImport("user32.dll")]
+    private static extern int GetSystemMetrics(int nIndex);
+
+    [DllImport("user32.dll")]
+    private static extern int GetSystemMetricsForDpi(int nIndex, uint dpi);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetDpiForWindow(IntPtr hwnd);
+
+    private (int BorderX, int BorderY) GetFrameMetrics()
+    {
+        try
+        {
+            if (IsHandleCreated)
+            {
+                uint dpi = GetDpiForWindow(Handle);
+                if (dpi > 0)
+                {
+                    int bx = GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+                    int by = GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+                    return (bx, by);
+                }
+            }
+        }
+        catch
+        {
+            // Fallback to standard metrics on older builds
+        }
+        return (
+            GetSystemMetrics(SM_CXSIZEFRAME) + GetSystemMetrics(SM_CXPADDEDBORDER),
+            GetSystemMetrics(SM_CYSIZEFRAME) + GetSystemMetrics(SM_CXPADDEDBORDER));
+    }
+
+    private float DpiScale => Math.Max(1f, Math.Max(96, DeviceDpi) / 96f);
+    private int Dpi(int px) => (int)Math.Round(px * DpiScale);
+
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == WM_NCCALCSIZE && m.WParam != IntPtr.Zero)
+        {
+            var nccsp = Marshal.PtrToStructure<NCCALCSIZE_PARAMS>(m.LParam);
+            var (bx, by) = GetFrameMetrics();
+            if (WindowState == FormWindowState.Maximized)
+            {
+                nccsp.rgrc0.Left += bx;
+                nccsp.rgrc0.Top += by;
+                nccsp.rgrc0.Right -= bx;
+                nccsp.rgrc0.Bottom -= by;
+            }
+            else
+            {
+                nccsp.rgrc0.Left += bx;
+                nccsp.rgrc0.Right -= bx;
+                nccsp.rgrc0.Bottom -= by;
+            }
+            Marshal.StructureToPtr(nccsp, m.LParam, false);
+            m.Result = IntPtr.Zero;
+            return;
+        }
+
+        if (m.Msg == WM_NCHITTEST)
+        {
+            base.WndProc(ref m);
+            if ((int)m.Result == 1 && WindowState == FormWindowState.Normal)
+            {
+                int sx = (short)(m.LParam.ToInt64() & 0xFFFF);
+                int sy = (short)((m.LParam.ToInt64() >> 16) & 0xFFFF);
+                var pt = PointToClient(new Point(sx, sy));
+                int topEdge = Dpi(5);
+                int cornerEdge = Dpi(10);
+                if (pt.Y >= 0 && pt.Y < topEdge)
+                {
+                    if (pt.X < cornerEdge) m.Result = (IntPtr)HTTOPLEFT;
+                    else if (pt.X >= ClientSize.Width - cornerEdge) m.Result = (IntPtr)HTTOPRIGHT;
+                    else m.Result = (IntPtr)HTTOP;
+                }
+            }
+            return;
+        }
+
+        base.WndProc(ref m);
+    }
+
+    private void BeginCaptionDrag()
+    {
+        if (!IsHandleCreated) return;
+        ReleaseCapture();
+        SendMessage(Handle, WM_NCLBUTTONDOWN, HTCAPTION, 0);
+    }
+
+    private void ToggleMaximizeWindow()
+    {
+        WindowState = WindowState == FormWindowState.Maximized
+            ? FormWindowState.Normal
+            : FormWindowState.Maximized;
+        UpdateWindowControlIcons();
+    }
+
+    private void UpdateWindowControlIcons()
+    {
+        _winMaxBtn.IconKind = WindowState == FormWindowState.Maximized
+            ? VeltoIconKind.WindowRestore
+            : VeltoIconKind.WindowMaximize;
+        _winMaxBtn.Invalidate();
+    }
 
     public MainBrowserForm(string? initialUrl = null, bool isIncognitoWindow = false)
     {
@@ -157,6 +321,7 @@ public sealed class MainBrowserForm : Form
         _envPrewarmTask = EnsureEnvironmentCoreAsync();
 
         AutoScaleMode = AutoScaleMode.Dpi;
+        FormBorderStyle = FormBorderStyle.Sizable;
         DoubleBuffered = true;
         Font = new Font("Segoe UI", 9.5f);
         Text = isIncognitoWindow ? "Velto-Browser (Incognito)" : "Velto-Browser";
@@ -174,7 +339,12 @@ public sealed class MainBrowserForm : Form
         _telemetryTimer.Tick += async (_, _) => await PushTelemetryToStartTabsAsync();
         _telemetryTimer.Start();
 
-        Resize += (_, _) => UpdateResponsiveToolbarVisibility();
+        Resize += (_, _) =>
+        {
+            UpdateResponsiveToolbarVisibility();
+            UpdateWindowControlIcons();
+            LayoutToolbar();
+        };
         KeyDown += OnFormKeyDown;
         FormClosed += (_, _) =>
         {
@@ -185,9 +355,18 @@ public sealed class MainBrowserForm : Form
             _warmSpareWebView?.Dispose();
             _warmSpareWebView = null;
         };
+        DpiChanged += (_, _) =>
+        {
+            ApplyUiLayoutChrome();
+            ApplyThemePalette();
+            RebuildBookmarksBar();
+            UpdateResponsiveToolbarVisibility();
+        };
         Shown += async (_, _) =>
         {
             VeltoThemePalette.ApplyWindowTitleBarTheme(this, _palette.IsDark);
+            UpdateWindowControlIcons();
+            ApplyUiLayoutChrome();
             UpdateResponsiveToolbarVisibility();
             string startUrl = initialUrl ?? (IsIncognitoWindow ? "velto://incognito" : "velto://start");
             await CreateTabAsync(startUrl, incognito: IsIncognitoWindow);
@@ -196,13 +375,186 @@ public sealed class MainBrowserForm : Form
         };
     }
 
+    private void LayoutTabRightActions()
+    {
+        if (_tabRightActions.IsDisposed) return;
+
+        int closeW = Dpi(46);
+        int capW = Dpi(44);
+        int sepGap = Dpi(10);
+        int qStep = Dpi(32);
+        int qW = Dpi(30);
+        int qH = Dpi(28);
+        int desiredWidth = closeW + (capW * 2) + sepGap + (qStep * 4) + Dpi(4);
+        if (_tabRightActions.Width != desiredWidth)
+        {
+            _tabRightActions.Width = desiredWidth;
+        }
+
+        int w = _tabRightActions.ClientSize.Width;
+        int h = _tabRightActions.ClientSize.Height;
+        if (w <= 0 || h <= 0) return;
+
+        int rx = w;
+        int minCapH = Dpi(28);
+        foreach (var winBtn in new[] { _winCloseBtn, _winMaxBtn, _winMinBtn })
+        {
+            int bw = winBtn == _winCloseBtn ? closeW : capW;
+            rx -= bw;
+            winBtn.SetBounds(rx, 0, bw, Math.Max(minCapH, h - 1));
+        }
+
+        rx -= sepGap;
+        int btnY = Math.Max(Dpi(4), (h - qH) / 2);
+        foreach (var qBtn in new[] { _themeQuickBtn, _paletteQuickBtn, _uiLayoutQuickBtn, _incognitoQuickBtn })
+        {
+            rx -= qStep;
+            qBtn.SetBounds(rx, btnY, qW, qH);
+        }
+    }
+
+    private void LayoutToolbar()
+    {
+        if (_toolbarRow.IsDisposed || _layingOutToolbar) return;
+        int w = _toolbarRow.ClientSize.Width;
+        int h = _toolbarRow.ClientSize.Height;
+        if (w <= 0 || h <= 0) return;
+
+        _layingOutToolbar = true;
+        try
+        {
+            int marginX = Dpi(10);
+            int btnSize = Dpi(32);
+            int navStep = Dpi(34);
+            int rightGap = Dpi(2);
+            int shieldH = Dpi(30);
+            int shieldGap = Dpi(4);
+            int pillGap = Dpi(6);
+
+            int lx = marginX;
+            int navY = Math.Max(Dpi(2), (h - btnSize) / 2);
+            foreach (var navBtn in new[] { _backBtn, _fwdBtn, _reloadBtn, _homeBtn })
+            {
+                navBtn.SetBounds(lx, navY, btnSize, btnSize);
+                lx += navStep;
+            }
+
+            int rx = w - marginX;
+            var rightBtns = new[] { _menuBtn, _speedTestBtn, _extBtn, _downloadsBtn, _passwordsBtn, _shieldBtn };
+            foreach (var rBtn in rightBtns)
+            {
+                if (!rBtn.Visible) continue;
+                if (rBtn == _shieldBtn)
+                {
+                    int sw = rBtn.AutoMeasurePillWidth(52);
+                    rx -= sw;
+                    rBtn.SetBounds(rx, Math.Max(Dpi(2), (h - shieldH) / 2), sw, shieldH);
+                    rx -= shieldGap;
+                }
+                else
+                {
+                    rx -= btnSize;
+                    rBtn.SetBounds(rx, navY, btnSize, btnSize);
+                    rx -= rightGap;
+                }
+            }
+
+            int pillX = lx + pillGap;
+            int pillH = Math.Clamp(h - Dpi(12), Dpi(32), Dpi(38));
+            int pillY = Math.Max(Dpi(3), (h - pillH) / 2);
+            int pillW = Math.Max(Dpi(140), rx - pillX - pillGap);
+            _omniboxPill.SetBounds(pillX, pillY, pillW, pillH);
+            LayoutOmnibox();
+        }
+        finally
+        {
+            _layingOutToolbar = false;
+        }
+    }
+
+    private void LayoutOmnibox()
+    {
+        if (_omniboxPill.IsDisposed || _omnibox.IsDisposed || _layingOutOmnibox) return;
+        int w = _omniboxPill.ClientSize.Width;
+        int h = _omniboxPill.ClientSize.Height;
+        if (w <= 0 || h <= 0) return;
+
+        _layingOutOmnibox = true;
+        try
+        {
+            int secW = _securityBtn.AutoMeasurePillWidth(56);
+            int secH = Math.Clamp(h - Dpi(8), Dpi(22), Dpi(28));
+            _securityBtn.SetBounds(Dpi(5), (h - secH) / 2, secW, secH);
+
+            int rx = w - Dpi(6);
+            int bmSize = Dpi(26);
+            _bookmarkBtn.SetBounds(rx - bmSize, (h - bmSize) / 2, bmSize, bmSize);
+            rx -= bmSize + Dpi(2);
+
+            if (_autofillBtn.Visible)
+            {
+                int aw = _autofillBtn.AutoMeasurePillWidth(54);
+                rx -= aw;
+                _autofillBtn.SetBounds(rx, (h - secH) / 2, aw, secH);
+                rx -= Dpi(4);
+            }
+            if (_goUrlBtn.Visible)
+            {
+                int goW = Dpi(28);
+                rx -= goW;
+                _goUrlBtn.SetBounds(rx, (h - secH) / 2, goW, secH);
+                rx -= Dpi(3);
+            }
+            if (_clearUrlBtn.Visible)
+            {
+                int clrSize = Dpi(24);
+                rx -= clrSize;
+                _clearUrlBtn.SetBounds(rx, (h - clrSize) / 2, clrSize, clrSize);
+                rx -= Dpi(3);
+            }
+
+            int tbH = Math.Clamp(_omnibox.PreferredHeight, Dpi(18), Math.Max(Dpi(18), h - Dpi(6)));
+            int tbY = Math.Max(Dpi(2), (h - tbH) / 2);
+            int tbX = _securityBtn.Right + Dpi(8);
+            int tbW = Math.Max(Dpi(40), rx - tbX - Dpi(4));
+            _omnibox.SetBounds(tbX, tbY, tbW, tbH);
+        }
+        finally
+        {
+            _layingOutOmnibox = false;
+        }
+    }
+
     private void BuildUiLayout()
     {
-        // 1. Tab Strip Row
-        _tabRightActions.Controls.Add(_incognitoQuickBtn);
-        _tabRightActions.Controls.Add(_uiLayoutQuickBtn);
-        _tabRightActions.Controls.Add(_paletteQuickBtn);
-        _tabRightActions.Controls.Add(_themeQuickBtn);
+        // 1. Unified Chrome/Firefox Top Tab + Window Caption Strip
+        _tabRightActions.Controls.AddRange(new Control[]
+        {
+            _incognitoQuickBtn, _uiLayoutQuickBtn, _paletteQuickBtn, _themeQuickBtn,
+            _winMinBtn, _winMaxBtn, _winCloseBtn
+        });
+        _tabRightActions.Layout += (_, _) => LayoutTabRightActions();
+        _tabRightActions.Resize += (_, _) => { LayoutTabRightActions(); _tabRightActions.Invalidate(); };
+        _tabRightActions.Paint += (_, e) =>
+        {
+            using var bottomPen = new Pen(_palette.Border, 1f);
+            e.Graphics.DrawLine(bottomPen, 0, _tabRightActions.Height - 1, _tabRightActions.Width, _tabRightActions.Height - 1);
+            int sepX = _winMinBtn.Left - Dpi(5);
+            if (sepX > Dpi(8))
+            {
+                using var sepPen = new Pen(Color.FromArgb(110, _palette.Border), 1f);
+                e.Graphics.DrawLine(sepPen, sepX, Dpi(9), sepX, Math.Max(Dpi(12), _tabRightActions.Height - Dpi(10)));
+            }
+        };
+        _tabRightActions.MouseDown += (_, e) =>
+        {
+            if (e.Button == MouseButtons.Left)
+            {
+                if (e.Clicks >= 2) ToggleMaximizeWindow();
+                else BeginCaptionDrag();
+            }
+        };
+
         _tabStripRow.Controls.Add(_tabStrip);
         _tabStripRow.Controls.Add(_tabRightActions);
 
@@ -210,6 +562,9 @@ public sealed class MainBrowserForm : Form
         _toolTip.SetToolTip(_uiLayoutQuickBtn, "Switch Desktop UI Style (Glass, Zen, Cockpit, Classic)");
         _toolTip.SetToolTip(_paletteQuickBtn, "Theme Studio & Upload PC Wallpaper");
         _toolTip.SetToolTip(_themeQuickBtn, "Toggle Light / Dark Theme");
+        _toolTip.SetToolTip(_winMinBtn, "Minimize");
+        _toolTip.SetToolTip(_winMaxBtn, "Maximize / Restore");
+        _toolTip.SetToolTip(_winCloseBtn, "Close");
         _toolTip.SetToolTip(_backBtn, "Back");
         _toolTip.SetToolTip(_fwdBtn, "Forward");
         _toolTip.SetToolTip(_reloadBtn, "Reload (F5)");
@@ -226,63 +581,31 @@ public sealed class MainBrowserForm : Form
         _toolTip.SetToolTip(_speedTestBtn, "Network Speed Test");
         _toolTip.SetToolTip(_menuBtn, "Customize and Control Velto-Browser");
 
-        // 2. Properly Redesigned Omnibox URL Box (DPI-centered TextBox + Security Chip + Clear/Go + Bookmark)
-        var omniboxLayout = new TableLayoutPanel
+        // 2. Properly Redesigned Omnibox URL Box (DPI-proof explicit positioning, zero clipping)
+        _omniboxPill.Controls.AddRange(new Control[]
         {
-            Dock = DockStyle.Fill,
-            ColumnCount = 6,
-            RowCount = 1,
-            Margin = Padding.Empty,
-            Padding = Padding.Empty,
-            BackColor = Color.Transparent
-        };
-        omniboxLayout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        omniboxLayout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
-        omniboxLayout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        omniboxLayout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        omniboxLayout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        omniboxLayout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-
-        var textHost = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty, Padding = Padding.Empty, BackColor = Color.Transparent };
-        textHost.Controls.Add(_omnibox);
-        void CenterOmniboxText()
-        {
-            if (textHost.IsDisposed || _omnibox.IsDisposed) return;
-            int h = Math.Max(18, _omnibox.PreferredHeight);
-            int y = Math.Max(0, (textHost.ClientSize.Height - h) / 2);
-            int w = Math.Max(40, textHost.ClientSize.Width - 10);
-            _omnibox.SetBounds(4, y, w, h);
-        }
-        textHost.Layout += (_, _) => CenterOmniboxText();
-        textHost.Resize += (_, _) => CenterOmniboxText();
-
-        omniboxLayout.Controls.Add(_securityBtn, 0, 0);
-        omniboxLayout.Controls.Add(textHost, 1, 0);
-        omniboxLayout.Controls.Add(_clearUrlBtn, 2, 0);
-        omniboxLayout.Controls.Add(_goUrlBtn, 3, 0);
-        omniboxLayout.Controls.Add(_autofillBtn, 4, 0);
-        omniboxLayout.Controls.Add(_bookmarkBtn, 5, 0);
-        _omniboxPill.Controls.Add(omniboxLayout);
-
-        _omniboxPill.Resize += (_, _) => { _omniboxPill.Invalidate(); CenterOmniboxText(); };
+            _securityBtn, _omnibox, _clearUrlBtn, _goUrlBtn, _autofillBtn, _bookmarkBtn
+        });
+        _omniboxPill.Layout += (_, _) => LayoutOmnibox();
+        _omniboxPill.Resize += (_, _) => { _omniboxPill.Invalidate(); LayoutOmnibox(); };
         _omniboxPill.Paint += (_, e) =>
         {
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
             bool focused = _omnibox.Focused;
             string layout = (_settings.UiLayoutId ?? "glass").Trim().ToLowerInvariant();
+            float s = DpiScale;
             var outer = new RectangleF(1f, 1f, _omniboxPill.Width - 2.5f, _omniboxPill.Height - 2.5f);
-            float radius = layout == "cockpit" ? 9f : outer.Height / 2f;
+            float radius = layout == "cockpit" ? 9f * s : outer.Height / 2f;
 
             using var path = VeltoGeometry.RoundedRect(outer, radius);
             using var bgBrush = new SolidBrush(focused ? _palette.OmniboxFocusBg : _palette.OmniboxBg);
             using var borderPen = new Pen(focused ? _palette.Accent : _palette.Border, focused ? 1.65f : 1.0f);
             e.Graphics.FillPath(bgBrush, path);
 
-            // Subtle inner sheen line for sculpted glass depth
-            if (outer.Width > 24f && outer.Height > 10f)
+            if (outer.Width > 24f * s && outer.Height > 10f * s)
             {
                 var sheen = new RectangleF(outer.X + 2f, outer.Y + 1f, outer.Width - 4f, outer.Height - 2f);
-                using var sheenPath = VeltoGeometry.RoundedRect(sheen, Math.Max(4f, radius - 1f));
+                using var sheenPath = VeltoGeometry.RoundedRect(sheen, Math.Max(4f * s, radius - 1f));
                 using var sheenPen = new Pen(Color.FromArgb(_palette.IsDark ? 18 : 110, Color.White), 1f);
                 e.Graphics.DrawPath(sheenPen, sheenPath);
             }
@@ -290,7 +613,7 @@ public sealed class MainBrowserForm : Form
             if (focused)
             {
                 var haloRect = new RectangleF(0.25f, 0.25f, _omniboxPill.Width - 1.0f, _omniboxPill.Height - 1.0f);
-                using var haloPath = VeltoGeometry.RoundedRect(haloRect, layout == "cockpit" ? 10f : haloRect.Height / 2f);
+                using var haloPath = VeltoGeometry.RoundedRect(haloRect, layout == "cockpit" ? 10f * s : haloRect.Height / 2f);
                 using var haloPen = new Pen(Color.FromArgb(52, _palette.Accent), 2.1f);
                 e.Graphics.DrawPath(haloPen, haloPath);
             }
@@ -302,6 +625,7 @@ public sealed class MainBrowserForm : Form
             bool hasText = _omnibox.TextLength > 0;
             _clearUrlBtn.Visible = focused && hasText;
             _goUrlBtn.Visible = focused && hasText;
+            LayoutOmnibox();
         }
         _omnibox.GotFocus += (_, _) =>
         {
@@ -318,40 +642,14 @@ public sealed class MainBrowserForm : Form
         };
         _omnibox.TextChanged += (_, _) => RefreshOmniboxActionButtons();
 
-        // 3. Main Toolbar Row
-        var navRow = new TableLayoutPanel
+        // 3. Main Chrome/Firefox Toolbar Row
+        _toolbarRow.Controls.AddRange(new Control[]
         {
-            Dock = DockStyle.Fill,
-            ColumnCount = 11,
-            RowCount = 1,
-            Margin = Padding.Empty,
-            Padding = Padding.Empty,
-            BackColor = Color.Transparent
-        };
-        navRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        navRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        navRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        navRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        navRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
-        navRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        navRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        navRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        navRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        navRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        navRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-
-        navRow.Controls.Add(_backBtn, 0, 0);
-        navRow.Controls.Add(_fwdBtn, 1, 0);
-        navRow.Controls.Add(_reloadBtn, 2, 0);
-        navRow.Controls.Add(_homeBtn, 3, 0);
-        navRow.Controls.Add(_omniboxPill, 4, 0);
-        navRow.Controls.Add(_shieldBtn, 5, 0);
-        navRow.Controls.Add(_passwordsBtn, 6, 0);
-        navRow.Controls.Add(_downloadsBtn, 7, 0);
-        navRow.Controls.Add(_extBtn, 8, 0);
-        navRow.Controls.Add(_speedTestBtn, 9, 0);
-        navRow.Controls.Add(_menuBtn, 10, 0);
-        _toolbarRow.Controls.Add(navRow);
+            _backBtn, _fwdBtn, _reloadBtn, _homeBtn, _omniboxPill,
+            _shieldBtn, _passwordsBtn, _downloadsBtn, _extBtn, _speedTestBtn, _menuBtn
+        });
+        _toolbarRow.Layout += (_, _) => LayoutToolbar();
+        _toolbarRow.Resize += (_, _) => LayoutToolbar();
 
         // 4. Find Bar
         var findRow = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false };
@@ -403,6 +701,11 @@ public sealed class MainBrowserForm : Form
         _tabStrip.TabSelected += SelectTab;
         _tabStrip.TabCloseRequested += CloseTabById;
         _tabStrip.NewTabRequested += async () => await CreateTabAsync(IsIncognitoWindow ? "velto://incognito" : "velto://start", incognito: IsIncognitoWindow);
+        _tabStrip.CaptionDragRequested += BeginCaptionDrag;
+        _tabStrip.CaptionDoubleClickRequested += ToggleMaximizeWindow;
+        _winMinBtn.Click += (_, _) => WindowState = FormWindowState.Minimized;
+        _winMaxBtn.Click += (_, _) => ToggleMaximizeWindow();
+        _winCloseBtn.Click += (_, _) => Close();
         _incognitoQuickBtn.Click += (_, _) => Program.LaunchWindow("velto://incognito", isIncognito: true);
         _uiLayoutQuickBtn.Click += (_, _) => ShowUiLayoutQuickMenu();
         _paletteQuickBtn.Click += async (_, _) => await OpenThemeStudioAsync();
@@ -487,31 +790,31 @@ public sealed class MainBrowserForm : Form
         switch (layout)
         {
             case "zen":
-                _tabStripRow.Height = 40;
-                _toolbarRow.Height = 54;
-                _toolbarRow.Padding = new Padding(14, 8, 14, 8);
-                _bookmarksBar.Height = 30;
+                _tabStripRow.Height = Dpi(38);
+                _toolbarRow.Height = Dpi(46);
+                _bookmarksBar.Height = Dpi(30);
                 break;
             case "cockpit":
-                _tabStripRow.Height = 42;
-                _toolbarRow.Height = 56;
-                _toolbarRow.Padding = new Padding(10, 8, 10, 8);
-                _bookmarksBar.Height = 32;
+                _tabStripRow.Height = Dpi(40);
+                _toolbarRow.Height = Dpi(48);
+                _bookmarksBar.Height = Dpi(32);
                 break;
             case "classic":
-                _tabStripRow.Height = 41;
-                _toolbarRow.Height = 56;
-                _toolbarRow.Padding = new Padding(10, 9, 10, 9);
-                _bookmarksBar.Height = 33;
+                _tabStripRow.Height = Dpi(39);
+                _toolbarRow.Height = Dpi(47);
+                _bookmarksBar.Height = Dpi(32);
                 break;
             default:
-                _tabStripRow.Height = 44;
-                _toolbarRow.Height = 58;
-                _toolbarRow.Padding = new Padding(12, 9, 12, 9);
-                _bookmarksBar.Height = 34;
+                _tabStripRow.Height = Dpi(40);
+                _toolbarRow.Height = Dpi(48);
+                _bookmarksBar.Height = Dpi(33);
                 break;
         }
+        _loadingBar.Height = Math.Max(2, Dpi(2));
+        _bookmarksBar.Padding = new Padding(Dpi(14), Dpi(4), Dpi(14), Dpi(4));
         _tabStrip.Invalidate();
+        LayoutTabRightActions();
+        LayoutToolbar();
         _omniboxPill.Invalidate();
         _toolbarRow.Invalidate();
     }
@@ -554,10 +857,12 @@ public sealed class MainBrowserForm : Form
 
     private void UpdateResponsiveToolbarVisibility()
     {
-        bool wide = Width >= 880;
+        bool wide = Width >= Dpi(880);
         _passwordsBtn.Visible = wide;
         _extBtn.Visible = wide;
-        _speedTestBtn.Visible = Width >= 980;
+        _speedTestBtn.Visible = Width >= Dpi(980);
+        _downloadsBtn.Visible = Width >= Dpi(760);
+        LayoutToolbar();
     }
 
     private void RefreshTabStrip()
@@ -2049,14 +2354,14 @@ public sealed class MainBrowserForm : Form
             ? VeltoIconKind.Incognito
             : (isVelto ? VeltoIconKind.BrandCompassPlain : VeltoIconKind.Lock);
         _securityBtn.PillText = t.IsIncognito ? "Private" : (isVelto ? "Velto" : (isHttps ? "HTTPS" : "Site"));
-        _securityBtn.Width = t.IsIncognito ? 76 : (isHttps ? 70 : 66);
+        _securityBtn.AutoMeasurePillWidth(56);
         _securityBtn.IconColor = t.IsIncognito ? _palette.Accent : (isHttps || isVelto ? _palette.Emerald : _palette.Amber);
         _securityBtn.PillColor = Color.FromArgb(26, _securityBtn.IconColor);
         _securityBtn.HoverColor = Color.FromArgb(50, _securityBtn.IconColor);
         _securityBtn.Invalidate();
 
         _shieldBtn.PillText = t.TrackersBlocked.ToString();
-        _shieldBtn.Width = Math.Max(52, 34 + _shieldBtn.PillText.Length * 7);
+        _shieldBtn.AutoMeasurePillWidth(52);
         _shieldBtn.Invalidate();
 
         _backBtn.Enabled = (!isVelto && t.WebView.CoreWebView2?.CanGoBack == true) || t.BackHistory.Count > 0;
@@ -2073,7 +2378,7 @@ public sealed class MainBrowserForm : Form
             _autofillBtn.Visible = true;
             _autofillBtn.IconKind = VeltoIconKind.Lock;
             _autofillBtn.PillText = "Unlock";
-            _autofillBtn.Width = 72;
+            _autofillBtn.AutoMeasurePillWidth(64);
         }
         else
         {
@@ -2081,9 +2386,10 @@ public sealed class MainBrowserForm : Form
             _autofillBtn.Visible = !t.IsIncognito && !isVelto && matching.Count > 0;
             _autofillBtn.IconKind = VeltoIconKind.Key;
             _autofillBtn.PillText = matching.Count > 1 ? $"Fill ({matching.Count})" : "Fill";
-            _autofillBtn.Width = matching.Count > 1 ? 74 : 58;
+            _autofillBtn.AutoMeasurePillWidth(54);
         }
         _autofillBtn.Invalidate();
+        LayoutToolbar();
 
         bool hasActiveDl = _downloads.Any(d => d.Status == "Downloading");
         _downloadsBtn.BadgeDotColor = hasActiveDl ? _palette.Accent : null;
@@ -2193,7 +2499,7 @@ public sealed class MainBrowserForm : Form
             AutoSize = true,
             Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
             ForeColor = _palette.TextMuted,
-            Padding = new Padding(0, 5, 6, 0),
+            Padding = new Padding(0, Dpi(5), Dpi(6), 0),
             BackColor = Color.Transparent
         };
         _bookmarksBar.Controls.Add(prefixLbl);
@@ -2210,13 +2516,13 @@ public sealed class MainBrowserForm : Form
                 TextImageRelation = TextImageRelation.ImageBeforeText,
                 AutoSize = true,
                 FlatStyle = FlatStyle.Flat,
-                Height = 25,
+                Height = Dpi(25),
                 Font = new Font("Segoe UI", 8.5f, FontStyle.Regular),
                 BackColor = _palette.ToolbarBg,
                 ForeColor = _palette.TextPrimary,
                 Cursor = Cursors.Hand,
-                Margin = new Padding(0, 0, 6, 0),
-                Padding = new Padding(7, 0, 9, 0)
+                Margin = new Padding(0, 0, Dpi(6), 0),
+                Padding = new Padding(Dpi(7), 0, Dpi(9), 0)
             };
             btn.FlatAppearance.BorderSize = 0;
             btn.FlatAppearance.MouseOverBackColor = _palette.HoverOverlay;
@@ -2315,8 +2621,10 @@ public sealed class MainBrowserForm : Form
         BackColor = _palette.WindowBg;
         ForeColor = _palette.TextPrimary;
         _tabStripRow.BackColor = _palette.TabStripBg;
+        _tabRightActions.BackColor = _palette.TabStripBg;
         _tabStrip.Palette = _palette;
         _tabStrip.Invalidate();
+        _tabRightActions.Invalidate();
 
         _toolbarRow.BackColor = _palette.ToolbarBg;
         _toolbarRow.Invalidate();
@@ -2334,6 +2642,7 @@ public sealed class MainBrowserForm : Form
 
         _omnibox.BackColor = _omnibox.Focused ? _palette.OmniboxFocusBg : _palette.OmniboxBg;
         _omnibox.ForeColor = _palette.TextPrimary;
+        _omniboxPill.BackColor = _palette.ToolbarBg;
         _omniboxPill.Invalidate();
 
         foreach (var t in _tabs)
@@ -2350,6 +2659,18 @@ public sealed class MainBrowserForm : Form
         _paletteQuickBtn.HoverColor = _palette.HoverOverlay;
         _incognitoQuickBtn.IconColor = incognito ? _palette.Accent : _palette.TextPrimary;
         _incognitoQuickBtn.HoverColor = _palette.HoverOverlay;
+
+        foreach (var winBtn in new[] { _winMinBtn, _winMaxBtn })
+        {
+            winBtn.IconColor = _palette.TextPrimary;
+            winBtn.HoverColor = _palette.HoverOverlay;
+            winBtn.HoverIconColor = null;
+            winBtn.Invalidate();
+        }
+        _winCloseBtn.IconColor = _palette.TextPrimary;
+        _winCloseBtn.HoverColor = Color.FromArgb(232, 17, 35);
+        _winCloseBtn.HoverIconColor = Color.White;
+        _winCloseBtn.Invalidate();
 
         foreach (var btn in new[] { _backBtn, _fwdBtn, _reloadBtn, _homeBtn, _passwordsBtn, _downloadsBtn, _extBtn, _speedTestBtn, _menuBtn, _clearUrlBtn })
         {

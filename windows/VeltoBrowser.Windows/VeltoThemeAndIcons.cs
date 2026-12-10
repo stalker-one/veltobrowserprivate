@@ -48,7 +48,10 @@ public enum VeltoIconKind
     Unlock,
     Sidebar,
     LayoutGrid,
-    ArrowGo
+    ArrowGo,
+    WindowMinimize,
+    WindowMaximize,
+    WindowRestore
 }
 
 public sealed class VeltoThemePalette
@@ -233,11 +236,13 @@ public sealed class VeltoThemePalette
             {
                 int useDark = dark ? 1 : 0;
                 _ = DwmSetWindowAttribute(form.Handle, 20, ref useDark, sizeof(int));
+                int cornerPref = 2; // DWMWCP_ROUND for Windows 11 crisp corners
+                _ = DwmSetWindowAttribute(form.Handle, 33, ref cornerPref, sizeof(int));
             }
         }
         catch
         {
-            // Older Windows builds ignore attribute 20 safely.
+            // Older Windows builds ignore attributes 20/33 safely.
         }
     }
 
@@ -736,6 +741,33 @@ public static class VeltoVectorIcons
                     new PointF(b.X + w * 0.54f, b.Y + h * 0.74f)
                 });
                 break;
+
+            case VeltoIconKind.WindowMinimize:
+                g.DrawLine(pen, b.X + w * 0.20f, cy, b.X + w * 0.80f, cy);
+                break;
+
+            case VeltoIconKind.WindowMaximize:
+                g.DrawRectangle(pen, b.X + w * 0.20f, b.Y + h * 0.20f, w * 0.60f, h * 0.60f);
+                break;
+
+            case VeltoIconKind.WindowRestore:
+            {
+                float s = w * 0.46f;
+                float x1 = b.X + w * 0.20f;
+                float y1 = b.Y + h * 0.34f;
+                g.DrawRectangle(pen, x1, y1, s, s);
+                float x2 = b.X + w * 0.34f;
+                float y2 = b.Y + h * 0.20f;
+                g.DrawLines(pen, new[]
+                {
+                    new PointF(x2, y1),
+                    new PointF(x2, y2),
+                    new PointF(x2 + s, y2),
+                    new PointF(x2 + s, y2 + s),
+                    new PointF(x1 + s, y2 + s)
+                });
+                break;
+            }
         }
     }
 }
@@ -832,11 +864,31 @@ public sealed class VeltoIconButton : Control
     public VeltoIconKind IconKind { get; set; } = VeltoIconKind.Home;
     public Color IconColor { get; set; } = Color.Black;
     public Color HoverColor { get; set; } = Color.FromArgb(226, 232, 240);
+    public Color? HoverIconColor { get; set; }
     public Color DisabledColor { get; set; } = Color.Gray;
     public Color? PillColor { get; set; }
     public Color? BadgeDotColor { get; set; }
     public string? PillText { get; set; }
     public int IconSize { get; set; } = 16;
+    public bool SharpCorners { get; set; }
+
+    public int AutoMeasurePillWidth(int minWidth = 52)
+    {
+        if (string.IsNullOrEmpty(PillText)) return Math.Max(minWidth, Width);
+        float dpiScale = Math.Max(1f, DeviceDpi / 96f);
+        int scaledIcon = (int)Math.Round(IconSize * dpiScale);
+        int leftPad = (int)Math.Round(9f * dpiScale);
+        int gap = (int)Math.Round(4f * dpiScale);
+        int rightPad = (int)Math.Round(10f * dpiScale);
+        using var font = new Font("Segoe UI", 8.5f, FontStyle.Bold);
+        var sz = TextRenderer.MeasureText(PillText, font, new Size(400, Math.Max(24, Height)), TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
+        int target = Math.Max((int)Math.Round(minWidth * dpiScale), leftPad + scaledIcon + gap + sz.Width + rightPad);
+        if (Width != target)
+        {
+            Width = target;
+        }
+        return target;
+    }
 
     public VeltoIconButton()
     {
@@ -896,8 +948,10 @@ public sealed class VeltoIconButton : Control
         base.OnPaint(e);
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
 
-        var bounds = new RectangleF(1.5f, 1.5f, Width - 3f, Height - 3f);
-        float radius = string.IsNullOrEmpty(PillText) ? 9f : bounds.Height / 2f;
+        var bounds = SharpCorners
+            ? new RectangleF(0f, 0f, Width, Height)
+            : new RectangleF(1.5f, 1.5f, Width - 3f, Height - 3f);
+        float radius = SharpCorners ? 0f : (string.IsNullOrEmpty(PillText) ? 9f : bounds.Height / 2f);
 
         if (PillColor.HasValue)
         {
@@ -907,26 +961,38 @@ public sealed class VeltoIconButton : Control
         }
         if ((_hovered || _pressed) && Enabled)
         {
-            Color bg = _pressed ? Color.FromArgb(190, HoverColor) : HoverColor;
+            Color bg = _pressed ? Color.FromArgb(215, HoverColor) : HoverColor;
             using var bgBrush = new SolidBrush(bg);
-            using var path = VeltoGeometry.RoundedRect(bounds, radius);
-            e.Graphics.FillPath(bgBrush, path);
+            if (SharpCorners)
+            {
+                e.Graphics.FillRectangle(bgBrush, bounds);
+            }
+            else
+            {
+                using var path = VeltoGeometry.RoundedRect(bounds, radius);
+                e.Graphics.FillPath(bgBrush, path);
+            }
         }
 
-        Color fg = Enabled ? IconColor : DisabledColor;
+        float dpiScale = Math.Max(1f, DeviceDpi / 96f);
+        float drawIconSize = IconSize * dpiScale;
+        Color fg = !Enabled
+            ? DisabledColor
+            : ((_hovered && HoverIconColor.HasValue) ? HoverIconColor.Value : IconColor);
         if (string.IsNullOrEmpty(PillText))
         {
-            float iconLeft = (Width - IconSize) / 2f;
-            float iconTop = (Height - IconSize) / 2f;
-            VeltoVectorIcons.Draw(e.Graphics, IconKind, new RectangleF(iconLeft, iconTop, IconSize, IconSize), fg, 1.8f);
+            float iconLeft = (Width - drawIconSize) / 2f;
+            float iconTop = (Height - drawIconSize) / 2f;
+            VeltoVectorIcons.Draw(e.Graphics, IconKind, new RectangleF(iconLeft, iconTop, drawIconSize, drawIconSize), fg, SharpCorners ? 1.35f : 1.75f);
         }
         else
         {
-            float iconLeft = 9f;
-            float iconTop = (Height - IconSize) / 2f;
-            VeltoVectorIcons.Draw(e.Graphics, IconKind, new RectangleF(iconLeft, iconTop, IconSize, IconSize), fg, 1.65f);
+            float iconLeft = 9f * dpiScale;
+            float iconTop = (Height - drawIconSize) / 2f;
+            VeltoVectorIcons.Draw(e.Graphics, IconKind, new RectangleF(iconLeft, iconTop, drawIconSize, drawIconSize), fg, 1.65f);
             using var font = new Font("Segoe UI", 8.5f, FontStyle.Bold);
-            var textRect = new Rectangle((int)(iconLeft + IconSize + 4), 0, Width - (int)(iconLeft + IconSize + 8), Height);
+            int textStart = (int)Math.Round(iconLeft + drawIconSize + 4f * dpiScale);
+            var textRect = new Rectangle(textStart, 0, Math.Max(8, Width - textStart - (int)Math.Round(6f * dpiScale)), Height);
             TextRenderer.DrawText(
                 e.Graphics,
                 PillText,
@@ -938,8 +1004,11 @@ public sealed class VeltoIconButton : Control
 
         if (BadgeDotColor.HasValue)
         {
+            int dotSize = (int)Math.Round(7f * dpiScale);
+            int dotX = Width - (int)Math.Round(10f * dpiScale);
+            int dotY = (int)Math.Round(6f * dpiScale);
             using var dotBrush = new SolidBrush(BadgeDotColor.Value);
-            e.Graphics.FillEllipse(dotBrush, Width - 10, 6, 7, 7);
+            e.Graphics.FillEllipse(dotBrush, dotX, dotY, dotSize, dotSize);
         }
     }
 }
@@ -1042,6 +1111,8 @@ public sealed class VeltoChromeTabStrip : Control
     public event Action<string>? TabSelected;
     public event Action<string>? TabCloseRequested;
     public event Action? NewTabRequested;
+    public event Action? CaptionDragRequested;
+    public event Action? CaptionDoubleClickRequested;
 
     public VeltoChromeTabStrip()
     {
@@ -1051,8 +1122,34 @@ public sealed class VeltoChromeTabStrip : Control
             ControlStyles.OptimizedDoubleBuffer,
             true);
         DoubleBuffered = true;
-        Height = 42;
+        Height = 40;
         Resize += (_, _) => RecalculateLayout();
+    }
+
+    protected override void OnDpiChangedAfterParent(EventArgs e)
+    {
+        base.OnDpiChangedAfterParent(e);
+        RecalculateLayout();
+        Invalidate();
+    }
+
+    protected override void WndProc(ref Message m)
+    {
+        const int WM_NCHITTEST = 0x0084;
+        const int HTTRANSPARENT = -1;
+        if (m.Msg == WM_NCHITTEST && FindForm() is { WindowState: FormWindowState.Normal })
+        {
+            int sy = (short)((m.LParam.ToInt64() >> 16) & 0xFFFF);
+            int sx = (short)(m.LParam.ToInt64() & 0xFFFF);
+            var pt = PointToClient(new Point(sx, sy));
+            int topBorder = (int)Math.Round(5f * Math.Max(1f, DeviceDpi / 96f));
+            if (pt.Y >= 0 && pt.Y < topBorder)
+            {
+                m.Result = (IntPtr)HTTRANSPARENT;
+                return;
+            }
+        }
+        base.WndProc(ref m);
     }
 
     public void SetTabs(IEnumerable<VeltoTabVisual> tabs, string? activeTabId)
@@ -1069,28 +1166,31 @@ public sealed class VeltoChromeTabStrip : Control
         _tabRects.Clear();
         _closeRects.Clear();
 
-        int leftPad = 46;
-        int addBtnSize = 30;
-        int rightReserve = 12 + addBtnSize;
-        int avail = Math.Max(140, Width - leftPad - rightReserve);
+        float s = Math.Max(1f, DeviceDpi / 96f);
+        string layoutMode = (UiLayoutId ?? "glass").Trim().ToLowerInvariant();
+        int leftPad = (int)Math.Round(42 * s);
+        int addBtnSize = (int)Math.Round(28 * s);
+        int rightReserve = (int)Math.Round(12 * s) + addBtnSize;
+        int avail = Math.Max((int)Math.Round(140 * s), Width - leftPad - rightReserve);
 
         float tabWidth = _tabs.Count == 0
-            ? 200f
-            : Math.Clamp((float)avail / _tabs.Count, 96f, 236f);
+            ? 200f * s
+            : Math.Clamp((float)avail / _tabs.Count, 100f * s, 236f * s);
 
         float x = leftPad;
-        float y = 6f;
-        float h = Height - 12f;
+        float y = 6f * s;
+        float h = layoutMode == "zen" ? Math.Max(24f, Height - 11f * s) : Math.Max(26f, Height - 6f * s);
+        float closeSize = 18f * s;
 
         for (int i = 0; i < _tabs.Count; i++)
         {
-            var r = new RectangleF(x, y, tabWidth - 6f, h);
+            var r = new RectangleF(x, y, tabWidth - 5f * s, h);
             _tabRects.Add(r);
-            _closeRects.Add(new RectangleF(r.Right - 24f, r.Y + (r.Height - 18f) / 2f, 18f, 18f));
+            _closeRects.Add(new RectangleF(r.Right - 24f * s, r.Y + (r.Height - closeSize) / 2f, closeSize, closeSize));
             x += tabWidth;
         }
 
-        _addTabRect = new RectangleF(Math.Min(x + 2f, Width - addBtnSize - 6f), (Height - addBtnSize) / 2f, addBtnSize, addBtnSize);
+        _addTabRect = new RectangleF(Math.Min(x + 3f * s, Width - addBtnSize - 4f * s), y + (h - addBtnSize) / 2f, addBtnSize, addBtnSize);
     }
 
     protected override void OnMouseMove(MouseEventArgs e)
@@ -1156,6 +1256,14 @@ public sealed class VeltoChromeTabStrip : Control
                     return;
                 }
             }
+            if (e.Clicks >= 2)
+            {
+                CaptionDoubleClickRequested?.Invoke();
+            }
+            else
+            {
+                CaptionDragRequested?.Invoke();
+            }
         }
         else if (e.Button == MouseButtons.Middle)
         {
@@ -1177,15 +1285,13 @@ public sealed class VeltoChromeTabStrip : Control
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.Clear(Palette.TabStripBg);
 
+        float s = Math.Max(1f, DeviceDpi / 96f);
         string layoutMode = (UiLayoutId ?? "glass").Trim().ToLowerInvariant();
-        if (layoutMode != "classic")
-        {
-            using var bottomPen = new Pen(Palette.Border, 1f);
-            g.DrawLine(bottomPen, 0, Height - 1, Width, Height - 1);
-        }
+        int activeIndex = _tabs.FindIndex(t => t.TabId == _activeTabId);
 
         // Crisp Velto-Browser Emblem on top-left
-        var brandBox = new RectangleF(10f, (Height - 26f) / 2f, 26f, 26f);
+        float brandSize = 22f * s;
+        var brandBox = new RectangleF(10f * s, (Height - brandSize) / 2f + 1f * s, brandSize, brandSize);
         VeltoVectorIcons.DrawBrandCompass(g, brandBox, Palette.IsIncognito, withLauncherBadge: true);
 
         using var tabFont = new Font("Segoe UI", 9f, FontStyle.Regular);
@@ -1198,98 +1304,122 @@ public sealed class VeltoChromeTabStrip : Control
             bool active = tab.TabId == _activeTabId;
             bool hovered = i == _hoveredTabIndex;
 
-            if (layoutMode == "classic")
+            // Subtle Chrome-like vertical divider between adjacent inactive tabs
+            if (!active && !hovered && i > 0 && (i - 1) != activeIndex && (i - 1) != _hoveredTabIndex)
             {
-                var classicRect = new RectangleF(rect.X, 6f, rect.Width, Height - 6f);
-                if (active)
-                {
-                    using var fill = new SolidBrush(Palette.ToolbarBg);
-                    using var path = VeltoGeometry.TopRoundedRect(classicRect, 10f);
-                    g.FillPath(fill, path);
-                    using var borderPen = new Pen(Palette.Border, 1f);
-                    g.DrawArc(borderPen, classicRect.X, classicRect.Y, 20f, 20f, 180, 90);
-                    g.DrawLine(borderPen, classicRect.X + 10f, classicRect.Y, classicRect.Right - 10f, classicRect.Y);
-                    g.DrawArc(borderPen, classicRect.Right - 20f, classicRect.Y, 20f, 20f, 270, 90);
-                }
-                else if (hovered)
-                {
-                    using var fill = new SolidBrush(Palette.HoverOverlay);
-                    using var path = VeltoGeometry.RoundedRect(new RectangleF(rect.X, rect.Y, rect.Width, rect.Height - 2f), 8f);
-                    g.FillPath(fill, path);
-                }
+                using var divPen = new Pen(Color.FromArgb(95, Palette.Border), 1f);
+                g.DrawLine(divPen, rect.X - 2f * s, rect.Y + 7f * s, rect.X - 2f * s, rect.Bottom - 8f * s);
             }
-            else if (layoutMode == "zen")
+
+            if (layoutMode == "zen")
             {
+                float rZen = 11f * s;
                 if (active)
                 {
                     using var fill = new SolidBrush(Palette.ToolbarBg);
-                    using var path = VeltoGeometry.RoundedRect(rect, 13f);
+                    using var path = VeltoGeometry.RoundedRect(rect, rZen);
                     g.FillPath(fill, path);
-                    using var borderPen = new Pen(Color.FromArgb(65, Palette.Border), 1f);
+                    using var borderPen = new Pen(Color.FromArgb(90, Palette.Border), 1f);
                     g.DrawPath(borderPen, path);
                 }
                 else if (hovered)
                 {
-                    using var fill = new SolidBrush(Color.FromArgb(140, Palette.HoverOverlay));
-                    using var path = VeltoGeometry.RoundedRect(rect, 13f);
+                    using var fill = new SolidBrush(Color.FromArgb(145, Palette.HoverOverlay));
+                    using var path = VeltoGeometry.RoundedRect(rect, rZen);
                     g.FillPath(fill, path);
                 }
             }
             else if (layoutMode == "cockpit")
             {
+                float rCockpit = 6f * s;
                 if (active)
                 {
                     using var fill = new SolidBrush(Palette.ToolbarBg);
-                    using var path = VeltoGeometry.RoundedRect(rect, 5f);
+                    using var path = VeltoGeometry.TopRoundedRect(rect, rCockpit);
                     g.FillPath(fill, path);
-                    using var borderPen = new Pen(Palette.Border, 1f);
-                    g.DrawPath(borderPen, path);
 
-                    var bottomAccent = new RectangleF(rect.X + 6f, rect.Bottom - 2.4f, Math.Max(14f, rect.Width - 12f), 2.4f);
+                    using var borderPen = new Pen(Palette.Border, 1f);
+                    g.DrawLine(borderPen, rect.X, rect.Bottom, rect.X, rect.Y + rCockpit);
+                    g.DrawArc(borderPen, rect.X, rect.Y, rCockpit * 2f, rCockpit * 2f, 180, 90);
+                    g.DrawLine(borderPen, rect.X + rCockpit, rect.Y, rect.Right - rCockpit, rect.Y);
+                    g.DrawArc(borderPen, rect.Right - rCockpit * 2f, rect.Y, rCockpit * 2f, rCockpit * 2f, 270, 90);
+                    g.DrawLine(borderPen, rect.Right, rect.Y + rCockpit, rect.Right, rect.Bottom);
+
+                    var topAccent = new RectangleF(rect.X + 8f * s, rect.Y + 1f, Math.Max(14f * s, rect.Width - 16f * s), 2.4f * s);
                     using var grad = new LinearGradientBrush(
-                        new PointF(bottomAccent.Left, bottomAccent.Top),
-                        new PointF(bottomAccent.Right, bottomAccent.Bottom),
+                        new PointF(topAccent.Left, topAccent.Top),
+                        new PointF(topAccent.Right, topAccent.Bottom),
                         Palette.Accent,
                         Palette.Cyan);
-                    g.FillRectangle(grad, bottomAccent);
+                    g.FillRectangle(grad, topAccent);
                 }
                 else if (hovered)
                 {
                     using var fill = new SolidBrush(Palette.HoverOverlay);
-                    using var path = VeltoGeometry.RoundedRect(rect, 5f);
+                    using var path = VeltoGeometry.RoundedRect(new RectangleF(rect.X, rect.Y + 2f * s, rect.Width, rect.Height - 5f * s), rCockpit);
+                    g.FillPath(fill, path);
+                }
+            }
+            else if (layoutMode == "classic")
+            {
+                float rClassic = 9f * s;
+                if (active)
+                {
+                    using var fill = new SolidBrush(Palette.ToolbarBg);
+                    using var path = VeltoGeometry.TopRoundedRect(rect, rClassic);
+                    g.FillPath(fill, path);
+
+                    using var borderPen = new Pen(Palette.Border, 1f);
+                    g.DrawLine(borderPen, rect.X, rect.Bottom, rect.X, rect.Y + rClassic);
+                    g.DrawArc(borderPen, rect.X, rect.Y, rClassic * 2f, rClassic * 2f, 180, 90);
+                    g.DrawLine(borderPen, rect.X + rClassic, rect.Y, rect.Right - rClassic, rect.Y);
+                    g.DrawArc(borderPen, rect.Right - rClassic * 2f, rect.Y, rClassic * 2f, rClassic * 2f, 270, 90);
+                    g.DrawLine(borderPen, rect.Right, rect.Y + rClassic, rect.Right, rect.Bottom);
+                }
+                else if (hovered)
+                {
+                    using var fill = new SolidBrush(Palette.HoverOverlay);
+                    using var path = VeltoGeometry.RoundedRect(new RectangleF(rect.X, rect.Y + 2f * s, rect.Width, rect.Height - 5f * s), 8f * s);
                     g.FillPath(fill, path);
                 }
             }
             else
             {
+                // Glass mode: Chrome/Firefox seamless top-rounded connected tab with luminous top accent bar
+                float rGlass = 10f * s;
                 if (active)
                 {
                     using var fill = new SolidBrush(Palette.ToolbarBg);
-                    using var path = VeltoGeometry.RoundedRect(rect, 10f);
+                    using var path = VeltoGeometry.TopRoundedRect(rect, rGlass);
                     g.FillPath(fill, path);
 
-                    using var borderPen = new Pen(Color.FromArgb(140, Palette.Accent), 1.15f);
-                    g.DrawPath(borderPen, path);
+                    using var borderPen = new Pen(Color.FromArgb(145, Palette.Border), 1f);
+                    g.DrawLine(borderPen, rect.X, rect.Bottom, rect.X, rect.Y + rGlass);
+                    g.DrawArc(borderPen, rect.X, rect.Y, rGlass * 2f, rGlass * 2f, 180, 90);
+                    g.DrawLine(borderPen, rect.X + rGlass, rect.Y, rect.Right - rGlass, rect.Y);
+                    g.DrawArc(borderPen, rect.Right - rGlass * 2f, rect.Y, rGlass * 2f, rGlass * 2f, 270, 90);
+                    g.DrawLine(borderPen, rect.Right, rect.Y + rGlass, rect.Right, rect.Bottom);
 
-                    var topBarRect = new RectangleF(rect.X + 12f, rect.Y + 1f, Math.Max(14f, rect.Width - 24f), 2.2f);
+                    var topBarRect = new RectangleF(rect.X + 12f * s, rect.Y + 1f, Math.Max(14f * s, rect.Width - 24f * s), 2.2f * s);
                     using var topGrad = new LinearGradientBrush(
                         new PointF(topBarRect.Left, topBarRect.Top),
                         new PointF(topBarRect.Right, topBarRect.Bottom),
                         Palette.Accent,
                         Palette.Cyan);
-                    using var topPath = VeltoGeometry.RoundedRect(topBarRect, 1.1f);
+                    using var topPath = VeltoGeometry.RoundedRect(topBarRect, 1.1f * s);
                     g.FillPath(topGrad, topPath);
                 }
                 else if (hovered)
                 {
                     using var fill = new SolidBrush(Palette.HoverOverlay);
-                    using var path = VeltoGeometry.RoundedRect(rect, 10f);
+                    using var path = VeltoGeometry.RoundedRect(new RectangleF(rect.X, rect.Y + 2f * s, rect.Width, rect.Height - 5f * s), 9f * s);
                     g.FillPath(fill, path);
                 }
             }
 
             // Tab Icon
-            var iconRect = new RectangleF(rect.X + (active ? 12f : 10f), rect.Y + (rect.Height - 14f) / 2f, 14f, 14f);
+            float tabIconSize = 14f * s;
+            var iconRect = new RectangleF(rect.X + (active ? 12f : 10f) * s, rect.Y + (rect.Height - tabIconSize) / 2f, tabIconSize, tabIconSize);
             if (tab.IsIncognito)
             {
                 VeltoVectorIcons.Draw(g, VeltoIconKind.Incognito, iconRect, Palette.Accent, 1.45f);
@@ -1304,8 +1434,8 @@ public sealed class VeltoChromeTabStrip : Control
             }
 
             // Title text
-            float textLeft = rect.X + (active ? 31f : 29f);
-            var textRect = new Rectangle((int)textLeft, (int)rect.Y, Math.Max(10, (int)(rect.Right - 27f - textLeft)), (int)rect.Height);
+            float textLeft = rect.X + (active ? 31f : 29f) * s;
+            var textRect = new Rectangle((int)textLeft, (int)rect.Y, Math.Max(10, (int)(rect.Right - 27f * s - textLeft)), (int)rect.Height);
             TextRenderer.DrawText(
                 g,
                 tab.Title,
@@ -1314,7 +1444,7 @@ public sealed class VeltoChromeTabStrip : Control
                 active ? Palette.TextPrimary : Palette.TextMuted,
                 TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
 
-            // Close button (X) — shown on active or hovered tab for ultra-clean Arc/Edge aesthetic
+            // Close button (X) — shown on active or hovered tab
             if (active || hovered)
             {
                 var closeR = _closeRects[i];
@@ -1323,7 +1453,8 @@ public sealed class VeltoChromeTabStrip : Control
                     using var hoverBrush = new SolidBrush(Color.FromArgb(46, Palette.Rose));
                     g.FillEllipse(hoverBrush, closeR);
                 }
-                var closeIconR = new RectangleF(closeR.X + 4.5f, closeR.Y + 4.5f, closeR.Width - 9f, closeR.Height - 9f);
+                float cPad = 4.5f * s;
+                var closeIconR = new RectangleF(closeR.X + cPad, closeR.Y + cPad, closeR.Width - cPad * 2f, closeR.Height - cPad * 2f);
                 VeltoVectorIcons.Draw(
                     g,
                     VeltoIconKind.Close,
@@ -1333,14 +1464,36 @@ public sealed class VeltoChromeTabStrip : Control
             }
         }
 
+        // Bottom hairline border everywhere EXCEPT under the active connected tab (Chrome/Firefox look)
+        if (layoutMode == "zen")
+        {
+            using var bottomPen = new Pen(Palette.Border, 1f);
+            g.DrawLine(bottomPen, 0, Height - 1, Width, Height - 1);
+        }
+        else
+        {
+            using var bottomPen = new Pen(Palette.Border, 1f);
+            if (activeIndex >= 0 && activeIndex < _tabRects.Count)
+            {
+                var activeR = _tabRects[activeIndex];
+                if (activeR.X > 0) g.DrawLine(bottomPen, 0, Height - 1, activeR.X, Height - 1);
+                if (activeR.Right < Width) g.DrawLine(bottomPen, activeR.Right, Height - 1, Width, Height - 1);
+            }
+            else
+            {
+                g.DrawLine(bottomPen, 0, Height - 1, Width, Height - 1);
+            }
+        }
+
         // "+" New Tab Capsule Button
         if (_hoveredAddTab)
         {
             using var addBg = new SolidBrush(Palette.HoverOverlay);
-            using var addPath = VeltoGeometry.RoundedRect(_addTabRect, 9f);
+            using var addPath = VeltoGeometry.RoundedRect(_addTabRect, 9f * s);
             g.FillPath(addBg, addPath);
         }
-        var plusIconR = new RectangleF(_addTabRect.X + 8f, _addTabRect.Y + 8f, _addTabRect.Width - 16f, _addTabRect.Height - 16f);
+        float pPad = 7f * s;
+        var plusIconR = new RectangleF(_addTabRect.X + pPad, _addTabRect.Y + pPad, _addTabRect.Width - pPad * 2f, _addTabRect.Height - pPad * 2f);
         VeltoVectorIcons.Draw(g, VeltoIconKind.Plus, plusIconR, Palette.TextPrimary, 1.75f);
     }
 }

@@ -144,14 +144,26 @@ fun StartPageScreen(
             }
             else -> {
                 val bgSurface = MaterialTheme.colorScheme.background
-                val bgGradient = remember(bgSurface, primaryColor, secondaryColor) {
-                    Brush.verticalGradient(
-                        listOf(
-                            primaryColor.copy(alpha = 0.08f),
-                            secondaryColor.copy(alpha = 0.04f),
-                            bgSurface
+                val isGlassTheme = uiState.settings.themeStyle == com.example.model.ThemeStyle.GLASS_GRADIENT
+                val bgGradient = remember(bgSurface, primaryColor, secondaryColor, isGlassTheme) {
+                    if (isGlassTheme) {
+                        Brush.linearGradient(
+                            listOf(
+                                primaryColor.copy(alpha = 0.24f),
+                                secondaryColor.copy(alpha = 0.20f),
+                                Color(0xFFEC4899).copy(alpha = 0.14f),
+                                bgSurface
+                            )
                         )
-                    )
+                    } else {
+                        Brush.verticalGradient(
+                            listOf(
+                                primaryColor.copy(alpha = 0.08f),
+                                secondaryColor.copy(alpha = 0.04f),
+                                bgSurface
+                            )
+                        )
+                    }
                 }
                 Box(
                     modifier = Modifier

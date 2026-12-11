@@ -64,6 +64,8 @@ data class FirestoreHistory(
     val url: String = "",
     val timeLabel: String = "",
     val groupName: String = "TODAY",
+    val visitedAtMs: Long = 0L,
+    val domain: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )

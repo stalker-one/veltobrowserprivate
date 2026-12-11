@@ -313,27 +313,117 @@ object WebViewPool {
             if (window.__veltoPwHooked) return;
             window.__veltoPwHooked = true;
             var lastFocusNotify = 0;
+            function allRoots() {
+                var roots = [document];
+                try {
+                    var queue = [document];
+                    while (queue.length > 0) {
+                        var root = queue.shift();
+                        var els = root.querySelectorAll ? root.querySelectorAll('*') : [];
+                        for (var i = 0; i < els.length; i++) {
+                            var el = els[i];
+                            if (el.shadowRoot) {
+                                roots.push(el.shadowRoot);
+                                queue.push(el.shadowRoot);
+                            }
+                            if (el.tagName === 'IFRAME') {
+                                try {
+                                    if (el.contentDocument) {
+                                        roots.push(el.contentDocument);
+                                        queue.push(el.contentDocument);
+                                    }
+                                } catch (e) {}
+                            }
+                        }
+                    }
+                } catch (e) {}
+                return roots;
+            }
+            function queryAllDeep(selector) {
+                var out = [];
+                var roots = allRoots();
+                for (var i = 0; i < roots.length; i++) {
+                    try {
+                        var list = roots[i].querySelectorAll(selector);
+                        for (var j = 0; j < list.length; j++) out.push(list[j]);
+                    } catch (e) {}
+                }
+                return out;
+            }
+            function isUsernameField(el) {
+                if (!el || el.tagName !== 'INPUT') return false;
+                var t = (el.type || 'text').toLowerCase();
+                if (t === 'password' || t === 'hidden' || t === 'submit' || t === 'button' || t === 'checkbox' || t === 'radio') return false;
+                var ac = (el.getAttribute('autocomplete') || '').toLowerCase();
+                if (ac === 'username' || ac === 'email' || ac === 'tel') return true;
+                if (t === 'email' || t === 'tel' || (el.getAttribute('inputmode') || '').toLowerCase() === 'email') return true;
+                var hint = ((el.name || '') + ' ' + (el.id || '') + ' ' + (el.placeholder || '') + ' ' + (el.getAttribute('aria-label') || '')).toLowerCase();
+                return /user|email|e-mail|login|account|identifier|phone|mobile|uid|uname|handle/.test(hint);
+            }
             function isLoginField(el) {
                 if (!el || el.tagName !== 'INPUT') return false;
                 var t = (el.type || '').toLowerCase();
                 if (t === 'password') return true;
                 var ac = (el.getAttribute('autocomplete') || '').toLowerCase();
-                if (ac === 'username' || ac === 'current-password' || ac === 'new-password' || ac === 'email') return true;
-                if (t === 'email') return true;
-                var hint = ((el.name || '') + ' ' + (el.id || '') + ' ' + (el.placeholder || '')).toLowerCase();
-                return hint.indexOf('user') !== -1 || hint.indexOf('email') !== -1 || hint.indexOf('login') !== -1;
+                if (ac === 'current-password' || ac === 'new-password') return true;
+                return isUsernameField(el);
+            }
+            function rememberUsername(el) {
+                try {
+                    if (!isUsernameField(el)) return;
+                    var v = (el.value || '').trim();
+                    if (v.length > 0 && v.length < 320) {
+                        sessionStorage.setItem('__velto_last_user', v);
+                    }
+                } catch (e) {}
+            }
+            function pickBestUserValue(root) {
+                var selector = 'input[autocomplete="username"], input[autocomplete="email"], input[type="email"], input[inputmode="email"], input[name*="email" i], input[name*="user" i], input[name*="login" i], input[name*="identifier" i], input[id*="email" i], input[id*="user" i], input[id*="identifier" i], input[type="text"], input:not([type])';
+                var candidates = [];
+                try {
+                    if (root && root.querySelectorAll) {
+                        var scoped = root.querySelectorAll(selector);
+                        for (var i = 0; i < scoped.length; i++) candidates.push(scoped[i]);
+                    }
+                } catch (e) {}
+                candidates = candidates.concat(queryAllDeep(selector));
+                for (var k = 0; k < candidates.length; k++) {
+                    var c = candidates[k];
+                    var ct = (c.type || 'text').toLowerCase();
+                    if (ct === 'password' || ct === 'hidden' || ct === 'search') continue;
+                    var val = (c.value || '').trim();
+                    if (val.length > 0) return val;
+                }
+                try {
+                    return (sessionStorage.getItem('__velto_last_user') || '').trim();
+                } catch (e) {}
+                return '';
             }
             function captureFromContainer(root) {
                 try {
-                    var passInput = root.querySelector('input[type="password"]');
+                    var passInput = root && root.querySelector ? root.querySelector('input[type="password"]') : null;
+                    if (!passInput) {
+                        var passes = queryAllDeep('input[type="password"]');
+                        for (var i = 0; i < passes.length; i++) {
+                            if (passes[i].value) { passInput = passes[i]; break; }
+                        }
+                    }
                     if (!passInput || !passInput.value) return;
-                    var userInput = root.querySelector('input[type="email"], input[type="text"], input[name*="user" i], input[name*="email" i], input[name*="login" i], input[autocomplete="username"]');
-                    var userVal = userInput ? (userInput.value || '') : '';
+                    var userVal = pickBestUserValue(root);
                     if (window.VeltoBridge && typeof window.VeltoBridge.onLoginSubmitted === 'function') {
                         window.VeltoBridge.onLoginSubmitted(userVal, passInput.value, location.href);
                     }
                 } catch (e) {}
             }
+            document.addEventListener('input', function(ev) {
+                rememberUsername(ev && ev.target);
+            }, true);
+            document.addEventListener('change', function(ev) {
+                rememberUsername(ev && ev.target);
+            }, true);
+            document.addEventListener('blur', function(ev) {
+                rememberUsername(ev && ev.target);
+            }, true);
             document.addEventListener('focusin', function(ev) {
                 try {
                     var el = ev && ev.target;
@@ -348,11 +438,20 @@ object WebViewPool {
                 } catch (e) {}
             }, true);
             document.addEventListener('submit', function(ev) {
-                if (ev && ev.target) captureFromContainer(ev.target);
+                var target = ev && ev.target;
+                if (target) {
+                    var inputs = target.querySelectorAll ? target.querySelectorAll('input') : [];
+                    for (var i = 0; i < inputs.length; i++) rememberUsername(inputs[i]);
+                    captureFromContainer(target);
+                }
             }, true);
             document.addEventListener('click', function(ev) {
-                var el = ev.target && ev.target.closest ? ev.target.closest('button, input[type="submit"]') : null;
-                if (el && el.form) captureFromContainer(el.form);
+                var allInputs = queryAllDeep('input');
+                for (var i = 0; i < allInputs.length; i++) rememberUsername(allInputs[i]);
+                var el = ev.target && ev.target.closest ? ev.target.closest('button, input[type="submit"], [role="button"]') : null;
+                if (el) {
+                    captureFromContainer(el.form || document);
+                }
             }, true);
         })();
     """
@@ -668,30 +767,71 @@ object WebViewPool {
         val passJson = JSONObject.quote(password)
         val js = """
             (function() {
+                function queryAllDeep(selector) {
+                    var out = [];
+                    var queue = [document];
+                    while (queue.length > 0) {
+                        var root = queue.shift();
+                        try {
+                            var matched = root.querySelectorAll(selector);
+                            for (var i = 0; i < matched.length; i++) out.push(matched[i]);
+                            var all = root.querySelectorAll('*');
+                            for (var j = 0; j < all.length; j++) {
+                                if (all[j].shadowRoot) queue.push(all[j].shadowRoot);
+                                if (all[j].tagName === 'IFRAME') {
+                                    try { if (all[j].contentDocument) queue.push(all[j].contentDocument); } catch (e) {}
+                                }
+                            }
+                        } catch (e) {}
+                    }
+                    return out;
+                }
+                function isUsable(el) {
+                    if (!el || el.disabled || el.readOnly) return false;
+                    var t = (el.type || 'text').toLowerCase();
+                    return t !== 'hidden' && t !== 'submit' && t !== 'button' && t !== 'checkbox' && t !== 'radio';
+                }
                 function pickVisible(selectors) {
-                    var list = document.querySelectorAll(selectors);
+                    var list = queryAllDeep(selectors);
                     var fallback = null;
                     for (var i = 0; i < list.length; i++) {
                         var el = list[i];
-                        if (el.disabled || el.readOnly) continue;
+                        if (!isUsable(el)) continue;
                         if (!fallback) fallback = el;
-                        if (el.offsetParent !== null) return el;
+                        var rect = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+                        if (el.offsetParent !== null || (rect && rect.width > 0 && rect.height > 0)) return el;
                     }
                     return fallback;
                 }
                 function setNativeValue(el, val) {
                     if (!el || !val) return false;
                     try { el.focus(); } catch (e) {}
-                    var desc = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value');
+                    var win = (el.ownerDocument && el.ownerDocument.defaultView) || window;
+                    var proto = (win.HTMLInputElement && win.HTMLInputElement.prototype) || window.HTMLInputElement.prototype;
+                    var desc = Object.getOwnPropertyDescriptor(proto, 'value');
+                    var prev = el.value;
                     if (desc && desc.set) desc.set.call(el, val); else el.value = val;
-                    el.dispatchEvent(new Event('input', { bubbles: true }));
+                    try {
+                        if (el._valueTracker && typeof el._valueTracker.setValue === 'function') {
+                            el._valueTracker.setValue(prev);
+                        }
+                    } catch (e) {}
+                    try {
+                        el.dispatchEvent(new InputEvent('input', { bubbles: true, cancelable: true, inputType: 'insertText', data: val }));
+                    } catch (e) {
+                        el.dispatchEvent(new Event('input', { bubbles: true }));
+                    }
                     el.dispatchEvent(new Event('change', { bubbles: true }));
+                    el.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: 'Enter' }));
                     el.dispatchEvent(new Event('blur', { bubbles: true }));
                     return true;
                 }
-                var u = pickVisible('input[autocomplete="username"], input[type="email"], input[name*="user" i], input[name*="email" i], input[name*="login" i], input[id*="user" i], input[id*="email" i], input[type="text"]');
-                var p = pickVisible('input[type="password"]');
+                var u = pickVisible('input[autocomplete="username"], input[autocomplete="email"], input[type="email"], input[inputmode="email"], input[name*="email" i], input[name*="user" i], input[name*="login" i], input[name*="identifier" i], input[id*="email" i], input[id*="user" i], input[id*="identifier" i], input[aria-label*="email" i], input[aria-label*="user" i], input[placeholder*="email" i], input[placeholder*="user" i], input[type="text"], input:not([type])');
+                var p = pickVisible('input[type="password"], input[autocomplete="current-password"], input[autocomplete="new-password"]');
                 var filledUser = setNativeValue(u, $userJson);
+                if ($userJson) {
+                    try { sessionStorage.setItem('__velto_last_user', $userJson); } catch (e) {}
+                }
                 var filledPass = setNativeValue(p, $passJson);
                 return filledUser || filledPass;
             })();

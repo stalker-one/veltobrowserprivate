@@ -85,6 +85,7 @@ data class BrowserUiState(
     val savedPasswords: List<SavedPasswordItem> = emptyList(),
     val vaultEntryCount: Int = 0,
     val isVaultPinEnabled: Boolean = false,
+    val isSystemLockEnabled: Boolean = false,
     val isVaultUnlocked: Boolean = true,
     val isLoginFieldFocused: Boolean = false,
     val pendingPasswordSavePrompt: PendingPasswordSavePrompt? = null,
@@ -143,8 +144,11 @@ data class BrowserUiState(
             !it.isBuiltIn && (it.customJs.isNotBlank() || it.customCss.isNotBlank() || it.sourceLabel != "Velto Built-in")
         }
 
+    val isVaultProtected: Boolean
+        get() = isVaultPinEnabled || isSystemLockEnabled
+
     fun matchingPasswordsFor(url: String): List<SavedPasswordItem> =
-        if (isVaultPinEnabled && !isVaultUnlocked) emptyList()
+        if (isVaultProtected && !isVaultUnlocked) emptyList()
         else PasswordVaultStore.findMatchingCredentials(savedPasswords, url)
 
     fun isBookmarked(url: String): Boolean =
@@ -276,8 +280,10 @@ class BrowserViewModel(
             } else repository
             val localCustom = activeRepo.loadCustomExtensions()
             val hasPin = PasswordVaultStore.hasVaultPin(app, resolvedUserId)
-            val savedVault = if (hasPin) emptyList() else PasswordVaultStore.loadPasswords(app, resolvedUserId)
-            val entryCount = if (hasPin) PasswordVaultStore.savedEntryCount(app, resolvedUserId) else savedVault.size
+            val sysLock = PasswordVaultStore.isSystemLockEnabled(app, resolvedUserId)
+            val isProtected = hasPin || sysLock
+            val savedVault = if (isProtected) emptyList() else PasswordVaultStore.loadPasswords(app, resolvedUserId)
+            val entryCount = if (isProtected) PasswordVaultStore.savedEntryCount(app, resolvedUserId) else savedVault.size
 
             _uiState.update { cur ->
                 val resolvedShield = cachedShieldStats ?: cur.shieldStats
@@ -294,7 +300,8 @@ class BrowserViewModel(
                     savedPasswords = savedVault,
                     vaultEntryCount = entryCount,
                     isVaultPinEnabled = hasPin,
-                    isVaultUnlocked = !hasPin,
+                    isSystemLockEnabled = sysLock,
+                    isVaultUnlocked = !isProtected,
                     shieldStats = resolvedShield,
                     totalTrackersBlocked = resolvedBlockedTotal
                 )
@@ -366,16 +373,19 @@ class BrowserViewModel(
                 if (liveDownloads.any { it.status == DownloadStatus.DOWNLOADING && it.systemDownloadId > 0L }) {
                     startDownloadProgressPolling()
                 }
-                val hasPin = withContext(Dispatchers.IO) {
-                    PasswordVaultStore.hasVaultPin(getApplication(), scopeUserId)
+                val (hasPin, sysLock) = withContext(Dispatchers.IO) {
+                    PasswordVaultStore.hasVaultPin(getApplication(), scopeUserId) to
+                        PasswordVaultStore.isSystemLockEnabled(getApplication(), scopeUserId)
                 }
-                if (hasPin) {
+                val isProtected = hasPin || sysLock
+                if (isProtected) {
                     val count = withContext(Dispatchers.IO) {
                         PasswordVaultStore.savedEntryCount(getApplication(), scopeUserId)
                     }
                     _uiState.update {
                         it.copy(
-                            isVaultPinEnabled = true,
+                            isVaultPinEnabled = hasPin,
+                            isSystemLockEnabled = sysLock,
                             isVaultUnlocked = false,
                             savedPasswords = emptyList(),
                             vaultEntryCount = count
@@ -390,6 +400,7 @@ class BrowserViewModel(
                     _uiState.update {
                         it.copy(
                             isVaultPinEnabled = false,
+                            isSystemLockEnabled = false,
                             isVaultUnlocked = true,
                             savedPasswords = vault,
                             vaultEntryCount = vault.size
@@ -953,17 +964,20 @@ class BrowserViewModel(
     // --- History ---
 
     fun recordHistory(title: String, url: String) {
+        val nowMs = System.currentTimeMillis()
         val formatter = SimpleDateFormat("h:mm a", Locale.getDefault())
         val item = HistoryItem(
             id = "h_${UUID.randomUUID().toString().take(8)}",
             title = title,
             url = url,
-            timeLabel = formatter.format(Date()),
-            group = HistoryGroup.TODAY
+            timeLabel = formatter.format(Date(nowMs)),
+            group = com.example.model.resolveHistoryGroup(nowMs, nowMs),
+            visitedAtMs = nowMs,
+            domain = com.example.model.extractHistoryDomain(url)
         )
         _uiState.update { state ->
             state.copy(
-                history = (listOf(item) + state.history).take(100),
+                history = (listOf(item) + state.history).take(300),
                 isLoginFieldFocused = false
             )
         }
@@ -985,7 +999,8 @@ class BrowserViewModel(
         clearHistory: Boolean,
         clearCookies: Boolean,
         clearCache: Boolean,
-        clearDownloads: Boolean
+        clearDownloads: Boolean,
+        cutoffMs: Long? = null
     ) {
         if (clearCookies) {
             android.webkit.CookieManager.getInstance().removeAllCookies(null)
@@ -998,8 +1013,15 @@ class BrowserViewModel(
             toDelete = VeltoDownloadManager.clearInactiveDownloads(getApplication())
         }
         if (clearHistory) {
-            _uiState.update { it.copy(history = emptyList()) }
-            viewModelScope.launch { repository.clearAllHistory() }
+            _uiState.update { state ->
+                val remaining = if (cutoffMs == null) {
+                    emptyList()
+                } else {
+                    state.history.filter { it.visitedAtMs in 1 until cutoffMs }
+                }
+                state.copy(history = remaining)
+            }
+            viewModelScope.launch { repository.clearHistorySince(cutoffMs) }
         }
         if (toDelete.isNotEmpty()) {
             viewModelScope.launch(Dispatchers.IO) {
@@ -1477,30 +1499,52 @@ class BrowserViewModel(
         val scope = _uiState.value.userId
         val valid = PasswordVaultStore.verifyVaultPin(getApplication(), scope, pin)
         if (valid) {
-            val decrypted = PasswordVaultStore.loadPasswords(getApplication(), scope).let { userVault ->
-                if (userVault.isNotEmpty()) userVault
-                else PasswordVaultStore.loadPasswords(getApplication(), "local_device")
-            }
-            _uiState.update {
-                it.copy(
-                    isVaultUnlocked = true,
-                    savedPasswords = decrypted,
-                    vaultEntryCount = decrypted.size
-                )
-            }
-            val cloudCopy = pendingCloudPasswords
-            if (_uiState.value.isSignedIn && scope != "local_device" && cloudCopy.isNotEmpty()) {
-                viewModelScope.launch(Dispatchers.IO) {
-                    reconcileCloudPasswords(scope, repository, cloudCopy)
-                }
-            }
-            showToast("Password Vault unlocked")
+            completeVaultUnlock(scope, "Password Vault unlocked")
         }
         return valid
     }
 
+    fun unlockVaultWithSystemLock() {
+        val scope = _uiState.value.userId
+        completeVaultUnlock(scope, "Password Vault unlocked with Device Lock")
+    }
+
+    fun setVaultSystemLockEnabled(enabled: Boolean) {
+        val scope = _uiState.value.userId
+        PasswordVaultStore.setSystemLockEnabled(getApplication(), scope, enabled)
+        _uiState.update { state ->
+            val stillProtected = state.isVaultPinEnabled || enabled
+            state.copy(
+                isSystemLockEnabled = enabled,
+                isVaultUnlocked = if (!stillProtected) true else state.isVaultUnlocked
+            )
+        }
+        showToast(if (enabled) "Device Lock protection enabled" else "Device Lock protection disabled")
+    }
+
+    private fun completeVaultUnlock(scope: String, toast: String) {
+        val decrypted = PasswordVaultStore.loadPasswords(getApplication(), scope).let { userVault ->
+            if (userVault.isNotEmpty()) userVault
+            else PasswordVaultStore.loadPasswords(getApplication(), "local_device")
+        }
+        _uiState.update {
+            it.copy(
+                isVaultUnlocked = true,
+                savedPasswords = decrypted,
+                vaultEntryCount = decrypted.size
+            )
+        }
+        val cloudCopy = pendingCloudPasswords
+        if (_uiState.value.isSignedIn && scope != "local_device" && cloudCopy.isNotEmpty()) {
+            viewModelScope.launch(Dispatchers.IO) {
+                reconcileCloudPasswords(scope, repository, cloudCopy)
+            }
+        }
+        showToast(toast)
+    }
+
     fun lockVault() {
-        if (!_uiState.value.isVaultPinEnabled) return
+        if (!_uiState.value.isVaultProtected) return
         _uiState.update { state ->
             state.copy(
                 isVaultUnlocked = false,
@@ -1521,11 +1565,12 @@ class BrowserViewModel(
             } else {
                 PasswordVaultStore.loadPasswords(getApplication(), scope)
             }
-            _uiState.update {
-                it.copy(
+            _uiState.update { state ->
+                val remainProtected = state.isSystemLockEnabled
+                state.copy(
                     isVaultPinEnabled = false,
-                    isVaultUnlocked = true,
-                    savedPasswords = loaded,
+                    isVaultUnlocked = if (remainProtected) state.isVaultUnlocked else true,
+                    savedPasswords = if (!remainProtected || state.isVaultUnlocked) loaded else emptyList(),
                     vaultEntryCount = loaded.size
                 )
             }
@@ -1548,7 +1593,7 @@ class BrowserViewModel(
         if (domain.isBlank()) return
         val cleanUser = username.trim()
         val state = _uiState.value
-        val existingMatch = if (!state.isVaultPinEnabled || state.isVaultUnlocked) {
+        val existingMatch = if (!state.isVaultProtected || state.isVaultUnlocked) {
             state.savedPasswords.firstOrNull { item ->
                 PasswordVaultStore.normalizeDomain(item.siteUrl) == domain &&
                     item.username.equals(cleanUser, ignoreCase = true)
@@ -1570,8 +1615,8 @@ class BrowserViewModel(
 
     fun confirmSavePendingPassword() {
         val state = _uiState.value
-        if (state.isVaultPinEnabled && !state.isVaultUnlocked) {
-            showToast("Unlock your Password Vault PIN first to save logins")
+        if (state.isVaultProtected && !state.isVaultUnlocked) {
+            showToast("Unlock your Password Vault first to save logins")
             return
         }
         val prompt = state.pendingPasswordSavePrompt ?: return
@@ -1595,8 +1640,8 @@ class BrowserViewModel(
     }
 
     fun autofillTabCredentials(tabId: String, item: SavedPasswordItem) {
-        if (_uiState.value.isVaultPinEnabled && !_uiState.value.isVaultUnlocked) {
-            showToast("Unlock your Password Vault PIN to autofill")
+        if (_uiState.value.isVaultProtected && !_uiState.value.isVaultUnlocked) {
+            showToast("Unlock your Password Vault to autofill")
             return
         }
         if (WebViewPool.autofillCredentials(tabId, item.username, item.password)) {

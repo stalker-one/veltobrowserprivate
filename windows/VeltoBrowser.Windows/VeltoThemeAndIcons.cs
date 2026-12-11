@@ -179,6 +179,34 @@ public sealed class VeltoThemePalette
                 Color.FromArgb(9, 13, 22), Color.FromArgb(7, 10, 18), Color.FromArgb(17, 24, 39),
                 Color.FromArgb(24, 34, 54), Color.FromArgb(11, 16, 28), Color.FromArgb(36, 49, 75),
                 ResolveAccentColors(accentPreset, Color.FromArgb(59, 130, 246), Color.FromArgb(6, 214, 242), Color.FromArgb(99, 102, 241))),
+            "glass_gradient" => dark
+                ? BuildDarkPalette("glass_gradient",
+                    Color.FromArgb(11, 16, 32), Color.FromArgb(8, 12, 25), Color.FromArgb(19, 27, 50),
+                    Color.FromArgb(28, 40, 72), Color.FromArgb(14, 21, 41), Color.FromArgb(68, 92, 146),
+                    ResolveAccentColors(accentPreset, Color.FromArgb(56, 189, 248), Color.FromArgb(192, 132, 252), Color.FromArgb(96, 165, 250)))
+                : new VeltoThemePalette
+                {
+                    ThemeId = "glass_gradient",
+                    IsDark = false,
+                    IsIncognito = false,
+                    WindowBg = Color.FromArgb(236, 244, 255),
+                    TabStripBg = Color.FromArgb(219, 232, 252),
+                    ToolbarBg = Color.FromArgb(245, 249, 255),
+                    CardBg = Color.FromArgb(234, 242, 255),
+                    OmniboxBg = Color.FromArgb(234, 242, 255),
+                    OmniboxFocusBg = Color.FromArgb(255, 255, 255),
+                    Border = Color.FromArgb(182, 206, 242),
+                    TextPrimary = Color.FromArgb(15, 23, 42),
+                    TextMuted = Color.FromArgb(75, 93, 126),
+                    Accent = Color.FromArgb(14, 165, 233),
+                    Cyan = Color.FromArgb(139, 92, 246),
+                    GlowSecondary = Color.FromArgb(217, 70, 239),
+                    AccentSoft = Color.FromArgb(218, 236, 255),
+                    Emerald = Color.FromArgb(5, 150, 105),
+                    Amber = Color.FromArgb(217, 119, 6),
+                    Rose = Color.FromArgb(225, 29, 72),
+                    HoverOverlay = Color.FromArgb(216, 230, 250)
+                },
             _ => BuildDarkPalette(normalized == "custom" ? "custom" : "aurora",
                 Color.FromArgb(10, 11, 20), Color.FromArgb(8, 9, 16), Color.FromArgb(18, 20, 34),
                 Color.FromArgb(26, 28, 48), Color.FromArgb(13, 16, 28), Color.FromArgb(54, 52, 88),
@@ -1106,6 +1134,8 @@ public sealed class VeltoTabVisual
     public string Title { get; set; } = "New Tab";
     public bool IsIncognito { get; set; }
     public bool IsVeltoPage { get; set; }
+    public bool IsPinned { get; set; }
+    public bool IsMuted { get; set; }
 }
 
 public sealed class VeltoChromeTabStrip : Control
@@ -1124,6 +1154,7 @@ public sealed class VeltoChromeTabStrip : Control
 
     public event Action<string>? TabSelected;
     public event Action<string>? TabCloseRequested;
+    public event Action<string, Point>? TabContextMenuRequested;
     public event Action? NewTabRequested;
     public event Action? CaptionDragRequested;
     public event Action? CaptionDoubleClickRequested;
@@ -1290,6 +1321,17 @@ public sealed class VeltoChromeTabStrip : Control
                 }
             }
         }
+        else if (e.Button == MouseButtons.Right)
+        {
+            for (int i = 0; i < _tabRects.Count; i++)
+            {
+                if (_tabRects[i].Contains(e.Location))
+                {
+                    TabContextMenuRequested?.Invoke(_tabs[i].TabId, PointToScreen(e.Location));
+                    return;
+                }
+            }
+        }
     }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -1447,9 +1489,31 @@ public sealed class VeltoChromeTabStrip : Control
                 VeltoVectorIcons.Draw(g, VeltoIconKind.Globe, iconRect, active ? Palette.Accent : Palette.TextMuted, 1.45f);
             }
 
+            float rightPad = (active || hovered) ? 27f * s : 10f * s;
+            if (tab.IsPinned)
+            {
+                float pinSize = 6f * s;
+                using var pinBrush = new SolidBrush(Palette.Accent);
+                g.FillEllipse(pinBrush, rect.Right - rightPad - pinSize - 2f * s, rect.Y + (rect.Height - pinSize) / 2f, pinSize, pinSize);
+                rightPad += pinSize + 5f * s;
+            }
+            if (tab.IsMuted)
+            {
+                float muteW = 12f * s;
+                var muteRect = new RectangleF(rect.Right - rightPad - muteW, rect.Y + (rect.Height - 10f * s) / 2f, muteW, 10f * s);
+                using var mutePen = new Pen(Palette.Rose, 1.4f * s) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+                g.DrawLine(mutePen, muteRect.X + 2f * s, muteRect.Y + 3f * s, muteRect.X + 2f * s, muteRect.Bottom - 3f * s);
+                g.DrawLine(mutePen, muteRect.X + 2f * s, muteRect.Y + 3f * s, muteRect.X + 6f * s, muteRect.Y + 1f * s);
+                g.DrawLine(mutePen, muteRect.X + 2f * s, muteRect.Bottom - 3f * s, muteRect.X + 6f * s, muteRect.Bottom - 1f * s);
+                g.DrawLine(mutePen, muteRect.X + 6f * s, muteRect.Y + 1f * s, muteRect.X + 6f * s, muteRect.Bottom - 1f * s);
+                g.DrawLine(mutePen, muteRect.X + 7.5f * s, muteRect.Y + 2f * s, muteRect.Right - 1f * s, muteRect.Bottom - 2f * s);
+                g.DrawLine(mutePen, muteRect.Right - 1f * s, muteRect.Y + 2f * s, muteRect.X + 7.5f * s, muteRect.Bottom - 2f * s);
+                rightPad += muteW + 4f * s;
+            }
+
             // Title text
             float textLeft = rect.X + (active ? 31f : 29f) * s;
-            var textRect = new Rectangle((int)textLeft, (int)rect.Y, Math.Max(10, (int)(rect.Right - 27f * s - textLeft)), (int)rect.Height);
+            var textRect = new Rectangle((int)textLeft, (int)rect.Y, Math.Max(10, (int)(rect.Right - rightPad - textLeft)), (int)rect.Height);
             TextRenderer.DrawText(
                 g,
                 tab.Title,
@@ -1562,16 +1626,22 @@ public sealed class VeltoStatusBubble : Control
         if (_isLoading && !_pulseTimer.Enabled) _pulseTimer.Start();
         else if (!_isLoading && _pulseTimer.Enabled) _pulseTimer.Stop();
 
-        int capWidth = Math.Clamp(maxContainerWidth - 28, 160, 480);
-        int textWidth;
+        int capWidth = Math.Max(220, maxContainerWidth - 24);
+        int extraW = _isLoading ? 34 : 24;
+        int maxTextW = Math.Max(120, capWidth - extraW);
+        Size measuredSingle;
+        Size measuredWrap;
         using (var font = new Font("Segoe UI", 8.5f, FontStyle.Regular))
         {
-            textWidth = TextRenderer.MeasureText(clean, font, new Size(capWidth, Height), TextFormatFlags.NoPrefix).Width;
+            measuredSingle = TextRenderer.MeasureText(clean, font, new Size(int.MaxValue, 40), TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
+            measuredWrap = TextRenderer.MeasureText(clean, font, new Size(maxTextW, 64), TextFormatFlags.NoPrefix | TextFormatFlags.WordBreak);
         }
-        int targetW = Math.Clamp(textWidth + (_isLoading ? 34 : 24), 120, capWidth);
-        if (Width != targetW)
+        bool multiLine = measuredSingle.Width > maxTextW;
+        int targetW = multiLine ? capWidth : Math.Clamp(measuredSingle.Width + extraW, 120, capWidth);
+        int targetH = multiLine ? Math.Clamp(measuredWrap.Height + 10, 28, 42) : 26;
+        if (Width != targetW || Height != targetH)
         {
-            Width = targetW;
+            Size = new Size(targetW, targetH);
             ApplyRoundedRegion();
         }
         BackColor = Palette.ToolbarBg;
@@ -1619,14 +1689,14 @@ public sealed class VeltoStatusBubble : Control
         }
 
         using var font = new Font("Segoe UI", 8.5f, FontStyle.Regular);
-        var textRect = new Rectangle(textLeft, 0, Math.Max(10, Width - textLeft - 8), Height);
+        var textRect = new Rectangle(textLeft, 2, Math.Max(10, Width - textLeft - 8), Math.Max(16, Height - 4));
         TextRenderer.DrawText(
             g,
             _statusText,
             font,
             textRect,
             Palette.TextMuted,
-            TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.PathEllipsis | TextFormatFlags.NoPrefix);
+            TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
     }
 
     protected override void Dispose(bool disposing)

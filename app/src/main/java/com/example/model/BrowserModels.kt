@@ -17,7 +17,8 @@ enum class ThemeStyle(
     EMERALD_CYBER("Emerald Shield", "Matrix Green & Teal", 0xFF059669, 0xFF14B8A6),
     AMETHYST_DUSK("Amethyst Dusk", "Violet & Indigo", 0xFF7C3AED, 0xFF6366F1),
     SUNSET_CORAL("Crimson Sunset", "Coral Rose & Amber", 0xFFE11D48, 0xFFF59E0B),
-    MONO_SLATE("Nordic Slate", "Minimal Graphite & Sky", 0xFF334155, 0xFF0EA5E9)
+    MONO_SLATE("Nordic Slate", "Minimal Graphite & Sky", 0xFF334155, 0xFF0EA5E9),
+    GLASS_GRADIENT("Glass Gradient", "Frosted Aurora Translucent", 0xFF38BDF8, 0xFFA855F7)
 }
 
 enum class FontStyle(
@@ -113,7 +114,53 @@ data class BookmarkItem(
 
 enum class HistoryGroup(val label: String) {
     TODAY("Today"),
-    EARLIER("Earlier")
+    YESTERDAY("Yesterday"),
+    THIS_WEEK("Last 7 Days"),
+    OLDER("Older");
+
+    companion object {
+        fun fromWire(raw: String?, visitedAtMs: Long, nowMs: Long = System.currentTimeMillis()): HistoryGroup {
+            return when (raw?.trim()?.uppercase()) {
+                "TODAY" -> TODAY
+                "YESTERDAY" -> YESTERDAY
+                "THIS_WEEK" -> THIS_WEEK
+                "OLDER", "EARLIER" -> OLDER
+                else -> resolveHistoryGroup(visitedAtMs, nowMs)
+            }
+        }
+    }
+}
+
+fun resolveHistoryGroup(visitedAtMs: Long, nowMs: Long = System.currentTimeMillis()): HistoryGroup {
+    if (visitedAtMs <= 0L) return HistoryGroup.TODAY
+    val calNow = java.util.Calendar.getInstance().apply {
+        timeInMillis = nowMs
+        set(java.util.Calendar.HOUR_OF_DAY, 0)
+        set(java.util.Calendar.MINUTE, 0)
+        set(java.util.Calendar.SECOND, 0)
+        set(java.util.Calendar.MILLISECOND, 0)
+    }
+    val todayStart = calNow.timeInMillis
+    val yesterdayStart = todayStart - 86_400_000L
+    val weekStart = todayStart - (6L * 86_400_000L)
+    return when {
+        visitedAtMs >= todayStart -> HistoryGroup.TODAY
+        visitedAtMs >= yesterdayStart -> HistoryGroup.YESTERDAY
+        visitedAtMs >= weekStart -> HistoryGroup.THIS_WEEK
+        else -> HistoryGroup.OLDER
+    }
+}
+
+fun extractHistoryDomain(url: String): String {
+    val clean = url.trim()
+    if (clean.startsWith("velto://", ignoreCase = true)) return "velto"
+    return runCatching {
+        val candidate = if (clean.contains("://")) clean else "https://$clean"
+        android.net.Uri.parse(candidate).host
+            ?.lowercase(java.util.Locale.US)
+            ?.removePrefix("www.")
+            .orEmpty()
+    }.getOrDefault("")
 }
 
 @Immutable
@@ -122,7 +169,9 @@ data class HistoryItem(
     val title: String,
     val url: String,
     val timeLabel: String,
-    val group: HistoryGroup
+    val group: HistoryGroup,
+    val visitedAtMs: Long = System.currentTimeMillis(),
+    val domain: String = extractHistoryDomain(url)
 )
 
 enum class DownloadStatus(val label: String) {

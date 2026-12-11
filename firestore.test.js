@@ -126,6 +126,35 @@ describe('Velto-Browser Firestore Security Rules', () => {
       url: 'https://example.com',
       timeLabel: '10:15 AM',
       groupName: 'TODAY',
+      visitedAtMs: Date.now() - 1000,
+      domain: 'example.com',
+      createdAt: created,
+      updatedAt: created
+    }));
+    await assertSucceeds(db.doc('users/alice/history/hist_2').set({
+      title: 'Yesterday Visit',
+      url: 'https://developer.android.com',
+      timeLabel: 'Yesterday, 4:00 PM',
+      groupName: 'YESTERDAY',
+      visitedAtMs: Date.now() - 86400000,
+      domain: 'developer.android.com',
+      createdAt: created,
+      updatedAt: created
+    }));
+    await assertFails(db.doc('users/alice/history/hist_bad_group').set({
+      title: 'Bad Group',
+      url: 'https://example.com',
+      timeLabel: 'Now',
+      groupName: 'INVALID_GROUP',
+      createdAt: created,
+      updatedAt: created
+    }));
+    await assertFails(db.doc('users/alice/history/hist_bad_ts').set({
+      title: 'Bad Ts',
+      url: 'https://example.com',
+      timeLabel: 'Now',
+      groupName: 'TODAY',
+      visitedAtMs: -10,
       createdAt: created,
       updatedAt: created
     }));

@@ -590,15 +590,24 @@ fun AddBookmarkDialog(
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ClearBrowsingDataDialog(
     onDismiss: () -> Unit,
-    onConfirm: (history: Boolean, cookies: Boolean, cache: Boolean, downloads: Boolean) -> Unit
+    onConfirm: (history: Boolean, cookies: Boolean, cache: Boolean, downloads: Boolean, cutoffMs: Long?) -> Unit
 ) {
     var clearHistory by rememberSaveable { mutableStateOf(true) }
     var clearCookies by rememberSaveable { mutableStateOf(true) }
     var clearCache by rememberSaveable { mutableStateOf(true) }
     var clearDownloads by rememberSaveable { mutableStateOf(false) }
+    var selectedRangeIndex by rememberSaveable { mutableStateOf(3) }
+
+    val ranges = listOf(
+        "Last Hour" to 3_600_000L,
+        "Last 24h" to 86_400_000L,
+        "Last 7 Days" to 7L * 86_400_000L,
+        "All Time" to null
+    )
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -611,13 +620,30 @@ fun ClearBrowsingDataDialog(
         },
         title = { Text("Clear Browsing Data", style = MaterialTheme.typography.titleLarge) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "Choose which browsing records to remove from Velto-Browser:",
+                    text = "Time Range:",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    ranges.forEachIndexed { idx, (label, _) ->
+                        FilterChip(
+                            selected = selectedRangeIndex == idx,
+                            onClick = { selectedRangeIndex = idx },
+                            label = { Text(label, style = MaterialTheme.typography.labelSmall) }
+                        )
+                    }
+                }
+                Text(
+                    text = "Choose which browsing records to remove:",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Spacer(Modifier.height(4.dp))
                 ClearCheckRow("Browsing History (Synced)", clearHistory) { clearHistory = it }
                 ClearCheckRow("Cookies & Site Data", clearCookies) { clearCookies = it }
                 ClearCheckRow("Cached Images & Files", clearCache) { clearCache = it }
@@ -626,7 +652,11 @@ fun ClearBrowsingDataDialog(
         },
         confirmButton = {
             Button(
-                onClick = { onConfirm(clearHistory, clearCookies, clearCache, clearDownloads) },
+                onClick = {
+                    val windowMs = ranges.getOrNull(selectedRangeIndex)?.second
+                    val cutoff = windowMs?.let { System.currentTimeMillis() - it }
+                    onConfirm(clearHistory, clearCookies, clearCache, clearDownloads, cutoff)
+                },
                 colors = ButtonDefaults.buttonColors(containerColor = DangerRose),
                 modifier = Modifier.testTag("confirm_clear_data_button")
             ) {

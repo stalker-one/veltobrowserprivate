@@ -47,6 +47,50 @@ public sealed class HistoryEntry
     public string Title { get; set; } = "";
     public string Url { get; set; } = "";
     public string VisitedAt { get; set; } = DateTime.Now.ToString("MMM d, h:mm tt");
+    public long VisitedAtMs { get; set; } = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+    public string GroupName { get; set; } = "TODAY";
+    public string Domain { get; set; } = "";
+
+    public static string ExtractDomain(string url)
+    {
+        if (string.IsNullOrWhiteSpace(url)) return "";
+        string raw = url.Trim();
+        if (!raw.Contains("://", StringComparison.Ordinal)) raw = "https://" + raw;
+        if (Uri.TryCreate(raw, UriKind.Absolute, out Uri? u) && !string.IsNullOrWhiteSpace(u.Host))
+        {
+            string host = u.Host.ToLowerInvariant();
+            if (host.StartsWith("www.")) host = host[4..];
+            if (host.StartsWith("m.")) host = host[2..];
+            return host;
+        }
+        return "";
+    }
+
+    public static string ResolveHistoryGroupName(long visitedAtMs)
+    {
+        if (visitedAtMs <= 0) return "OLDER";
+        var localVisit = DateTimeOffset.FromUnixTimeMilliseconds(visitedAtMs).ToLocalTime().Date;
+        var today = DateTime.Now.Date;
+        int diffDays = (int)(today - localVisit).TotalDays;
+        return diffDays switch
+        {
+            <= 0 => "TODAY",
+            1 => "YESTERDAY",
+            <= 7 => "THIS_WEEK",
+            _ => "OLDER"
+        };
+    }
+
+    public static string NormalizeGroupName(string? groupName, long visitedAtMs)
+    {
+        string up = (groupName ?? "").Trim().ToUpperInvariant();
+        return up switch
+        {
+            "TODAY" or "YESTERDAY" or "THIS_WEEK" or "OLDER" => up,
+            "EARLIER" => "OLDER",
+            _ => ResolveHistoryGroupName(visitedAtMs)
+        };
+    }
 }
 
 public sealed class ClosedTabRecord

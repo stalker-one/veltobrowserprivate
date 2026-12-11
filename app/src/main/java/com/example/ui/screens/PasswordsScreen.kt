@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import android.app.Activity
+import android.app.KeyguardManager
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -34,6 +36,7 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
@@ -102,11 +105,15 @@ fun PasswordsScreen(
     onShowToast: (String) -> Unit,
     onSetVaultPin: (String) -> Boolean = { false },
     onUnlockVault: (String) -> Boolean = { false },
+    onUnlockWithSystemLock: () -> Unit = {},
+    onToggleSystemLock: (Boolean) -> Unit = {},
     onLockVault: () -> Unit = {},
     onRemoveVaultPin: (String) -> Boolean = { false }
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
+    val keyguardManager = remember(context) { context.getSystemService(KeyguardManager::class.java) }
+    val isDeviceSecure = remember(keyguardManager) { keyguardManager?.isDeviceSecure == true }
 
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var editingItem by remember { mutableStateOf<SavedPasswordItem?>(null) }
@@ -118,7 +125,30 @@ fun PasswordsScreen(
     var unlockError by remember { mutableStateOf<String?>(null) }
     var unlockShowChars by remember { mutableStateOf(false) }
 
-    if (uiState.isVaultPinEnabled && !uiState.isVaultUnlocked) {
+    val deviceLockLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            unlockPin = ""
+            unlockError = null
+            onUnlockWithSystemLock()
+        }
+    }
+
+    val launchDeviceLock: () -> Unit = {
+        @Suppress("DEPRECATION")
+        val intent = keyguardManager?.createConfirmDeviceCredentialIntent(
+            "Unlock Velto Password Vault",
+            "Verify your device PIN, pattern, or biometric to access saved passwords"
+        )
+        if (intent != null) {
+            deviceLockLauncher.launch(intent)
+        } else {
+            onShowToast("Set a device screen lock in Android Settings first")
+        }
+    }
+
+    if (uiState.isVaultProtected && !uiState.isVaultUnlocked) {
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
@@ -161,68 +191,89 @@ fun PasswordsScreen(
                         textAlign = TextAlign.Center
                     )
                     Text(
-                        text = "Protected with Keystore AES-256-GCM + Master PIN (${uiState.vaultEntryCount} encrypted logins). Enter your PIN to view or autofill passwords.",
+                        text = buildString {
+                            append("Protected with Keystore AES-256-GCM")
+                            if (uiState.isVaultPinEnabled) append(" + Master PIN")
+                            if (uiState.isSystemLockEnabled) append(" + Device Lock")
+                            append(" (${uiState.vaultEntryCount} encrypted logins).")
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
                     )
-                    val submitUnlock = {
-                        if (onUnlockVault(unlockPin)) {
-                            unlockPin = ""
-                            unlockError = null
-                        } else {
-                            unlockError = "Incorrect Vault PIN. Please try again."
+                    if (uiState.isVaultPinEnabled) {
+                        val submitUnlock = {
+                            if (onUnlockVault(unlockPin)) {
+                                unlockPin = ""
+                                unlockError = null
+                            } else {
+                                unlockError = "Incorrect Vault PIN. Please try again."
+                            }
+                        }
+                        OutlinedTextField(
+                            value = unlockPin,
+                            onValueChange = {
+                                unlockPin = it
+                                unlockError = null
+                            },
+                            label = { Text("Enter Master PIN") },
+                            singleLine = true,
+                            isError = unlockError != null,
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Password,
+                                imeAction = ImeAction.Done
+                            ),
+                            keyboardActions = KeyboardActions(onDone = {
+                                if (unlockPin.isNotBlank()) submitUnlock()
+                            }),
+                            visualTransformation = if (unlockShowChars) VisualTransformation.None else PasswordVisualTransformation(),
+                            trailingIcon = {
+                                IconButton(onClick = { unlockShowChars = !unlockShowChars }) {
+                                    Icon(
+                                        imageVector = if (unlockShowChars) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                        contentDescription = if (unlockShowChars) "Hide PIN" else "Show PIN"
+                                    )
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("vault_unlock_pin_input")
+                        )
+                        if (unlockError != null) {
+                            Text(
+                                text = unlockError!!,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = DangerRose
+                            )
+                        }
+                        Button(
+                            onClick = submitUnlock,
+                            enabled = unlockPin.isNotBlank(),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = VeltoBlue),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("vault_unlock_button")
+                        ) {
+                            Icon(Icons.Filled.LockOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Unlock Vault")
                         }
                     }
-                    OutlinedTextField(
-                        value = unlockPin,
-                        onValueChange = {
-                            unlockPin = it
-                            unlockError = null
-                        },
-                        label = { Text("Enter Master PIN") },
-                        singleLine = true,
-                        isError = unlockError != null,
-                        keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.Password,
-                            imeAction = ImeAction.Done
-                        ),
-                        keyboardActions = KeyboardActions(onDone = {
-                            if (unlockPin.isNotBlank()) submitUnlock()
-                        }),
-                        visualTransformation = if (unlockShowChars) VisualTransformation.None else PasswordVisualTransformation(),
-                        trailingIcon = {
-                            IconButton(onClick = { unlockShowChars = !unlockShowChars }) {
-                                Icon(
-                                    imageVector = if (unlockShowChars) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
-                                    contentDescription = if (unlockShowChars) "Hide PIN" else "Show PIN"
-                                )
-                            }
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("vault_unlock_pin_input")
-                    )
-                    if (unlockError != null) {
-                        Text(
-                            text = unlockError!!,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = DangerRose
-                        )
-                    }
-                    Button(
-                        onClick = submitUnlock,
-                        enabled = unlockPin.isNotBlank(),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = VeltoBlue),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("vault_unlock_button")
-                    ) {
-                        Icon(Icons.Filled.LockOpen, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Unlock Vault")
+                    if (uiState.isSystemLockEnabled && isDeviceSecure) {
+                        OutlinedButton(
+                            onClick = launchDeviceLock,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("vault_unlock_system_lock_button")
+                        ) {
+                            Icon(Icons.Filled.Fingerprint, contentDescription = null, modifier = Modifier.size(19.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Unlock with Device Lock")
+                        }
                     }
                 }
             }
@@ -319,56 +370,104 @@ fun PasswordsScreen(
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 12.dp, vertical = 10.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.Shield,
-                            contentDescription = null,
-                            tint = ShieldEmerald,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = if (uiState.isVaultPinEnabled) {
-                                "Master PIN Active · Keystore AES-256-GCM"
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Shield,
+                                contentDescription = null,
+                                tint = ShieldEmerald,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = when {
+                                    uiState.isVaultPinEnabled && uiState.isSystemLockEnabled -> "PIN + Device Lock Active · AES-256-GCM"
+                                    uiState.isVaultPinEnabled -> "Master PIN Active · Keystore AES-256-GCM"
+                                    uiState.isSystemLockEnabled -> "Device Lock Active · Keystore AES-256-GCM"
+                                    else -> "Encrypted with Keystore AES-256-GCM"
+                                },
+                                style = MaterialTheme.typography.labelLarge,
+                                modifier = Modifier.weight(1f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (!uiState.isVaultPinEnabled) {
+                                OutlinedButton(
+                                    onClick = { showSetPinDialog = true },
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.testTag("passwords_set_pin_button")
+                                ) {
+                                    Icon(Icons.Filled.Lock, null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Set Vault PIN")
+                                }
                             } else {
-                                "Encrypted with Keystore AES-256-GCM"
-                            },
-                            style = MaterialTheme.typography.labelLarge,
-                            modifier = Modifier.weight(1f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        if (!uiState.isVaultPinEnabled) {
-                            OutlinedButton(
-                                onClick = { showSetPinDialog = true },
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.testTag("passwords_set_pin_button")
-                            ) {
-                                Icon(Icons.Filled.Lock, null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Set Vault PIN")
+                                TextButton(
+                                    onClick = { showRemovePinDialog = true },
+                                    modifier = Modifier.testTag("passwords_remove_pin_button")
+                                ) {
+                                    Text("Remove PIN")
+                                }
                             }
-                        } else {
-                            OutlinedButton(
-                                onClick = onLockVault,
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.testTag("passwords_lock_vault_button")
-                            ) {
-                                Icon(Icons.Filled.Lock, null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Lock")
+                            if (uiState.isVaultProtected) {
+                                OutlinedButton(
+                                    onClick = onLockVault,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.testTag("passwords_lock_vault_button")
+                                ) {
+                                    Icon(Icons.Filled.Lock, null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Lock")
+                                }
                             }
-                            TextButton(
-                                onClick = { showRemovePinDialog = true },
-                                modifier = Modifier.testTag("passwords_remove_pin_button")
-                            ) {
-                                Text("Remove PIN")
+                        }
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Fingerprint,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "System Lock / Biometric Unlock",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = if (isDeviceSecure) {
+                                        "Require Android screen lock, PIN, or fingerprint to view or autofill"
+                                    } else {
+                                        "Set a screen lock in Android Settings to enable"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
+                            Switch(
+                                checked = uiState.isSystemLockEnabled,
+                                onCheckedChange = { enable ->
+                                    if (enable && !isDeviceSecure) {
+                                        onShowToast("Set a device PIN, pattern, or fingerprint in Android Settings first")
+                                    } else {
+                                        onToggleSystemLock(enable)
+                                    }
+                                },
+                                modifier = Modifier.testTag("passwords_system_lock_switch")
+                            )
                         }
                     }
                 }

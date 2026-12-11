@@ -1,9 +1,13 @@
 package com.example.ui.screens
 
+import android.app.Activity
+import android.app.KeyguardManager
 import android.os.Bundle
 import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.TextView
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -26,6 +30,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Key
@@ -42,6 +47,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Surface
@@ -59,6 +65,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -93,6 +100,8 @@ fun WebPageScreen(
     onCloseFindInPage: () -> Unit,
     matchingPasswords: List<SavedPasswordItem>,
     isVaultLocked: Boolean = false,
+    isVaultPinEnabled: Boolean = false,
+    isSystemLockEnabled: Boolean = false,
     isLoginFieldFocused: Boolean = false,
     pendingPasswordSavePrompt: PendingPasswordSavePrompt?,
     onSaveWebBundle: (Bundle) -> Unit,
@@ -102,11 +111,15 @@ fun WebPageScreen(
     onCredentialsCaptured: (url: String, username: String, password: String) -> Unit,
     onLoginFieldFocused: (url: String, isPasswordField: Boolean) -> Unit = { _, _ -> },
     onUnlockVaultPin: (String) -> Boolean = { false },
+    onUnlockVaultWithSystemLock: () -> Unit = {},
     onAutofillCredentials: (SavedPasswordItem) -> Unit,
     onConfirmSavePassword: () -> Unit,
     onDismissSavePassword: () -> Unit,
     onSummarizePage: () -> Unit
 ) {
+    val context = LocalContext.current
+    val keyguardManager = remember(context) { context.getSystemService(KeyguardManager::class.java) }
+    val isDeviceSecure = remember(keyguardManager) { keyguardManager?.isDeviceSecure == true }
     val latestFlags by rememberUpdatedState(extensionFlags)
     val latestMetadataCallback by rememberUpdatedState(onMetadataUpdate)
     val latestTrackerCallback by rememberUpdatedState(onTrackerBlocked)
@@ -119,6 +132,29 @@ fun WebPageScreen(
     var unlockPinInput by remember { mutableStateOf("") }
     var unlockError by remember { mutableStateOf<String?>(null) }
     var showPinChars by remember { mutableStateOf(false) }
+
+    val deviceLockLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            showUnlockDialog = false
+            unlockPinInput = ""
+            unlockError = null
+            onUnlockVaultWithSystemLock()
+        }
+    }
+    val launchSystemLock: () -> Unit = {
+        @Suppress("DEPRECATION")
+        val intent = keyguardManager?.createConfirmDeviceCredentialIntent(
+            "Unlock Velto Password Vault",
+            "Verify your device PIN, pattern, or biometric to decrypt passwords"
+        )
+        if (intent != null) {
+            deviceLockLauncher.launch(intent)
+        } else {
+            unlockError = "Device lock is not configured on this Android device."
+        }
+    }
 
     DisposableEffect(tabId) {
         onDispose {
@@ -220,9 +256,13 @@ fun WebPageScreen(
             ) {
                 SmallFloatingActionButton(
                     onClick = {
-                        unlockPinInput = ""
-                        unlockError = null
-                        showUnlockDialog = true
+                        if (isSystemLockEnabled && !isVaultPinEnabled && isDeviceSecure) {
+                            launchSystemLock()
+                        } else {
+                            unlockPinInput = ""
+                            unlockError = null
+                            showUnlockDialog = true
+                        }
                     },
                     containerColor = MaterialTheme.colorScheme.tertiaryContainer,
                     contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
@@ -325,33 +365,52 @@ fun WebPageScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "Enter your Master Vault PIN to decrypt and autofill saved logins.",
+                        text = if (isVaultPinEnabled) {
+                            "Enter your Master Vault PIN or verify with Device Lock to autofill saved logins."
+                        } else {
+                            "Verify with Device Lock to decrypt and autofill saved logins."
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    OutlinedTextField(
-                        value = unlockPinInput,
-                        onValueChange = {
-                            unlockPinInput = it
-                            unlockError = null
-                        },
-                        label = { Text("Master PIN") },
-                        singleLine = true,
-                        isError = unlockError != null,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
-                        visualTransformation = if (showPinChars) VisualTransformation.None else PasswordVisualTransformation(),
-                        trailingIcon = {
-                            IconButton(onClick = { showPinChars = !showPinChars }) {
-                                Icon(
-                                    if (showPinChars) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
-                                    contentDescription = "Toggle PIN visibility"
-                                )
-                            }
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("web_unlock_pin_input")
-                    )
+                    if (isVaultPinEnabled) {
+                        OutlinedTextField(
+                            value = unlockPinInput,
+                            onValueChange = {
+                                unlockPinInput = it
+                                unlockError = null
+                            },
+                            label = { Text("Master PIN") },
+                            singleLine = true,
+                            isError = unlockError != null,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+                            visualTransformation = if (showPinChars) VisualTransformation.None else PasswordVisualTransformation(),
+                            trailingIcon = {
+                                IconButton(onClick = { showPinChars = !showPinChars }) {
+                                    Icon(
+                                        if (showPinChars) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                        contentDescription = "Toggle PIN visibility"
+                                    )
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("web_unlock_pin_input")
+                        )
+                    }
+                    if (isSystemLockEnabled && isDeviceSecure) {
+                        OutlinedButton(
+                            onClick = launchSystemLock,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("web_unlock_system_lock_button")
+                        ) {
+                            Icon(Icons.Filled.Fingerprint, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Unlock with Device Lock")
+                        }
+                    }
                     if (unlockError != null) {
                         Text(
                             text = unlockError!!,
@@ -362,20 +421,22 @@ fun WebPageScreen(
                 }
             },
             confirmButton = {
-                Button(
-                    onClick = {
-                        if (onUnlockVaultPin(unlockPinInput)) {
-                            showUnlockDialog = false
-                            unlockPinInput = ""
-                            unlockError = null
-                        } else {
-                            unlockError = "Incorrect Vault PIN"
-                        }
-                    },
-                    enabled = unlockPinInput.isNotBlank(),
-                    modifier = Modifier.testTag("web_unlock_pin_confirm")
-                ) {
-                    Text("Unlock")
+                if (isVaultPinEnabled) {
+                    Button(
+                        onClick = {
+                            if (onUnlockVaultPin(unlockPinInput)) {
+                                showUnlockDialog = false
+                                unlockPinInput = ""
+                                unlockError = null
+                            } else {
+                                unlockError = "Incorrect Vault PIN"
+                            }
+                        },
+                        enabled = unlockPinInput.isNotBlank(),
+                        modifier = Modifier.testTag("web_unlock_pin_confirm")
+                    ) {
+                        Text("Unlock")
+                    }
                 }
             },
             dismissButton = {

@@ -125,11 +125,15 @@ service cloud.firestore {
     }
 
     function isValidHistoryCreate(data) {
-      return data.keys().hasOnly(['title', 'url', 'timeLabel', 'groupName', 'createdAt', 'updatedAt'])
+      return data.keys().hasOnly([
+          'title', 'url', 'timeLabel', 'groupName', 'visitedAtMs', 'domain', 'createdAt', 'updatedAt'
+        ])
         && isValidStr(data.title, 1, 240)
         && isValidStr(data.url, 1, 2048)
         && isValidStr(data.timeLabel, 1, 64)
-        && data.groupName in ['TODAY', 'EARLIER']
+        && data.groupName in ['TODAY', 'YESTERDAY', 'THIS_WEEK', 'OLDER', 'EARLIER']
+        && (!('visitedAtMs' in data) || (data.visitedAtMs is int && data.visitedAtMs >= 0))
+        && (!('domain' in data) || isValidStr(data.domain, 0, 180))
         && data.createdAt is timestamp && data.createdAt <= request.time
         && data.updatedAt is timestamp && data.updatedAt <= request.time;
     }

@@ -85,6 +85,8 @@
         "url": { "type": "string" },
         "timeLabel": { "type": "string" },
         "groupName": { "type": "string" },
+        "visitedAtMs": { "type": "integer" },
+        "domain": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

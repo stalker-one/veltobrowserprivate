@@ -38,6 +38,7 @@ public sealed class VeltoInternalStatePayload
     public List<BookmarkEntry> Bookmarks { get; init; } = new();
     public List<HistoryEntry> History { get; init; } = new();
     public bool VaultHasPin { get; init; }
+    public bool VaultUseSystemLock { get; init; }
     public bool VaultUnlocked { get; init; } = true;
     public List<SavedPasswordEntry> Passwords { get; init; } = new();
     public List<BrowserExtensionEntry> Extensions { get; init; } = new();
@@ -206,6 +207,34 @@ public static class InternalPagesRenderer
       radial-gradient(ellipse 62% 48% at 80% 30%, rgba(168,85,247,0.32), transparent 58%),
       radial-gradient(ellipse 70% 50% at 50% 88%, rgba(225,29,72,0.22), transparent 60%),
       linear-gradient(152deg, #12090e 0%, #230f18 50%, #0e080d 100%);
+  }
+  body.theme-glass_gradient {
+    --accent: #0ea5e9;
+    --cyan: #8b5cf6;
+    --glow2: #ec4899;
+    --card: rgba(255,255,255,0.62);
+    --card-soft: rgba(238,245,255,0.70);
+    --border: rgba(255,255,255,0.65);
+    --border-strong: rgba(14,165,233,0.48);
+    --theme-scene:
+      radial-gradient(ellipse 75% 58% at 15% 15%, rgba(56,189,248,0.38), transparent 60%),
+      radial-gradient(ellipse 68% 55% at 85% 22%, rgba(167,139,250,0.34), transparent 58%),
+      radial-gradient(ellipse 74% 52% at 52% 90%, rgba(244,114,182,0.22), transparent 60%),
+      linear-gradient(148deg, #edf6ff 0%, #e4ecff 48%, #f3e8ff 100%);
+  }
+  body.dark.theme-glass_gradient {
+    --accent: #38bdf8;
+    --cyan: #c084fc;
+    --glow2: #f472b6;
+    --card: rgba(22,32,62,0.46);
+    --card-soft: rgba(34,48,88,0.52);
+    --border: rgba(148,197,255,0.22);
+    --border-strong: rgba(56,189,248,0.52);
+    --theme-scene:
+      radial-gradient(ellipse 72% 55% at 16% 18%, rgba(14,165,233,0.38), transparent 58%),
+      radial-gradient(ellipse 66% 52% at 84% 24%, rgba(168,85,247,0.42), transparent 56%),
+      radial-gradient(ellipse 70% 50% at 48% 88%, rgba(236,72,153,0.26), transparent 60%),
+      linear-gradient(148deg, #070d1d 0%, #101936 48%, #161030 100%);
   }
   body.incognito {
     color-scheme: dark;
@@ -1352,6 +1381,8 @@ public static class InternalPagesRenderer
   let dlFilter = "All";
   let bmFilter = "";
   let histFilter = "";
+  let histGroupFilter = "ALL";
+  let histDomainFilter = "";
 
   const send = (type, payload = {}) => {
     window.chrome.webview.postMessage(JSON.stringify({ type, ...payload }));
@@ -1511,6 +1542,7 @@ public static class InternalPagesRenderer
 
   const THEME_PRESETS = [
     { id: "aurora", name: "Aurora Nebula", sub: "Violet & cyan clouds", grad: "linear-gradient(135deg,#0f1636,#6d28d9 48%,#06b6d4)", dark: true },
+    { id: "glass_gradient", name: "Glass Gradient", sub: "Frosted translucent glass", grad: "linear-gradient(135deg,#0ea5e9,#8b5cf6 52%,#ec4899)", dark: true },
     { id: "obsidian", name: "Obsidian Night", sub: "Deep sapphire", grad: "linear-gradient(135deg,#070b14,#1e3a8a 52%,#06b6d4)", dark: true },
     { id: "cyberpunk", name: "Cyber Sunset", sub: "Crimson & gold", grad: "linear-gradient(135deg,#13081f,#be123c 50%,#f59e0b)", dark: true },
     { id: "emerald", name: "Emerald Aurora", sub: "Pine & northern lights", grad: "linear-gradient(135deg,#05110f,#059669 52%,#06d6f2)", dark: true },
@@ -1616,11 +1648,11 @@ public static class InternalPagesRenderer
   const applyBodyClass = () => {
     const tid = (state.themeId || "aurora").toLowerCase();
     const lid = activeLayoutId();
-    const isLightTheme = tid === "daylight" || (!state.darkMode && (tid === "custom" || tid === "obsidian"));
+    const isLightTheme = tid === "daylight" || (!state.darkMode && (tid === "custom" || tid === "obsidian" || tid === "glass_gradient"));
     const useDark = state.isIncognito || (!isLightTheme && (state.darkMode || tid !== "daylight"));
     document.body.classList.toggle("dark", useDark);
     document.body.classList.toggle("incognito", !!state.isIncognito);
-    ["aurora", "obsidian", "cyberpunk", "emerald", "crimson", "daylight", "custom"].forEach(k => {
+    ["aurora", "glass_gradient", "obsidian", "cyberpunk", "emerald", "crimson", "daylight", "custom"].forEach(k => {
       document.body.classList.toggle("theme-" + k, tid === k && !state.isIncognito);
     });
     ["glass", "zen", "cockpit", "classic"].forEach(k => {
@@ -1672,7 +1704,7 @@ public static class InternalPagesRenderer
     const expanded = isSidebarExpanded();
     const hasUpdate = !!(state.releaseInfo && state.releaseInfo.isUpdateAvailable);
     const cur = (state.route === "incognito") ? "start" : state.route;
-    const vaultBadge = (state.vaultHasPin && !state.vaultUnlocked) ? "Locked" : (state.passwords.length || "");
+    const vaultBadge = ((state.vaultHasPin || state.vaultUseSystemLock) && !state.vaultUnlocked) ? "Locked" : (state.passwords.length || "");
     const sh = state.shieldStats || {};
     const shieldTotal = sh.totalBlocked ?? ((sh.adsBlocked || 0) + (sh.youTubeAdsBlocked || 0) + (sh.trackersBlocked || 0));
     const acc = state.account || {};
@@ -1792,7 +1824,7 @@ public static class InternalPagesRenderer
     const activeExt = state.extensions.filter(e => e.enabled).length;
     const hasUpdate = !!(state.releaseInfo && state.releaseInfo.isUpdateAvailable);
     const activeThemeObj = THEME_PRESETS.find(t => t.id === state.themeId) || { name: state.themeId === "custom" ? "Custom Image" : "Aurora Nebula" };
-    const vaultLabel = (state.vaultHasPin && !state.vaultUnlocked)
+    const vaultLabel = ((state.vaultHasPin || state.vaultUseSystemLock) && !state.vaultUnlocked)
       ? "Vault Locked"
       : `${state.passwords.length} Saved Logins`;
 
@@ -1822,7 +1854,7 @@ public static class InternalPagesRenderer
         <button class="quick-card" onclick="window.__nav('velto://passwords')">
           <div class="quick-icon" style="background:rgba(217,70,239,0.18)">${iconSvg("key", 18, "var(--accent)")}</div>
           <div class="quick-card-title">Passwords</div>
-          <div class="quick-card-sub">${state.vaultHasPin && !state.vaultUnlocked ? "Locked" : state.passwords.length + " saved"}</div>
+          <div class="quick-card-sub">${(state.vaultHasPin || state.vaultUseSystemLock) && !state.vaultUnlocked ? "Locked" : state.passwords.length + " saved"}</div>
         </button>
         <button class="quick-card" onclick="window.__nav('velto://extensions')">
           <div class="quick-icon" style="background:rgba(59,130,246,0.18)">${iconSvg("ext", 18, "#60a5fa")}</div>
@@ -1972,7 +2004,7 @@ public static class InternalPagesRenderer
             <div class="hero-badges">
               <span class="status-pill ok">${iconSvg("shield", 14, "currentColor")} ${state.adBlockerEnabled ? "Velto Shield Active" : "Shield Paused"}</span>
               <span class="status-pill">${iconSvg("ext", 14, "currentColor")} ${activeExt} Extensions Active</span>
-              <span class="status-pill">${iconSvg(state.vaultHasPin && !state.vaultUnlocked ? "lock" : "key", 14, "currentColor")} ${esc(vaultLabel)}</span>
+              <span class="status-pill">${iconSvg((state.vaultHasPin || state.vaultUseSystemLock) && !state.vaultUnlocked ? "lock" : "key", 14, "currentColor")} ${esc(vaultLabel)}</span>
             </div>
           </div>
 
@@ -2083,12 +2115,13 @@ public static class InternalPagesRenderer
   };
 
   const renderPasswords = () => {
-    if (state.vaultHasPin && !state.vaultUnlocked) {
+    const isProtected = !!(state.vaultHasPin || state.vaultUseSystemLock);
+    if (isProtected && !state.vaultUnlocked) {
       return `
         <div class="page-header">
           <div>
             <h1 class="page-title">Password Manager</h1>
-            <p class="page-sub">Protected by AES-256-GCM + Windows DPAPI hardware envelope &amp; Master PIN.</p>
+            <p class="page-sub">Protected by AES-256-GCM + Windows DPAPI hardware envelope${state.vaultUseSystemLock ? " &amp; Windows System Lock" : ""}${state.vaultHasPin ? " &amp; Master PIN" : ""}.</p>
           </div>
           <span class="pill accent">${iconSvg("lock", 13, "currentColor")} Encrypted Vault Locked</span>
         </div>
@@ -2099,34 +2132,44 @@ public static class InternalPagesRenderer
           </div>
           <h2 style="margin:0;font-size:20px;font-weight:800">Unlock Encrypted Vault</h2>
           <p style="margin:4px 0 12px;font-size:13px;color:var(--muted);line-height:1.5">
-            Enter your Master Vault PIN to view credentials, export CSV, or use 1-click autofill across websites.
+            Verify with ${state.vaultUseSystemLock ? "Windows Hello / System Lock" : ""}${state.vaultUseSystemLock && state.vaultHasPin ? " or " : ""}${state.vaultHasPin ? "your Master Vault PIN" : ""} to view credentials, export CSV, or use 1-click autofill.
           </p>
-          <form style="width:100%;display:flex;flex-direction:column;gap:10px" onsubmit="event.preventDefault(); const p=document.getElementById('vault-unlock-pin').value; if(!p){toast('Enter your Vault PIN');return;} send('velto_pw_unlock',{pin:p});">
-            <input id="vault-unlock-pin" type="password" class="input-field" style="width:100%;text-align:center;font-size:16px;letter-spacing:0.18em" placeholder="Enter Vault PIN" autofocus />
-            <button class="btn-primary" type="submit" style="justify-content:center;padding:11px 18px">
-              ${iconSvg("unlock", 15, "#fff")} Unlock Password Vault
+          ${state.vaultUseSystemLock ? `
+            <button class="btn-primary" style="width:100%;justify-content:center;padding:11px 18px;margin-bottom:${state.vaultHasPin ? "12px" : "0"}" onclick="send('velto_pw_unlock_system')">
+              ${iconSvg("unlock", 15, "#fff")} Unlock with Windows Lock / Hello
             </button>
-          </form>
+          ` : ""}
+          ${state.vaultHasPin ? `
+            <form style="width:100%;display:flex;flex-direction:column;gap:10px" onsubmit="event.preventDefault(); const p=document.getElementById('vault-unlock-pin').value; if(!p){toast('Enter your Vault PIN');return;} send('velto_pw_unlock',{pin:p});">
+              <input id="vault-unlock-pin" type="password" class="input-field" style="width:100%;text-align:center;font-size:16px;letter-spacing:0.18em" placeholder="Enter Vault PIN" ${state.vaultUseSystemLock ? "" : "autofocus"} />
+              <button class="${state.vaultUseSystemLock ? "btn-soft" : "btn-primary"}" type="submit" style="justify-content:center;padding:11px 18px">
+                ${iconSvg("unlock", 15, state.vaultUseSystemLock ? "currentColor" : "#fff")} Unlock with Vault PIN
+              </button>
+            </form>
+          ` : ""}
         </div>
       `;
     }
 
     const weakCount = state.passwords.filter(p => strengthOf(p.password).label === "Weak").length;
     const strongCount = state.passwords.filter(p => strengthOf(p.password).label === "Strong").length;
+    const guardLabel = state.vaultHasPin && state.vaultUseSystemLock
+      ? "PIN + System Lock"
+      : (state.vaultUseSystemLock ? "Windows System Lock" : (state.vaultHasPin ? "PIN Active" : "DPAPI Auto"));
     return `
       <div class="page-header">
         <div>
           <h1 class="page-title">Password Manager</h1>
-          <p class="page-sub">AES-256-GCM + DPAPI hardware-encrypted local vault with automatic login capture &amp; inline autofill.</p>
+          <p class="page-sub">AES-256-GCM + DPAPI hardware-encrypted vault synced with Google Account &amp; automatic login capture.</p>
         </div>
         <div style="display:flex;flex-wrap:wrap;gap:8px">
           <button class="btn-primary" onclick="window.__openPwModal(null)">${iconSvg("plus", 15, "#fff")} Add Password</button>
           <button class="btn-soft" onclick="window.__openPwGenerator()">Generator</button>
           <button class="btn-soft" onclick="send('velto_pw_import_csv')">Import CSV</button>
           <button class="btn-soft" onclick="send('velto_pw_export_csv')">Export CSV</button>
+          ${isProtected ? `<button class="btn-soft" onclick="send('velto_pw_lock')">${iconSvg("lock", 14, "var(--accent)")} Lock Now</button>` : ""}
           ${state.vaultHasPin
-            ? `<button class="btn-soft" onclick="send('velto_pw_lock')">${iconSvg("lock", 14, "var(--accent)")} Lock Now</button>
-               <button class="btn-danger" onclick="window.__openRemovePinModal()">Remove PIN</button>`
+            ? `<button class="btn-danger" onclick="window.__openRemovePinModal()">Remove PIN</button>`
             : `<button class="btn-soft" onclick="window.__openSetPinModal()">${iconSvg("lock", 14, "var(--emerald)")} Set Vault PIN</button>`}
         </div>
       </div>
@@ -2144,9 +2187,15 @@ public static class InternalPagesRenderer
           <div class="quick-icon" style="background:${weakCount > 0 ? "rgba(217,119,6,0.14)" : "rgba(5,150,105,0.14)"}">${iconSvg("eye", 18, weakCount > 0 ? "var(--amber)" : "var(--emerald)")}</div>
           <div><div class="kpi-val">${weakCount}</div><div class="kpi-lbl">Weak / Needs Update</div></div>
         </div>
-        <div class="kpi-card">
-          <div class="quick-icon" style="background:rgba(168,85,247,0.14)">${iconSvg(state.vaultHasPin ? "lock" : "unlock", 18, "var(--accent)")}</div>
-          <div><div class="kpi-val" style="font-size:16px">${state.vaultHasPin ? "PIN Active" : "DPAPI Auto"}</div><div class="kpi-lbl">AES-256-GCM Guard</div></div>
+        <div class="kpi-card" style="justify-content:space-between;gap:12px">
+          <div style="display:flex;align-items:center;gap:12px">
+            <div class="quick-icon" style="background:rgba(168,85,247,0.14)">${iconSvg(isProtected ? "lock" : "unlock", 18, "var(--accent)")}</div>
+            <div><div class="kpi-val" style="font-size:15px">${guardLabel}</div><div class="kpi-lbl">Windows Hello / Lock Auth</div></div>
+          </div>
+          <label class="switch" title="Require Windows Lock / Hello before viewing or autofilling passwords">
+            <input type="checkbox" ${state.vaultUseSystemLock ? "checked" : ""} onchange="send('velto_pw_toggle_system_lock', { enabled: this.checked })" />
+            <span class="slider"></span>
+          </label>
         </div>
       </div>
 
@@ -2360,41 +2409,135 @@ public static class InternalPagesRenderer
     <div id="bm-list" class="cards-grid">${renderBmItems()}</div>
   `;
 
-  const renderHistItems = () => {
-    const q = histFilter.trim().toLowerCase();
-    const list = state.history.filter(h => !q || (h.title + " " + h.url).toLowerCase().includes(q));
-    if (list.length === 0) {
-      return `<div class="card"><div style="color:var(--muted)">No browsing history recorded yet.</div></div>`;
-    }
-    return list.slice(0, 100).map(h => `
-      <div class="row-card">
-        ${brandBadge(h.title || "", h.url)}
-        <div style="min-width:0;flex:1;cursor:pointer" data-url="${esc(h.url)}" onclick="window.__nav(this.dataset.url)">
-          <div style="font-weight:700;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(h.title || h.url)}</div>
-          <div style="font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(h.url)}</div>
-        </div>
-        <div style="display:flex;align-items:center;gap:10px">
-          <span style="font-size:12px;color:var(--muted)">${esc(h.visitedAt)}</span>
-          <button class="btn-soft" data-url="${esc(h.url)}" onclick="window.__nav(this.dataset.url)">Open</button>
-          <button class="btn-danger" data-id="${esc(h.id)}" onclick="send('velto_hist_delete',{id:this.dataset.id})">${iconSvg("trash", 14)}</button>
-        </div>
-      </div>
-    `).join("");
+  const HIST_GROUPS = [
+    { id: "TODAY", label: "Today" },
+    { id: "YESTERDAY", label: "Yesterday" },
+    { id: "THIS_WEEK", label: "Last 7 Days" },
+    { id: "OLDER", label: "Older" }
+  ];
+
+  const histGroupOf = (h) => {
+    const raw = (h.groupName || "").toUpperCase();
+    if (raw === "TODAY" || raw === "YESTERDAY" || raw === "THIS_WEEK" || raw === "OLDER") return raw;
+    if (raw === "EARLIER") return "OLDER";
+    const ms = Number(h.visitedAtMs || 0);
+    if (!ms) return "TODAY";
+    const vDate = new Date(ms);
+    const today = new Date();
+    const dayStart = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime();
+    const visitStart = new Date(vDate.getFullYear(), vDate.getMonth(), vDate.getDate()).getTime();
+    const diff = Math.round((dayStart - visitStart) / 86400000);
+    if (diff <= 0) return "TODAY";
+    if (diff === 1) return "YESTERDAY";
+    if (diff <= 7) return "THIS_WEEK";
+    return "OLDER";
   };
 
-  const renderHistory = () => `
-    <div class="page-header">
-      <div>
-        <h1 class="page-title">Browsing History</h1>
-        <p class="page-sub">Recent pages visited in standard tabs (Incognito tabs never leave traces).</p>
+  const renderHistItems = () => {
+    const q = histFilter.trim().toLowerCase();
+    const filtered = state.history.filter(h => {
+      const dom = (h.domain || hostOf(h.url)).toLowerCase();
+      if (histDomainFilter && dom !== histDomainFilter.toLowerCase()) return false;
+      if (histGroupFilter !== "ALL" && histGroupOf(h) !== histGroupFilter) return false;
+      if (!q) return true;
+      return (h.title + " " + h.url + " " + dom).toLowerCase().includes(q);
+    });
+    if (filtered.length === 0) {
+      return `<div class="card"><div style="color:var(--muted)">No browsing history matches your current search or filter.</div></div>`;
+    }
+
+    const grouped = new Map();
+    HIST_GROUPS.forEach(g => grouped.set(g.id, []));
+    filtered.slice(0, 150).forEach(h => {
+      const gid = histGroupOf(h);
+      if (!grouped.has(gid)) grouped.set(gid, []);
+      grouped.get(gid).push(h);
+    });
+
+    let html = "";
+    HIST_GROUPS.forEach(g => {
+      const rows = grouped.get(g.id) || [];
+      if (rows.length === 0) return;
+      html += `
+        <div style="display:flex;align-items:center;justify-content:space-between;margin:14px 2px 8px">
+          <span class="section-title" style="margin:0">${g.label}</span>
+          <span class="pill" style="font-size:11px;padding:2px 8px">${rows.length} visit${rows.length === 1 ? "" : "s"}</span>
+        </div>
+      `;
+      html += rows.map(h => `
+        <div class="row-card">
+          ${brandBadge(h.title || "", h.url)}
+          <div style="min-width:0;flex:1;cursor:pointer" data-url="${esc(h.url)}" onclick="window.__nav(this.dataset.url)">
+            <div style="font-weight:700;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(h.title || h.url)}</div>
+            <div style="font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(h.domain || hostOf(h.url) || "")} · ${esc(h.url)}</div>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+            <span style="font-size:12px;color:var(--muted);margin-right:4px">${esc(h.visitedAt)}</span>
+            <button class="btn-soft" data-url="${esc(h.url)}" onclick="window.__nav(this.dataset.url)">Open</button>
+            <button class="btn-soft" data-url="${esc(h.url)}" onclick="send('velto_nav_new_tab',{url:this.dataset.url})" title="Open in New Tab">+ Tab</button>
+            <button class="btn-soft" data-url="${esc(h.url)}" onclick="window.__copyStr(this.dataset.url,'URL')" title="Copy URL">${iconSvg("copy", 14)}</button>
+            <button class="btn-danger" data-id="${esc(h.id)}" onclick="send('velto_hist_delete',{id:this.dataset.id})" title="Delete Entry">${iconSvg("trash", 14)}</button>
+          </div>
+        </div>
+      `).join("");
+    });
+    return html;
+  };
+
+  const renderHistory = () => {
+    const acc = state.account || {};
+    const counts = { ALL: state.history.length, TODAY: 0, YESTERDAY: 0, THIS_WEEK: 0, OLDER: 0 };
+    const domCounts = new Map();
+    state.history.forEach(h => {
+      counts[histGroupOf(h)] = (counts[histGroupOf(h)] || 0) + 1;
+      const d = (h.domain || hostOf(h.url)).toLowerCase();
+      if (d) domCounts.set(d, (domCounts.get(d) || 0) + 1);
+    });
+    const topDomains = Array.from(domCounts.entries()).sort((a, b) => b[1] - a[1]).slice(0, 6);
+
+    return `
+      <div class="page-header">
+        <div>
+          <h1 class="page-title">Browsing History</h1>
+          <p class="page-sub">Search, date-grouped timeline, domain filters &amp; Firestore sync across devices (Incognito never leaves traces).</p>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+          <span class="status-pill ${acc.isSignedIn ? "ok" : ""}">
+            ${iconSvg(acc.isSignedIn ? "cloud" : "hist", 13, "currentColor")}
+            ${acc.isSignedIn ? "Cloud Synced · " + esc(acc.email || "") : "Local Only"}
+          </span>
+          <button class="btn-danger" onclick="window.__openClearHistModal()">${iconSvg("trash", 14, "#fff")} Clear History</button>
+        </div>
       </div>
-      <button class="btn-danger" onclick="send('velto_hist_clear')">Clear All History</button>
-    </div>
-    <div class="toolbar-row">
-      <input class="input-field search-flex" placeholder="Search visited titles or URLs..." value="${esc(histFilter)}" oninput="window.__setHistFilter(this.value)" />
-    </div>
-    <div id="hist-list">${renderHistItems()}</div>
-  `;
+
+      <div class="toolbar-row">
+        <input class="input-field search-flex" placeholder="Search visited titles, domains, or URLs..." value="${esc(histFilter)}" oninput="window.__setHistFilter(this.value)" />
+        ${histFilter || histDomainFilter || histGroupFilter !== "ALL"
+          ? `<button class="btn-soft" onclick="window.__setHistFilter('');window.__setHistDomain('');window.__setHistGroup('ALL');">Reset Filters</button>`
+          : ""}
+      </div>
+
+      <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px">
+        ${[{ id: "ALL", label: "All (" + counts.ALL + ")" }]
+          .concat(HIST_GROUPS.map(g => ({ id: g.id, label: g.label + " (" + (counts[g.id] || 0) + ")" })))
+          .map(ch => `
+            <button class="${histGroupFilter === ch.id ? "btn-primary" : "btn-soft"}" style="padding:6px 12px;font-size:12px" onclick="window.__setHistGroup('${ch.id}')">${esc(ch.label)}</button>
+          `).join("")}
+      </div>
+
+      ${topDomains.length > 0 ? `
+        <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-bottom:12px">
+          <span style="font-size:11.5px;font-weight:700;color:var(--muted);margin-right:2px">Top Sites:</span>
+          ${topDomains.map(([dom, cnt]) => {
+            const active = histDomainFilter.toLowerCase() === dom;
+            return `<button class="${active ? "btn-primary" : "btn-soft"}" style="padding:4px 10px;font-size:11.5px" data-dom="${esc(dom)}" onclick="window.__setHistDomain(this.dataset.dom)">${esc(dom)} · ${cnt}</button>`;
+          }).join("")}
+        </div>
+      ` : ""}
+
+      <div id="hist-list">${renderHistItems()}</div>
+    `;
+  };
 
   const drawSpeedGauge = (mbps, isDark) => {
     const canvas = document.getElementById("speed-canvas");
@@ -3026,6 +3169,27 @@ public static class InternalPagesRenderer
   window.__setDlFilter = (v) => { dlFilter = v; render(); };
   window.__setBmFilter = (v) => { bmFilter = v; const el = document.getElementById("bm-list"); if (el) el.innerHTML = renderBmItems(); };
   window.__setHistFilter = (v) => { histFilter = v; const el = document.getElementById("hist-list"); if (el) el.innerHTML = renderHistItems(); };
+  window.__setHistGroup = (g) => { histGroupFilter = g; if (state.route === "history") render(); };
+  window.__setHistDomain = (d) => { histDomainFilter = (histDomainFilter.toLowerCase() === d.toLowerCase()) ? "" : d; if (state.route === "history") render(); };
+  window.__openClearHistModal = () => {
+    openModal(`
+      <h3 style="margin:0 0 8px">Clear Browsing History</h3>
+      <p style="margin:0 0 14px;font-size:12.5px;color:var(--muted)">Choose the timeframe to remove from this PC${state.account && state.account.isSignedIn ? " and your synced Google cloud account" : ""}.</p>
+      <div class="form-group">
+        <label>Time Range</label>
+        <select id="m-hist-range" class="input-field">
+          <option value="1">Last Hour</option>
+          <option value="24" selected>Last 24 Hours</option>
+          <option value="168">Last 7 Days</option>
+          <option value="-1">All Time (${state.history.length} visits)</option>
+        </select>
+      </div>
+      <div style="display:flex;justify-content:flex-end;gap:8px">
+        <button class="btn-soft" onclick="document.getElementById('modal-root').classList.remove('open')">Cancel</button>
+        <button class="btn-danger" onclick="const h=Number(document.getElementById('m-hist-range').value); send('velto_hist_clear_range',{hours:h}); document.getElementById('modal-root').classList.remove('open'); toast('Clearing history...');">Clear History</button>
+      </div>
+    `);
+  };
 
   window.__genPw = (len) => {
     const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%^&*-_";

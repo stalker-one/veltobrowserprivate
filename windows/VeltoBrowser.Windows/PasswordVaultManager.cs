@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -12,6 +13,7 @@ public static class PasswordVaultManager
 {
     private static string VaultPath => Path.Combine(VeltoStorage.AppDataDirectory, "vault.dat");
     private static string LockPath => Path.Combine(VeltoStorage.AppDataDirectory, "vault_lock.dat");
+    private static string MetaPath => Path.Combine(VeltoStorage.AppDataDirectory, "vault_meta.json");
 
     private static readonly byte[] V2Magic = Encoding.ASCII.GetBytes("VLT2");
     private static readonly byte[] VaultKeyPurpose = Encoding.UTF8.GetBytes("VeltoVaultKeyV2");
@@ -19,9 +21,124 @@ public static class PasswordVaultManager
 
     private static bool _pinVerifiedThisSession;
 
+    private sealed class VaultMeta
+    {
+        public bool UseSystemLock { get; set; }
+    }
+
     public static bool HasMasterPin => File.Exists(LockPath);
 
-    public static bool IsUnlocked => !HasMasterPin || _pinVerifiedThisSession;
+    public static bool UseSystemLock
+    {
+        get
+        {
+            try
+            {
+                if (!File.Exists(MetaPath)) return false;
+                var meta = JsonSerializer.Deserialize<VaultMeta>(File.ReadAllText(MetaPath));
+                return meta?.UseSystemLock == true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+    }
+
+    public static bool IsProtected => HasMasterPin || UseSystemLock;
+
+    public static bool IsUnlocked => !IsProtected || _pinVerifiedThisSession;
+
+    public static void SetUseSystemLock(bool enabled)
+    {
+        try
+        {
+            File.WriteAllText(MetaPath, JsonSerializer.Serialize(new VaultMeta { UseSystemLock = enabled }));
+            if (enabled)
+            {
+                _pinVerifiedThisSession = true;
+            }
+        }
+        catch
+        {
+            // Ignore transient metadata write failure
+        }
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct CREDUI_INFO
+    {
+        public int cbSize;
+        public IntPtr hwndParent;
+        public string pszMessageText;
+        public string pszCaptionText;
+        public IntPtr hbmBanner;
+    }
+
+    [DllImport("credui.dll", CharSet = CharSet.Unicode)]
+    private static extern int CredUIPromptForWindowsCredentialsW(
+        ref CREDUI_INFO creditUR,
+        int authError,
+        ref uint authPackage,
+        IntPtr inAuthBuffer,
+        uint inAuthBufferSize,
+        out IntPtr outAuthBuffer,
+        out uint outAuthBufferSize,
+        ref bool save,
+        int flags);
+
+    public static bool VerifySystemLock(IntPtr ownerHwnd, string caption = "Velto-Browser Password Vault", string message = "Verify with Windows Hello, PIN, or account password to access saved passwords.")
+    {
+        try
+        {
+            var info = new CREDUI_INFO
+            {
+                cbSize = Marshal.SizeOf<CREDUI_INFO>(),
+                hwndParent = ownerHwnd,
+                pszCaptionText = caption,
+                pszMessageText = message,
+                hbmBanner = IntPtr.Zero
+            };
+            uint authPkg = 0;
+            bool save = false;
+            const int CREDUIWIN_GENERIC = 0x1;
+            const int CREDUIWIN_ENUMERATE_CURRENT_USER = 0x200;
+            int res = CredUIPromptForWindowsCredentialsW(
+                ref info,
+                0,
+                ref authPkg,
+                IntPtr.Zero,
+                0,
+                out IntPtr outBuf,
+                out uint _,
+                ref save,
+                CREDUIWIN_GENERIC | CREDUIWIN_ENUMERATE_CURRENT_USER);
+            if (outBuf != IntPtr.Zero)
+            {
+                Marshal.FreeCoTaskMem(outBuf);
+            }
+            if (res == 0)
+            {
+                _pinVerifiedThisSession = true;
+                return true;
+            }
+            return false;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public static bool UnlockWithSystemLock(IntPtr ownerHwnd)
+    {
+        if (!UseSystemLock && !HasMasterPin)
+        {
+            _pinVerifiedThisSession = true;
+            return true;
+        }
+        return VerifySystemLock(ownerHwnd);
+    }
 
     public static bool SetMasterPin(string pin)
     {
@@ -89,7 +206,7 @@ public static class PasswordVaultManager
 
     public static void LockVault()
     {
-        if (HasMasterPin)
+        if (IsProtected)
         {
             _pinVerifiedThisSession = false;
         }
@@ -349,29 +466,70 @@ public static class PasswordVaultManager
         string passJson = JsonSerializer.Serialize(password);
         return $@"(function() {{
             function isVis(el) {{ return el && (el.offsetParent !== null || el.getClientRects().length > 0); }}
+            function collectRoots(doc) {{
+                var roots = [doc];
+                var queue = [doc];
+                while (queue.length > 0) {{
+                    var cur = queue.shift();
+                    var all = cur.querySelectorAll ? cur.querySelectorAll('*') : [];
+                    for (var i = 0; i < all.length; i++) {{
+                        if (all[i].shadowRoot) {{
+                            roots.push(all[i].shadowRoot);
+                            queue.push(all[i].shadowRoot);
+                        }}
+                    }}
+                    if (cur === doc) {{
+                        var frames = doc.querySelectorAll('iframe');
+                        for (var f = 0; f < frames.length; f++) {{
+                            try {{
+                                if (frames[f].contentDocument) {{
+                                    roots.push(frames[f].contentDocument);
+                                    queue.push(frames[f].contentDocument);
+                                }}
+                            }} catch (_) {{}}
+                        }}
+                    }}
+                }}
+                return roots;
+            }}
+            var roots = collectRoots(document);
             function pick(sel) {{
-                var all = Array.prototype.slice.call(document.querySelectorAll(sel));
-                return all.find(isVis) || all[0] || null;
+                var found = [];
+                for (var r = 0; r < roots.length; r++) {{
+                    try {{
+                        var list = roots[r].querySelectorAll(sel);
+                        for (var i = 0; i < list.length; i++) found.push(list[i]);
+                    }} catch (_) {{}}
+                }}
+                return found.find(isVis) || found[0] || null;
             }}
             function setVal(el, v) {{
                 if (!el || !v) return;
                 el.focus();
+                var prev = el.value;
                 var d = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value');
                 if (d && d.set) d.set.call(el, v); else el.value = v;
-                el.dispatchEvent(new Event('input', {{ bubbles: true }}));
+                var tracker = el._valueTracker;
+                if (tracker && typeof tracker.setValue === 'function') tracker.setValue(prev);
+                try {{ el.dispatchEvent(new InputEvent('input', {{ bubbles: true, cancelable: true, inputType: 'insertText', data: v }})); }}
+                catch (_) {{ el.dispatchEvent(new Event('input', {{ bubbles: true }})); }}
                 el.dispatchEvent(new Event('change', {{ bubbles: true }}));
+                el.dispatchEvent(new KeyboardEvent('keyup', {{ bubbles: true, key: 'a' }}));
                 el.dispatchEvent(new Event('blur', {{ bubbles: true }}));
             }}
-            var u = pick('input[autocomplete=""username""], input[type=""email""], input[name*=""user"" i], input[name*=""email"" i], input[name*=""login"" i], input[type=""text""]');
+            var u = pick('input[autocomplete=""username""], input[autocomplete=""email""], input[type=""email""], input[name*=""user"" i], input[name*=""email"" i], input[name*=""login"" i], input[id*=""email"" i], input[id*=""user"" i], input[type=""text""]');
             var p = pick('input[type=""password""]');
-            setVal(u, {userJson});
-            setVal(p, {passJson});
+            if (u) {{
+                setVal(u, {userJson});
+                try {{ if ({userJson}) sessionStorage.setItem('__velto_last_user', {userJson}); }} catch (_) {{}}
+            }}
+            if (p) setVal(p, {passJson});
             var pop = document.getElementById('velto-inline-autofill-bar');
             if (pop) pop.remove();
         }})();";
     }
 
-    public static string BuildInlineAutofillBannerScript(string domain, List<SavedPasswordEntry> matches, bool vaultLocked)
+    public static string BuildInlineAutofillBannerScript(string domain, List<SavedPasswordEntry> matches, bool vaultLocked, bool useSystemLock = false)
     {
         var items = vaultLocked
             ? Array.Empty<object>()
@@ -379,6 +537,7 @@ public static class PasswordVaultManager
         string itemsJson = JsonSerializer.Serialize(items);
         string domainJson = JsonSerializer.Serialize(domain);
         string lockedJs = vaultLocked ? "true" : "false";
+        string sysLockJs = useSystemLock ? "true" : "false";
 
         return $@"(function() {{
             if (document.getElementById('velto-inline-autofill-bar')) return;
@@ -388,6 +547,7 @@ public static class PasswordVaultManager
             var shadow = host.attachShadow({{ mode: 'closed' }});
             var items = {itemsJson};
             var locked = {lockedJs};
+            var useSysLock = {sysLockJs};
             var domain = {domainJson};
             var box = document.createElement('div');
             box.style.cssText = 'background:#111827;color:#f8fafc;border:1px solid rgba(56,189,248,0.42);border-radius:14px;padding:10px 12px;box-shadow:0 16px 38px rgba(0,0,0,0.45);min-width:240px;max-width:320px;';
@@ -401,9 +561,19 @@ public static class PasswordVaultManager
             hdr.appendChild(cls);
             box.appendChild(hdr);
             if (locked) {{
+                if (useSysLock) {{
+                    var sb = document.createElement('button');
+                    sb.textContent = 'Unlock with Windows Lock';
+                    sb.style.cssText = 'width:100%;border:none;border-radius:9px;padding:8px 10px;background:linear-gradient(135deg,#2563eb,#06b6d4);color:#fff;font-weight:700;font-size:12px;cursor:pointer;margin-bottom:6px;';
+                    sb.onclick = function() {{
+                        window.chrome && window.chrome.webview && window.chrome.webview.postMessage(JSON.stringify({{ type: 'velto_pw_unlock_system' }}));
+                        host.remove();
+                    }};
+                    box.appendChild(sb);
+                }}
                 var ub = document.createElement('button');
-                ub.textContent = 'Unlock Vault PIN to Autofill';
-                ub.style.cssText = 'width:100%;border:none;border-radius:9px;padding:8px 10px;background:linear-gradient(135deg,#2563eb,#06b6d4);color:#fff;font-weight:700;font-size:12px;cursor:pointer;';
+                ub.textContent = useSysLock ? 'Open Password Vault' : 'Unlock Vault PIN to Autofill';
+                ub.style.cssText = 'width:100%;border:none;border-radius:9px;padding:8px 10px;background:' + (useSysLock ? 'rgba(30,41,59,0.95)' : 'linear-gradient(135deg,#2563eb,#06b6d4)') + ';color:#fff;font-weight:700;font-size:12px;cursor:pointer;';
                 ub.onclick = function() {{
                     window.chrome && window.chrome.webview && window.chrome.webview.postMessage(JSON.stringify({{ type: 'velto_nav', url: 'velto://passwords' }}));
                     host.remove();
@@ -438,28 +608,85 @@ public static class PasswordVaultManager
         if (window.__veltoPwHookInstalled) return;
         window.__veltoPwHookInstalled = true;
         var lastFocusPost = 0;
+        var USER_SEL = 'input[autocomplete=""username""], input[autocomplete=""email""], input[type=""email""], input[name*=""user"" i], input[name*=""email"" i], input[name*=""login"" i], input[id*=""email"" i], input[id*=""user"" i], input[type=""text""]';
+        function isUserField(el) {
+            if (!el || el.tagName !== 'INPUT') return false;
+            var t = (el.type || '').toLowerCase();
+            if (t === 'password' || t === 'hidden' || t === 'submit' || t === 'button' || t === 'checkbox' || t === 'radio') return false;
+            var ac = (el.autocomplete || '').toLowerCase();
+            var nm = ((el.name || '') + ' ' + (el.id || '') + ' ' + (el.placeholder || '')).toLowerCase();
+            return t === 'email' || ac === 'username' || ac === 'email' || nm.indexOf('email') >= 0 || nm.indexOf('user') >= 0 || nm.indexOf('login') >= 0 || nm.indexOf('phone') >= 0 || t === 'text';
+        }
+        function collectRoots(doc) {
+            var roots = [doc];
+            var q = [doc];
+            while (q.length > 0) {
+                var cur = q.shift();
+                var all = cur.querySelectorAll ? cur.querySelectorAll('*') : [];
+                for (var i = 0; i < all.length; i++) {
+                    if (all[i].shadowRoot) { roots.push(all[i].shadowRoot); q.push(all[i].shadowRoot); }
+                }
+                if (cur === doc) {
+                    var frames = doc.querySelectorAll('iframe');
+                    for (var f = 0; f < frames.length; f++) {
+                        try { if (frames[f].contentDocument) { roots.push(frames[f].contentDocument); q.push(frames[f].contentDocument); } } catch (_) {}
+                    }
+                }
+            }
+            return roots;
+        }
+        function saveLastUser(val) {
+            var v = (val || '').trim();
+            if (v && v.length < 256) {
+                try { sessionStorage.setItem('__velto_last_user', v); } catch (_) {}
+            }
+        }
         function reportCreds(root) {
-            var scope = root || document;
-            var pwEl = scope.querySelector('input[type=""password""]');
+            var roots = root && root !== document ? [root].concat(collectRoots(document)) : collectRoots(document);
+            var pwEl = null;
+            var userVal = '';
+            for (var r = 0; r < roots.length; r++) {
+                try {
+                    if (!pwEl) {
+                        var p = roots[r].querySelector('input[type=""password""]');
+                        if (p && p.value) pwEl = p;
+                    }
+                    if (!userVal) {
+                        var u = roots[r].querySelector(USER_SEL);
+                        if (u && u.value && u.value.trim()) userVal = u.value.trim();
+                    }
+                } catch (_) {}
+            }
             if (!pwEl || !pwEl.value) return;
-            var userEl = scope.querySelector('input[type=""email""], input[autocomplete=""username""], input[name*=""user"" i], input[name*=""email"" i], input[name*=""login"" i], input[type=""text""]');
-            var username = userEl ? (userEl.value || '') : '';
+            if (!userVal) {
+                try { userVal = sessionStorage.getItem('__velto_last_user') || ''; } catch (_) {}
+            }
+            if (userVal) saveLastUser(userVal);
             if (window.chrome && window.chrome.webview) {
                 window.chrome.webview.postMessage(JSON.stringify({
                     type: 'velto_pw_capture',
-                    username: username,
+                    username: userVal,
                     password: pwEl.value,
                     url: location.href
                 }));
             }
         }
+        document.addEventListener('input', function(e) {
+            if (isUserField(e.target)) saveLastUser(e.target.value);
+        }, true);
+        document.addEventListener('change', function(e) {
+            if (isUserField(e.target)) saveLastUser(e.target.value);
+        }, true);
+        document.addEventListener('blur', function(e) {
+            if (isUserField(e.target)) saveLastUser(e.target.value);
+        }, true);
         document.addEventListener('focusin', function(e) {
             var el = e.target;
             if (!el || el.tagName !== 'INPUT') return;
             var t = (el.type || '').toLowerCase();
             var ac = (el.autocomplete || '').toLowerCase();
             var nm = ((el.name || '') + ' ' + (el.id || '')).toLowerCase();
-            var isLoginField = t === 'password' || t === 'email' || ac === 'username' || ac === 'current-password' || nm.indexOf('user') >= 0 || nm.indexOf('login') >= 0 || nm.indexOf('email') >= 0;
+            var isLoginField = t === 'password' || t === 'email' || ac === 'username' || ac === 'email' || ac === 'current-password' || nm.indexOf('user') >= 0 || nm.indexOf('login') >= 0 || nm.indexOf('email') >= 0;
             if (!isLoginField) return;
             var now = Date.now();
             if (now - lastFocusPost < 1200) return;
@@ -478,6 +705,8 @@ public static class PasswordVaultManager
         document.addEventListener('click', function(e) {
             var btn = e.target && e.target.closest ? e.target.closest('button, input[type=""submit""]') : null;
             if (btn) {
+                var u = (btn.form || document).querySelector(USER_SEL);
+                if (u && u.value) saveLastUser(u.value);
                 setTimeout(function() { try { reportCreds(btn.form || document); } catch (_) {} }, 120);
             }
         }, true);

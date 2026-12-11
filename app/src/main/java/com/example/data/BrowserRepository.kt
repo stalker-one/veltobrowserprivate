@@ -21,6 +21,8 @@ import com.example.model.ShieldStatistics
 import com.example.model.SpeedDialItem
 import com.example.model.ThemeStyle
 import com.example.model.UiCornerStyle
+import com.example.model.extractHistoryDomain
+import com.example.model.resolveHistoryGroup
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
@@ -454,21 +456,30 @@ class BrowserRepository(
     fun observeHistory(): Flow<List<HistoryItem>> {
         val col = historyCol ?: return emptyFlow()
         return col.orderBy("createdAt", Query.Direction.DESCENDING)
-            .limit(100)
+            .limit(300)
             .snapshots()
             .map { snapshot ->
+                val nowMs = System.currentTimeMillis()
                 snapshot.documents.mapNotNull { doc ->
                     val dto = doc.toObject(
                         FirestoreHistory::class.java,
                         ServerTimestampBehavior.ESTIMATE
                     ) ?: return@mapNotNull null
+                    val tsMs = dto.visitedAtMs.takeIf { it > 0L }
+                        ?: dto.createdAt?.toDate()?.time
+                        ?: nowMs
                     HistoryItem(
                         id = dto.id,
                         title = dto.title,
                         url = dto.url,
                         timeLabel = dto.timeLabel,
-                        group = HistoryGroup.entries.firstOrNull { it.name == dto.groupName }
-                            ?: HistoryGroup.TODAY
+                        group = if (dto.visitedAtMs > 0L || dto.createdAt != null) {
+                            resolveHistoryGroup(tsMs, nowMs)
+                        } else {
+                            HistoryGroup.fromWire(dto.groupName, tsMs, nowMs)
+                        },
+                        visitedAtMs = tsMs,
+                        domain = dto.domain.ifBlank { extractHistoryDomain(dto.url) }
                     )
                 }
             }
@@ -805,6 +816,7 @@ class BrowserRepository(
     suspend fun addHistory(item: HistoryItem): Result<Unit> {
         val col = historyCol ?: return Result.success(Unit)
         val path = "users/$userId/history/${item.id}"
+        val cleanDomain = item.domain.ifBlank { extractHistoryDomain(item.url) }.take(180)
         return try {
             col.document(item.id).set(
                 mapOf(
@@ -812,6 +824,8 @@ class BrowserRepository(
                     "url" to item.url.take(2048),
                     "timeLabel" to item.timeLabel.take(64),
                     "groupName" to item.group.name,
+                    "visitedAtMs" to item.visitedAtMs.coerceAtLeast(0L),
+                    "domain" to cleanDomain,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
@@ -839,15 +853,29 @@ class BrowserRepository(
         }
     }
 
-    suspend fun clearAllHistory(): Result<Unit> {
+    suspend fun clearAllHistory(): Result<Unit> = clearHistorySince(null)
+
+    suspend fun clearHistorySince(cutoffMs: Long?): Result<Unit> {
         val db = requireDb() ?: return Result.success(Unit)
         val col = historyCol ?: return Result.success(Unit)
         return try {
             val snap = col.get().await()
-            if (!snap.isEmpty) {
-                val batch = db.batch()
-                snap.documents.forEach { batch.delete(it.reference) }
-                batch.commit().await()
+            val matching = if (cutoffMs == null) {
+                snap.documents
+            } else {
+                snap.documents.filter { doc ->
+                    val visitedAt = (doc.get("visitedAtMs") as? Number)?.toLong()
+                        ?: doc.getTimestamp("createdAt")?.toDate()?.time
+                        ?: 0L
+                    visitedAt >= cutoffMs
+                }
+            }
+            if (matching.isNotEmpty()) {
+                matching.chunked(400).forEach { chunk ->
+                    val batch = db.batch()
+                    chunk.forEach { batch.delete(it.reference) }
+                    batch.commit().await()
+                }
             }
             Result.success(Unit)
         } catch (e: CancellationException) {

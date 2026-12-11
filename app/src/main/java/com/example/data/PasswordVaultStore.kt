@@ -32,6 +32,7 @@ object PasswordVaultStore {
     private const val PREF_KEY_PLAIN_LEGACY = "vault_plain_fallback"
     private const val PREF_KEY_ENTRY_COUNT = "vault_entry_count"
     private const val PREF_KEY_PIN_RECORD = "vault_pin_record_v2"
+    private const val PREF_KEY_SYSTEM_LOCK_ENABLED = "vault_system_lock_enabled"
     private const val PREF_KEY_FALLBACK_WRAP_SEED = "vault_wrap_seed_v2"
     private const val PREFIX_KEYSTORE_V2 = "K2:"
     private const val PREFIX_SOFTWARE_V2 = "S2:"
@@ -94,6 +95,15 @@ object PasswordVaultStore {
     fun hasVaultPin(context: Context, scopeKey: String): Boolean {
         val record = vaultPrefs(context, scopeKey).getString(PREF_KEY_PIN_RECORD, null)
         return !record.isNullOrBlank()
+    }
+
+    fun isSystemLockEnabled(context: Context, scopeKey: String): Boolean =
+        vaultPrefs(context, scopeKey).getBoolean(PREF_KEY_SYSTEM_LOCK_ENABLED, false)
+
+    fun setSystemLockEnabled(context: Context, scopeKey: String, enabled: Boolean) {
+        vaultPrefs(context, scopeKey).edit()
+            .putBoolean(PREF_KEY_SYSTEM_LOCK_ENABLED, enabled)
+            .apply()
     }
 
     fun setVaultPin(context: Context, scopeKey: String, pin: String): Boolean {

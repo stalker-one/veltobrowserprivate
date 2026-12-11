@@ -802,8 +802,8 @@ private fun AuthenticatedVeltoBrowser(
         if (engineState.showClearHistoryDialog) {
             ClearBrowsingDataDialog(
                 onDismiss = { engineState.setClearHistoryDialogVisible(false) },
-                onConfirm = { clearHistory, clearCookies, clearCache, clearDownloads ->
-                    viewModel.clearBrowsingData(clearHistory, clearCookies, clearCache, clearDownloads)
+                onConfirm = { clearHistory, clearCookies, clearCache, clearDownloads, cutoffMs ->
+                    viewModel.clearBrowsingData(clearHistory, clearCookies, clearCache, clearDownloads, cutoffMs)
                     engineState.setClearHistoryDialogVisible(false)
                 }
             )
@@ -925,7 +925,9 @@ private fun VeltoPageViewport(
             onFindStep = engineState::stepFindMatch,
             onCloseFindInPage = { engineState.setFindInPageVisible(false) },
             matchingPasswords = matchingPasswords,
-            isVaultLocked = uiState.isVaultPinEnabled && !uiState.isVaultUnlocked,
+            isVaultLocked = uiState.isVaultProtected && !uiState.isVaultUnlocked,
+            isVaultPinEnabled = uiState.isVaultPinEnabled,
+            isSystemLockEnabled = uiState.isSystemLockEnabled,
             isLoginFieldFocused = uiState.isLoginFieldFocused,
             pendingPasswordSavePrompt = uiState.pendingPasswordSavePrompt,
             onSaveWebBundle = remember(engineState, activeTab.id) {
@@ -952,6 +954,7 @@ private fun VeltoPageViewport(
             onCredentialsCaptured = viewModel::onLoginCredentialsCaptured,
             onLoginFieldFocused = viewModel::onLoginFieldFocused,
             onUnlockVaultPin = viewModel::unlockVault,
+            onUnlockVaultWithSystemLock = viewModel::unlockVaultWithSystemLock,
             onAutofillCredentials = remember(viewModel, activeTab.id) {
                 { item -> viewModel.autofillTabCredentials(activeTab.id, item) }
             },
@@ -1027,8 +1030,12 @@ private fun VeltoPageViewport(
                 HistoryScreen(
                     uiState = uiState,
                     onOpenUrl = navigateUrl,
+                    onOpenInNewTab = { url, _ ->
+                        engineState.createNewTab(url = url, isIncognito = false)
+                    },
                     onRemoveItem = viewModel::removeHistoryItem,
-                    onOpenClearDialog = { engineState.setClearHistoryDialogVisible(true) }
+                    onOpenClearDialog = { engineState.setClearHistoryDialogVisible(true) },
+                    onShowToast = viewModel::showToast
                 )
             }
             is VeltoPage.Downloads -> {
@@ -1075,6 +1082,8 @@ private fun VeltoPageViewport(
                     onShowToast = viewModel::showToast,
                     onSetVaultPin = viewModel::setVaultPin,
                     onUnlockVault = viewModel::unlockVault,
+                    onUnlockWithSystemLock = viewModel::unlockVaultWithSystemLock,
+                    onToggleSystemLock = viewModel::setVaultSystemLockEnabled,
                     onLockVault = viewModel::lockVault,
                     onRemoveVaultPin = viewModel::removeVaultPin
                 )

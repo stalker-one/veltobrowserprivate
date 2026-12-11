@@ -193,14 +193,26 @@ public static class VeltoCloudAuthService
     {
         private readonly CoreWebView2Environment? _env;
         private readonly WebView2 _webView = new() { Dock = DockStyle.Fill };
-        private readonly Label _statusLbl = new()
+        private readonly Panel _headerBar = new()
         {
             Dock = DockStyle.Top,
-            Height = 32,
-            TextAlign = ContentAlignment.MiddleLeft,
-            Padding = new Padding(12, 0, 12, 0),
+            Height = 46,
+            Padding = new Padding(12, 6, 12, 6)
+        };
+        private readonly Panel _logoBox = new() { Size = new Size(30, 30), Location = new Point(12, 8) };
+        private readonly Label _titleLbl = new()
+        {
+            AutoSize = true,
+            Location = new Point(50, 6),
             Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
-            Text = "Sign in with Google to sync your Velto profile across Android & Windows..."
+            Text = "Velto-Browser · Sign in with Google"
+        };
+        private readonly Label _subLbl = new()
+        {
+            AutoSize = true,
+            Location = new Point(50, 24),
+            Font = new Font("Segoe UI", 8f, FontStyle.Regular),
+            Text = "Cloud sync across Windows & Android"
         };
 
         public string? GoogleIdToken { get; private set; }
@@ -210,7 +222,7 @@ public static class VeltoCloudAuthService
         {
             _env = env;
             Text = "Sign in with Google — Velto-Browser";
-            Size = new Size(520, 680);
+            Size = new Size(540, 690);
             MinimumSize = new Size(440, 560);
             StartPosition = FormStartPosition.CenterParent;
             FormBorderStyle = FormBorderStyle.Sizable;
@@ -218,13 +230,27 @@ public static class VeltoCloudAuthService
             Icon = VeltoThemePalette.LoadAppIcon();
             BackColor = palette.WindowBg;
             ForeColor = palette.TextPrimary;
-            _statusLbl.BackColor = palette.ToolbarBg;
-            _statusLbl.ForeColor = palette.TextPrimary;
+            _headerBar.BackColor = palette.ToolbarBg;
+            _headerBar.Paint += (_, e) =>
+            {
+                using var borderPen = new Pen(palette.Border, 1f);
+                e.Graphics.DrawLine(borderPen, 0, _headerBar.Height - 1, _headerBar.Width, _headerBar.Height - 1);
+            };
+            _logoBox.BackColor = Color.Transparent;
+            _logoBox.Paint += (_, e) =>
+            {
+                VeltoVectorIcons.DrawBrandCompass(e.Graphics, new RectangleF(1, 1, 28, 28), isIncognito: false, withLauncherBadge: true);
+            };
+            _titleLbl.ForeColor = palette.TextPrimary;
+            _titleLbl.BackColor = Color.Transparent;
+            _subLbl.ForeColor = palette.TextMuted;
+            _subLbl.BackColor = Color.Transparent;
+            _headerBar.Controls.AddRange(new Control[] { _logoBox, _titleLbl, _subLbl });
             _webView.DefaultBackgroundColor = palette.WindowBg;
             VeltoThemePalette.ApplyWindowTitleBarTheme(this, palette.IsDark);
 
             Controls.Add(_webView);
-            Controls.Add(_statusLbl);
+            Controls.Add(_headerBar);
 
             Shown += async (_, _) => await InitializeOAuthWebViewAsync();
         }

@@ -445,6 +445,38 @@ public static class VeltoPcInstaller
             StringComparison.OrdinalIgnoreCase);
     }
 
+    public static void EnsureAutoInstalledOnStartup()
+    {
+        try
+        {
+            if (IsRunningFromInstallDir()) return;
+            if (!IsInstalled() || !Directory.Exists(InstallDir))
+            {
+                InstallToPc();
+                return;
+            }
+            // Keep runtime dependencies synced in InstallDir if any companion DLLs are missing
+            string sourceDir = AppContext.BaseDirectory;
+            if (!string.IsNullOrEmpty(sourceDir) && Directory.Exists(sourceDir))
+            {
+                string? runningExe = Environment.ProcessPath;
+                if (!string.IsNullOrEmpty(runningExe) && File.Exists(runningExe))
+                {
+                    var srcInfo = new FileInfo(runningExe);
+                    var dstInfo = new FileInfo(InstalledExePath);
+                    if (!dstInfo.Exists || srcInfo.LastWriteTimeUtc > dstInfo.LastWriteTimeUtc || srcInfo.Length != dstInfo.Length)
+                    {
+                        InstallToPc();
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // Never crash startup on silent background PC install
+        }
+    }
+
     public static (bool Ok, string Message) InstallToPc()
     {
         try
@@ -459,6 +491,11 @@ public static class VeltoPcInstaller
 
             if (!IsRunningFromInstallDir())
             {
+                string sourceDir = Path.GetDirectoryName(runningExe) ?? AppContext.BaseDirectory;
+                if (!string.IsNullOrEmpty(sourceDir) && Directory.Exists(sourceDir))
+                {
+                    CopyDirectoryRuntimeFiles(sourceDir, InstallDir, Path.GetFullPath(runningExe));
+                }
                 File.Copy(runningExe, InstalledExePath, overwrite: true);
             }
 
@@ -508,11 +545,47 @@ public static class VeltoPcInstaller
                 uninstall?.SetValue("NoRepair", 1, RegistryValueKind.DWord);
             }
 
-            return (true, $"Installed to {InstalledExePath} with Desktop & Start Menu shortcuts.");
+            return (true, $"Installed persistently to {InstallDir} (safe to delete installer/download).");
         }
         catch (Exception ex)
         {
             return (false, "PC install error: " + ex.Message);
+        }
+    }
+
+    private static void CopyDirectoryRuntimeFiles(string srcDir, string dstDir, string runningExeFullPath)
+    {
+        Directory.CreateDirectory(dstDir);
+        foreach (string file in Directory.EnumerateFiles(srcDir))
+        {
+            string ext = Path.GetExtension(file);
+            if (ext.Equals(".pdb", StringComparison.OrdinalIgnoreCase) ||
+                ext.Equals(".log", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+            string fullSrc = Path.GetFullPath(file);
+            if (string.Equals(fullSrc, runningExeFullPath, StringComparison.OrdinalIgnoreCase)) continue;
+            string destFile = Path.Combine(dstDir, Path.GetFileName(file));
+            try
+            {
+                File.Copy(file, destFile, overwrite: true);
+            }
+            catch
+            {
+                // Skip locked or transient files safely
+            }
+        }
+        foreach (string subDir in Directory.EnumerateDirectories(srcDir))
+        {
+            string name = Path.GetFileName(subDir);
+            if (name.Equals("Updates", StringComparison.OrdinalIgnoreCase) ||
+                name.Equals("WebView2Profile", StringComparison.OrdinalIgnoreCase) ||
+                name.Equals("Logs", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+            CopyDirectoryRuntimeFiles(subDir, Path.Combine(dstDir, name), runningExeFullPath);
         }
     }
 

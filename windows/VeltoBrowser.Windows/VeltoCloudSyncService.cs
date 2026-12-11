@@ -305,16 +305,25 @@ public sealed class VeltoCloudSyncService
                 {
                     TryGetStr(f, "title", out string hTitle);
                     TryGetStr(f, "timeLabel", out string hTime);
+                    TryGetStr(f, "groupName", out string hGroup);
+                    TryGetStr(f, "domain", out string hDom);
+                    long vMs = TryGetLong(f, "visitedAtMs", out long parsedMs) && parsedMs > 0
+                        ? parsedMs
+                        : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
                     string key = $"{hUrl.Trim()}|{hTime.Trim()}";
                     cloudHistKeys.Add(key);
                     if (localHistUrls.Add(key))
                     {
+                        string cleanUrl = hUrl.Trim();
                         addedHist.Add(new HistoryEntry
                         {
                             Id = DocIdFromName(doc),
-                            Title = string.IsNullOrWhiteSpace(hTitle) ? hUrl : hTitle,
-                            Url = hUrl.Trim(),
-                            VisitedAt = string.IsNullOrWhiteSpace(hTime) ? DateTime.Now.ToString("MMM d, h:mm tt") : hTime
+                            Title = string.IsNullOrWhiteSpace(hTitle) ? cleanUrl : hTitle,
+                            Url = cleanUrl,
+                            VisitedAt = string.IsNullOrWhiteSpace(hTime) ? DateTime.Now.ToString("MMM d, h:mm tt") : hTime,
+                            VisitedAtMs = vMs,
+                            Domain = string.IsNullOrWhiteSpace(hDom) ? HistoryEntry.ExtractDomain(cleanUrl) : hDom,
+                            GroupName = HistoryEntry.NormalizeGroupName(hGroup, vMs)
                         });
                     }
                 }
@@ -324,7 +333,9 @@ public sealed class VeltoCloudSyncService
                 marshalToUi(() =>
                 {
                     history.AddRange(addedHist);
-                    if (history.Count > 300) history.RemoveRange(300, history.Count - 300);
+                    var ordered = history.OrderByDescending(x => x.VisitedAtMs).Take(300).ToList();
+                    history.Clear();
+                    history.AddRange(ordered);
                     VeltoStorage.SaveHistory(history);
                 });
             }
@@ -632,6 +643,36 @@ public sealed class VeltoCloudSyncService
         });
     }
 
+    public void DeleteHistoryDocumentsAsync(VeltoAuthSession? session, IEnumerable<string> docIds)
+    {
+        if (session == null || !session.IsValid) return;
+        var ids = docIds.Where(id => !string.IsNullOrWhiteSpace(id)).Distinct(StringComparer.OrdinalIgnoreCase).Take(200).ToList();
+        if (ids.Count == 0) return;
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                if (!await VeltoCloudAuthService.EnsureValidIdTokenAsync(session)) return;
+                foreach (var batch in ids.Chunk(40))
+                {
+                    var writes = new JsonArray();
+                    foreach (string id in batch)
+                    {
+                        string fullDocName = $"projects/{VeltoCloudAuthService.FirebaseProjectId}/databases/{VeltoCloudAuthService.FirestoreDatabaseId}/documents/users/{SafeId(session.LocalId)}/history/{SafeId(id, "hist_")}";
+                        writes.Add(new JsonObject { ["delete"] = fullDocName });
+                    }
+                    var bodyObj = new JsonObject { ["writes"] = writes };
+                    using var req = new HttpRequestMessage(HttpMethod.Post, $"{FirestoreBaseUrl}/documents:commit");
+                    req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", session.IdToken);
+                    req.Content = new StringContent(bodyObj.ToJsonString(), Encoding.UTF8, "application/json");
+                    using var _ = await Http.SendAsync(req);
+                }
+            }
+            catch { }
+        });
+    }
+
     // -------------------------------------------------------------------------
     // Entity Upserts
     // -------------------------------------------------------------------------
@@ -718,12 +759,17 @@ public sealed class VeltoCloudSyncService
         string path = $"users/{SafeId(session.LocalId)}/history/{id}";
         string title = string.IsNullOrWhiteSpace(h.Title) ? h.Url : h.Title;
         string time = string.IsNullOrWhiteSpace(h.VisitedAt) ? DateTime.Now.ToString("MMM d, h:mm tt") : h.VisitedAt;
+        long visitedAtMs = h.VisitedAtMs > 0 ? h.VisitedAtMs : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        string domain = !string.IsNullOrWhiteSpace(h.Domain) ? h.Domain : HistoryEntry.ExtractDomain(h.Url);
+        string group = HistoryEntry.NormalizeGroupName(h.GroupName, visitedAtMs);
         var fields = new JsonObject
         {
             ["title"] = StrVal(Truncate(title, 240)),
             ["url"] = StrVal(Truncate(h.Url, 2048)),
             ["timeLabel"] = StrVal(Truncate(time, 64)),
-            ["groupName"] = StrVal("TODAY")
+            ["groupName"] = StrVal(group),
+            ["visitedAtMs"] = IntVal(visitedAtMs),
+            ["domain"] = StrVal(Truncate(domain, 128))
         };
         await CommitCreateOnlyAsync(session.IdToken, path, fields);
     }
@@ -1065,20 +1111,22 @@ public sealed class VeltoCloudSyncService
 
     private static string MapWindowsThemeToAndroid(string themeId) => (themeId ?? "").ToLowerInvariant() switch
     {
+        "glass_gradient" => "GLASS_GRADIENT",
         "emerald" => "EMERALD_CYBER",
-        "sunset" => "SUNSET_CORAL",
-        "midnight" => "MIDNIGHT_GOLD",
+        "sunset" or "cyberpunk" => "SUNSET_CORAL",
+        "midnight" or "crimson" => "MIDNIGHT_GOLD",
         "daylight" => "ARCTIC_FROST",
         _ => "VELTO_OCEAN"
     };
 
     private static string MapAndroidThemeToWindows(string themeStyle, bool darkMode) => (themeStyle ?? "").ToUpperInvariant() switch
     {
+        "GLASS_GRADIENT" => "glass_gradient",
         "EMERALD_CYBER" => "emerald",
-        "SUNSET_CORAL" => "sunset",
-        "MIDNIGHT_GOLD" => "midnight",
-        "ARCTIC_FROST" => darkMode ? "ocean" : "daylight",
-        "VELTO_OCEAN" => darkMode ? "ocean" : "daylight",
+        "SUNSET_CORAL" => "cyberpunk",
+        "MIDNIGHT_GOLD" => "crimson",
+        "ARCTIC_FROST" => darkMode ? "obsidian" : "daylight",
+        "VELTO_OCEAN" => darkMode ? "aurora" : "daylight",
         _ => ""
     };
 }

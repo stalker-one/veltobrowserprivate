@@ -362,5 +362,49 @@ class ExampleRobolectricTest {
     assertTrue(com.example.data.PasswordVaultStore.hasVaultPin(ctx, scope))
     assertTrue(com.example.data.PasswordVaultStore.removeVaultPin(ctx, scope, "849201"))
     assertFalse(com.example.data.PasswordVaultStore.hasVaultPin(ctx, scope))
+
+    // System Lock preference persistence
+    assertFalse(com.example.data.PasswordVaultStore.isSystemLockEnabled(ctx, scope))
+    com.example.data.PasswordVaultStore.setSystemLockEnabled(ctx, scope, true)
+    assertTrue(com.example.data.PasswordVaultStore.isSystemLockEnabled(ctx, scope))
+    com.example.data.PasswordVaultStore.setSystemLockEnabled(ctx, scope, false)
+    assertFalse(com.example.data.PasswordVaultStore.isSystemLockEnabled(ctx, scope))
+  }
+
+  @Test
+  fun `rich history resolves date groups and glass gradient theme exists`() {
+    val fixedNow = java.util.Calendar.getInstance().apply {
+      set(2026, java.util.Calendar.DECEMBER, 10, 15, 30, 0)
+      set(java.util.Calendar.MILLISECOND, 0)
+    }.timeInMillis
+    val todayMorning = fixedNow - (3L * 3_600_000L)
+    val yesterday = fixedNow - 86_400_000L
+    val threeDaysAgo = fixedNow - (3L * 86_400_000L)
+    val twentyDaysAgo = fixedNow - (20L * 86_400_000L)
+
+    assertEquals(
+      com.example.model.HistoryGroup.TODAY,
+      com.example.model.resolveHistoryGroup(todayMorning, fixedNow)
+    )
+    assertEquals(
+      com.example.model.HistoryGroup.YESTERDAY,
+      com.example.model.resolveHistoryGroup(yesterday, fixedNow)
+    )
+    assertEquals(
+      com.example.model.HistoryGroup.THIS_WEEK,
+      com.example.model.resolveHistoryGroup(threeDaysAgo, fixedNow)
+    )
+    assertEquals(
+      com.example.model.HistoryGroup.OLDER,
+      com.example.model.resolveHistoryGroup(twentyDaysAgo, fixedNow)
+    )
+    assertEquals(
+      "github.com",
+      com.example.model.extractHistoryDomain("https://www.github.com/velto")
+    )
+    assertEquals(
+      "Glass Gradient",
+      com.example.model.ThemeStyle.GLASS_GRADIENT.label
+    )
   }
 }

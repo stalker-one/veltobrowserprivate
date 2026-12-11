@@ -29,6 +29,11 @@ val SlatePrimary = Color(0xFF334155)
 val SlateLight = Color(0xFF94A3B8)
 val SkySecondary = Color(0xFF0EA5E9)
 
+// Glass Gradient Tokens
+val GlassPrimary = Color(0xFF0284C7)
+val GlassPrimaryLight = Color(0xFF38BDF8)
+val GlassSecondary = Color(0xFFA855F7)
+
 // Light Mode Surface Tokens
 val LightBackground = Color(0xFFF4F7FB)
 val LightSurface = Color(0xFFFFFFFF)

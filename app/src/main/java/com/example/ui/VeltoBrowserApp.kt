@@ -714,6 +714,9 @@ private fun AuthenticatedVeltoBrowser(
                             onOpenShieldDashboard = viewModel::openShieldDashboard,
                             onAutofillCredential = { item ->
                                 viewModel.autofillTabCredentials(activeTab.id, item)
+                            },
+                            onRunFakeFill = {
+                                viewModel.runFakeFillOnTab(activeTab.id)
                             }
                         ) {
                             VeltoPageViewport(
@@ -761,6 +764,9 @@ private fun AuthenticatedVeltoBrowser(
                             onAskVeltoAi = viewModel::askVeltoAi,
                             onSummarizePage = onSummarizeActivePage,
                             onOpenShieldDashboard = viewModel::openShieldDashboard,
+                            onRunFakeFill = {
+                                viewModel.runFakeFillOnTab(activeTab.id)
+                            },
                             onShowToast = viewModel::showToast
                         ) {
                             VeltoPageViewport(
@@ -892,6 +898,7 @@ private fun VeltoPageViewport(
             uiState.amoledWebEnabled,
             uiState.readerFocusEnabled,
             uiState.videoBoostEnabled,
+            uiState.fakeFillEnabled,
             uiState.customExtensions
         ) {
             WebExtensionFlags(
@@ -903,6 +910,7 @@ private fun VeltoPageViewport(
                 amoledWebEnabled = uiState.amoledWebEnabled,
                 readerFocusEnabled = uiState.readerFocusEnabled,
                 videoBoostEnabled = uiState.videoBoostEnabled,
+                fakeFillEnabled = uiState.fakeFillEnabled,
                 customExtensions = uiState.customExtensions
             )
         }
@@ -1069,7 +1077,17 @@ private fun VeltoPageViewport(
                     onOpenChromeWebStore = {
                         navigateUrl("https://chromewebstore.google.com", "Chrome Web Store")
                     },
-                    onLaunchAiSummarizer = { viewModel.summarizePage(activeTab.title, activeTab.url) }
+                    onLaunchAiSummarizer = { viewModel.summarizePage(activeTab.title, activeTab.url) },
+                    onRunFakeFill = {
+                        val firstWebTab = engineState.tabs.firstOrNull { it.id == activeTab.id && it.url.startsWith("http", ignoreCase = true) }
+                            ?: engineState.tabs.lastOrNull { it.url.startsWith("http", ignoreCase = true) }
+                        if (firstWebTab != null) {
+                            engineState.selectTab(firstWebTab.id)
+                            viewModel.runFakeFillOnTab(firstWebTab.id)
+                        } else {
+                            viewModel.showToast("Open any webpage form tab, then tap Fill Forms")
+                        }
+                    }
                 )
             }
             is VeltoPage.Passwords -> {

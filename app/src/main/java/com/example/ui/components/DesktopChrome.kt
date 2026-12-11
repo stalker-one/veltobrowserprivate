@@ -134,6 +134,7 @@ fun DesktopBrowserShell(
     onSummarizeAi: () -> Unit,
     onOpenShieldDashboard: () -> Unit = {},
     onAutofillCredential: (SavedPasswordItem) -> Unit = {},
+    onRunFakeFill: () -> Unit = {},
     content: @Composable () -> Unit
 ) {
     var omniboxText by rememberSaveable(activeTab.id, activeTab.url) { mutableStateOf(activeTab.url) }
@@ -689,6 +690,16 @@ fun DesktopBrowserShell(
                                 leadingIcon = { Icon(Icons.Filled.Extension, null) },
                                 onClick = { onNavigateUrl("velto://extensions") }
                             )
+                            if (uiState.fakeFillEnabled && activeTab.url.startsWith("http", ignoreCase = true)) {
+                                DropdownMenuItem(
+                                    text = { Text("Fake Fill All Forms") },
+                                    leadingIcon = { Icon(Icons.Filled.AutoAwesome, null, tint = VeltoBlue) },
+                                    onClick = {
+                                        onToggleDesktopMenu(false)
+                                        onRunFakeFill()
+                                    }
+                                )
+                            }
                             DropdownMenuItem(
                                 text = {
                                     val dl = when {

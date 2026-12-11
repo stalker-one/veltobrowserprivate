@@ -465,7 +465,11 @@ public static class PasswordVaultManager
         string userJson = JsonSerializer.Serialize(username);
         string passJson = JsonSerializer.Serialize(password);
         return $@"(function() {{
-            function isVis(el) {{ return el && (el.offsetParent !== null || el.getClientRects().length > 0); }}
+            function isVis(el) {{
+                if (!el) return false;
+                var r = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+                return (el.offsetParent !== null || (r && r.width > 0 && r.height > 0)) && getComputedStyle(el).visibility !== 'hidden' && getComputedStyle(el).display !== 'none';
+            }}
             function collectRoots(doc) {{
                 var roots = [doc];
                 var queue = [doc];
@@ -493,7 +497,7 @@ public static class PasswordVaultManager
                 return roots;
             }}
             var roots = collectRoots(document);
-            function pick(sel) {{
+            function queryDeep(sel) {{
                 var found = [];
                 for (var r = 0; r < roots.length; r++) {{
                     try {{
@@ -501,13 +505,123 @@ public static class PasswordVaultManager
                         for (var i = 0; i < list.length; i++) found.push(list[i]);
                     }} catch (_) {{}}
                 }}
-                return found.find(isVis) || found[0] || null;
+                return found;
+            }}
+            function isUsableText(el) {{
+                if (!el || el.tagName !== 'INPUT' || el.disabled || el.readOnly) return false;
+                var t = (el.type || 'text').toLowerCase();
+                return t === 'text' || t === 'email' || t === 'tel' || t === 'url' || t === '';
+            }}
+            function modalRoot(el) {{
+                return el && el.closest ? el.closest('[role=""dialog""],dialog,[aria-modal=""true""],[class*=""modal"" i],[class*=""dialog"" i]') : null;
+            }}
+            function inFooter(el) {{
+                return !!(el && el.closest && el.closest('footer,[role=""contentinfo""],[class*=""footer"" i],[id*=""footer"" i]'));
+            }}
+            function labelText(el) {{
+                var txt = '';
+                try {{
+                    if (el.labels && el.labels.length) {{
+                        for (var i = 0; i < el.labels.length; i++) txt += ' ' + (el.labels[i].textContent || '');
+                    }}
+                    if (el.id) {{
+                        var lbl = document.querySelector('label[for=""' + el.id.replace(/""/g, '\\""') + '""]');
+                        if (lbl) txt += ' ' + (lbl.textContent || '');
+                    }}
+                    var wrap = el.parentElement;
+                    if (wrap) txt += ' ' + (wrap.textContent || '').slice(0, 120);
+                }} catch (_) {{}}
+                return txt.toLowerCase();
+            }}
+            function fieldHint(el) {{
+                return ((el.name || '') + ' ' + (el.id || '') + ' ' + (el.placeholder || '') + ' ' + (el.getAttribute('aria-label') || '') + ' ' + labelText(el)).toLowerCase();
+            }}
+            var pwList = queryDeep('input[type=""password""], input[autocomplete=""current-password""], input[autocomplete=""new-password""]').filter(function(el) {{
+                return !el.disabled && !el.readOnly;
+            }});
+            var pwEl = null;
+            var bestPwScore = -9999;
+            var lastActive = window.__veltoLastLoginEl || document.activeElement;
+            for (var pi = 0; pi < pwList.length; pi++) {{
+                var pe = pwList[pi];
+                var ps = 0;
+                if (isVis(pe)) ps += 100;
+                if (pe === lastActive) ps += 120;
+                if (modalRoot(pe)) ps += 80;
+                if (!inFooter(pe)) ps += 40;
+                var pr = pe.getBoundingClientRect ? pe.getBoundingClientRect() : null;
+                if (pr && pr.top >= 0 && pr.bottom <= (window.innerHeight || 9999)) ps += 25;
+                if (ps > bestPwScore) {{ bestPwScore = ps; pwEl = pe; }}
+            }}
+            function scoreUser(el, refPw) {{
+                if (!isUsableText(el)) return -9999;
+                var t = (el.type || 'text').toLowerCase();
+                var ac = (el.getAttribute('autocomplete') || '').toLowerCase();
+                var own = ((el.name || '') + ' ' + (el.id || '') + ' ' + (el.placeholder || '') + ' ' + (el.getAttribute('aria-label') || '')).toLowerCase();
+                var hint = fieldHint(el);
+                var s = 0;
+                if (isVis(el)) s += 90; else s -= 80;
+                if (el === lastActive) s += 110;
+                if (ac === 'username' || ac === 'email') s += 65;
+                if (t === 'email' || (el.getAttribute('inputmode') || '').toLowerCase() === 'email') s += 45;
+                if (/user|username|email|e-mail|login|account|identifier|phone|mobile|uid|uname/.test(own)) s += 50;
+                else if (/user|username|email|e-mail|login|account|identifier/.test(hint)) s += 30;
+                if (/search|newsletter|subscribe|unsubscribe|coupon|promo|voucher|comment|captcha/.test(hint) && !/user|username|login|sign.?in/.test(own)) s -= 260;
+                if (t === 'search' || el.getAttribute('role') === 'searchbox') s -= 300;
+                if (refPw) {{
+                    var pwInFooter = inFooter(refPw);
+                    if (inFooter(el) && !pwInFooter) s -= 500;
+                    if (refPw.form && el.form === refPw.form) s += 120;
+                    var pm = modalRoot(refPw), um = modalRoot(el);
+                    if (pm && um === pm) s += 110;
+                    else if (pm && um !== pm) s -= 250;
+                    try {{
+                        if ((refPw.compareDocumentPosition(el) & 2) !== 0) s += 60;
+                        var pr2 = refPw.getBoundingClientRect(), ur = el.getBoundingClientRect();
+                        if (ur && pr2 && ur.top <= pr2.top + 8) {{
+                            var dist = pr2.top - ur.bottom;
+                            if (dist >= -10 && dist < 340) s += Math.max(10, 70 - Math.round(dist / 6));
+                        }}
+                    }} catch (_) {{}}
+                }} else {{
+                    if (inFooter(el) && el !== lastActive) s -= 320;
+                    if (modalRoot(el)) s += 60;
+                }}
+                return s;
+            }}
+            var candidates = [];
+            if (pwEl) {{
+                if (pwEl.form) {{
+                    var fi = pwEl.form.querySelectorAll('input');
+                    for (var i = 0; i < fi.length; i++) if (isUsableText(fi[i])) candidates.push(fi[i]);
+                }}
+                if (candidates.length === 0) {{
+                    var ancestor = pwEl.parentElement;
+                    for (var depth = 0; depth < 8 && ancestor && ancestor !== document.body && ancestor !== document.documentElement; depth++) {{
+                        var ai = ancestor.querySelectorAll('input');
+                        var usable = [];
+                        for (var j = 0; j < ai.length; j++) if (isUsableText(ai[j])) usable.push(ai[j]);
+                        if (usable.length > 0) {{ candidates = usable; break; }}
+                        ancestor = ancestor.parentElement;
+                    }}
+                }}
+            }}
+            if (candidates.length === 0) {{
+                candidates = queryDeep('input').filter(isUsableText);
+            }}
+            var userEl = null;
+            var bestUScore = -120;
+            for (var ui = 0; ui < candidates.length; ui++) {{
+                var sc = scoreUser(candidates[ui], pwEl);
+                if (sc > bestUScore) {{ bestUScore = sc; userEl = candidates[ui]; }}
             }}
             function setVal(el, v) {{
-                if (!el || !v) return;
-                el.focus();
+                if (!el || !v) return false;
+                try {{ el.focus({{ preventScroll: true }}); }} catch (_) {{ try {{ el.focus(); }} catch (__) {{}} }}
+                var win = (el.ownerDocument && el.ownerDocument.defaultView) || window;
+                var proto = (win.HTMLInputElement && win.HTMLInputElement.prototype) || window.HTMLInputElement.prototype;
                 var prev = el.value;
-                var d = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value');
+                var d = Object.getOwnPropertyDescriptor(proto, 'value');
                 if (d && d.set) d.set.call(el, v); else el.value = v;
                 var tracker = el._valueTracker;
                 if (tracker && typeof tracker.setValue === 'function') tracker.setValue(prev);
@@ -516,14 +630,13 @@ public static class PasswordVaultManager
                 el.dispatchEvent(new Event('change', {{ bubbles: true }}));
                 el.dispatchEvent(new KeyboardEvent('keyup', {{ bubbles: true, key: 'a' }}));
                 el.dispatchEvent(new Event('blur', {{ bubbles: true }}));
+                return true;
             }}
-            var u = pick('input[autocomplete=""username""], input[autocomplete=""email""], input[type=""email""], input[name*=""user"" i], input[name*=""email"" i], input[name*=""login"" i], input[id*=""email"" i], input[id*=""user"" i], input[type=""text""]');
-            var p = pick('input[type=""password""]');
-            if (u) {{
-                setVal(u, {userJson});
+            if (userEl) {{
+                setVal(userEl, {userJson});
                 try {{ if ({userJson}) sessionStorage.setItem('__velto_last_user', {userJson}); }} catch (_) {{}}
             }}
-            if (p) setVal(p, {passJson});
+            if (pwEl) setVal(pwEl, {passJson});
             var pop = document.getElementById('velto-inline-autofill-bar');
             if (pop) pop.remove();
         }})();";
@@ -608,14 +721,14 @@ public static class PasswordVaultManager
         if (window.__veltoPwHookInstalled) return;
         window.__veltoPwHookInstalled = true;
         var lastFocusPost = 0;
-        var USER_SEL = 'input[autocomplete=""username""], input[autocomplete=""email""], input[type=""email""], input[name*=""user"" i], input[name*=""email"" i], input[name*=""login"" i], input[id*=""email"" i], input[id*=""user"" i], input[type=""text""]';
         function isUserField(el) {
             if (!el || el.tagName !== 'INPUT') return false;
             var t = (el.type || '').toLowerCase();
-            if (t === 'password' || t === 'hidden' || t === 'submit' || t === 'button' || t === 'checkbox' || t === 'radio') return false;
+            if (t === 'password' || t === 'hidden' || t === 'submit' || t === 'button' || t === 'checkbox' || t === 'radio' || t === 'search') return false;
             var ac = (el.autocomplete || '').toLowerCase();
             var nm = ((el.name || '') + ' ' + (el.id || '') + ' ' + (el.placeholder || '')).toLowerCase();
-            return t === 'email' || ac === 'username' || ac === 'email' || nm.indexOf('email') >= 0 || nm.indexOf('user') >= 0 || nm.indexOf('login') >= 0 || nm.indexOf('phone') >= 0 || t === 'text';
+            if (/search|newsletter|subscribe|coupon|promo/.test(nm) && !/user|login|sign/.test(nm)) return false;
+            return t === 'email' || ac === 'username' || ac === 'email' || nm.indexOf('email') >= 0 || nm.indexOf('user') >= 0 || nm.indexOf('login') >= 0 || nm.indexOf('phone') >= 0 || nm.indexOf('account') >= 0 || t === 'text';
         }
         function collectRoots(doc) {
             var roots = [doc];
@@ -641,23 +754,47 @@ public static class PasswordVaultManager
                 try { sessionStorage.setItem('__velto_last_user', v); } catch (_) {}
             }
         }
-        function reportCreds(root) {
-            var roots = root && root !== document ? [root].concat(collectRoots(document)) : collectRoots(document);
-            var pwEl = null;
-            var userVal = '';
+        function findUserNearPassword(pwEl, roots) {
+            if (pwEl && pwEl.form) {
+                var fi = pwEl.form.querySelectorAll('input');
+                for (var i = 0; i < fi.length; i++) {
+                    if (fi[i] !== pwEl && isUserField(fi[i]) && fi[i].value && fi[i].value.trim()) return fi[i].value.trim();
+                }
+            }
+            if (pwEl) {
+                var anc = pwEl.parentElement;
+                for (var d = 0; d < 7 && anc && anc !== document.body; d++) {
+                    var ai = anc.querySelectorAll('input');
+                    for (var j = 0; j < ai.length; j++) {
+                        if (ai[j] !== pwEl && isUserField(ai[j]) && ai[j].value && ai[j].value.trim()) return ai[j].value.trim();
+                    }
+                    anc = anc.parentElement;
+                }
+            }
             for (var r = 0; r < roots.length; r++) {
                 try {
-                    if (!pwEl) {
-                        var p = roots[r].querySelector('input[type=""password""]');
-                        if (p && p.value) pwEl = p;
-                    }
-                    if (!userVal) {
-                        var u = roots[r].querySelector(USER_SEL);
-                        if (u && u.value && u.value.trim()) userVal = u.value.trim();
+                    var list = roots[r].querySelectorAll('input');
+                    for (var k = 0; k < list.length; k++) {
+                        var el = list[k];
+                        if (el !== pwEl && !(el.closest && el.closest('footer')) && isUserField(el) && el.value && el.value.trim()) {
+                            return el.value.trim();
+                        }
                     }
                 } catch (_) {}
             }
+            return '';
+        }
+        function reportCreds(root) {
+            var roots = root && root !== document ? [root].concat(collectRoots(document)) : collectRoots(document);
+            var pwEl = null;
+            for (var r = 0; r < roots.length; r++) {
+                try {
+                    var p = roots[r].querySelector('input[type=""password""]');
+                    if (p && p.value) { pwEl = p; break; }
+                } catch (_) {}
+            }
             if (!pwEl || !pwEl.value) return;
+            var userVal = findUserNearPassword(pwEl, roots);
             if (!userVal) {
                 try { userVal = sessionStorage.getItem('__velto_last_user') || ''; } catch (_) {}
             }
@@ -685,9 +822,10 @@ public static class PasswordVaultManager
             if (!el || el.tagName !== 'INPUT') return;
             var t = (el.type || '').toLowerCase();
             var ac = (el.autocomplete || '').toLowerCase();
-            var nm = ((el.name || '') + ' ' + (el.id || '')).toLowerCase();
+            var nm = ((el.name || '') + ' ' + (el.id || '') + ' ' + (el.placeholder || '')).toLowerCase();
             var isLoginField = t === 'password' || t === 'email' || ac === 'username' || ac === 'email' || ac === 'current-password' || nm.indexOf('user') >= 0 || nm.indexOf('login') >= 0 || nm.indexOf('email') >= 0;
             if (!isLoginField) return;
+            window.__veltoLastLoginEl = el;
             var now = Date.now();
             if (now - lastFocusPost < 1200) return;
             lastFocusPost = now;
@@ -705,8 +843,6 @@ public static class PasswordVaultManager
         document.addEventListener('click', function(e) {
             var btn = e.target && e.target.closest ? e.target.closest('button, input[type=""submit""]') : null;
             if (btn) {
-                var u = (btn.form || document).querySelector(USER_SEL);
-                if (u && u.value) saveLastUser(u.value);
                 setTimeout(function() { try { reportCreds(btn.form || document); } catch (_) {} }, 120);
             }
         }, true);

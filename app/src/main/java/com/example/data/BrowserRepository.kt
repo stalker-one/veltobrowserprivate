@@ -1190,6 +1190,18 @@ class BrowserRepository(
                 accentIndex = 4,
                 isBuiltIn = true,
                 scriptKey = "https_guard"
+            ),
+            ExtensionItem(
+                id = "ext_fake_fill",
+                name = "Fake Fill · Auto Form Filler",
+                version = "2.1.0",
+                description = "Populates all visible form inputs, selects, checkboxes, and signup fields with realistic demo data in one tap.",
+                capabilitySummary = "Instant demo form autofill",
+                category = "Developer & Forms",
+                isEnabled = true,
+                accentIndex = 5,
+                isBuiltIn = true,
+                scriptKey = "fake_fill"
             )
         )
 

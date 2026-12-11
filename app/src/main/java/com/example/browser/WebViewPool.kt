@@ -39,6 +39,7 @@ data class WebExtensionFlags(
     val amoledWebEnabled: Boolean = false,
     val readerFocusEnabled: Boolean = false,
     val videoBoostEnabled: Boolean = false,
+    val fakeFillEnabled: Boolean = true,
     val customExtensions: List<ExtensionItem> = emptyList()
 )
 
@@ -224,6 +225,186 @@ object WebViewPool {
         (function() { var el = document.getElementById('velto-video-boost-bar'); if (el) el.remove(); })();
     """
 
+    private const val FAKE_FILL_RUN_BODY_JS = """
+        (function() {
+            function isVis(el) {
+                if (!el || el.disabled || el.readOnly) return false;
+                var r = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+                return (el.offsetParent !== null || (r && r.width > 0 && r.height > 0)) && getComputedStyle(el).visibility !== 'hidden' && getComputedStyle(el).display !== 'none';
+            }
+            function setNative(el, val) {
+                try { el.focus({ preventScroll: true }); } catch (_) { try { el.focus(); } catch (__) {} }
+                var win = (el.ownerDocument && el.ownerDocument.defaultView) || window;
+                var tag = el.tagName === 'TEXTAREA' ? 'HTMLTextAreaElement' : (el.tagName === 'SELECT' ? 'HTMLSelectElement' : 'HTMLInputElement');
+                var proto = (win[tag] && win[tag].prototype) || win.HTMLInputElement.prototype;
+                var desc = Object.getOwnPropertyDescriptor(proto, 'value');
+                var prev = el.value;
+                if (desc && desc.set) desc.set.call(el, val); else el.value = val;
+                try { if (el._valueTracker && typeof el._valueTracker.setValue === 'function') el._valueTracker.setValue(prev); } catch (_) {}
+                try { el.dispatchEvent(new InputEvent('input', { bubbles: true, cancelable: true, inputType: 'insertText', data: String(val) })); }
+                catch (_) { el.dispatchEvent(new Event('input', { bubbles: true })); }
+                el.dispatchEvent(new Event('change', { bubbles: true }));
+                el.dispatchEvent(new Event('blur', { bubbles: true }));
+            }
+            var seed = Math.floor(100 + Math.random() * 899);
+            var firstNames = ['Alex', 'Jordan', 'Taylor', 'Ahsan', 'Morgan', 'Sam'];
+            var lastNames = ['Carter', 'Khan', 'Bennett', 'Parker', 'Hayes', 'Reed'];
+            var fn = firstNames[seed % firstNames.length];
+            var ln = lastNames[(seed + 2) % lastNames.length];
+            var fullName = fn + ' ' + ln;
+            var userHandle = (fn + '.' + ln + seed).toLowerCase();
+            var demoEmail = userHandle + '@example.com';
+            var demoPw = 'VeltoDemo!' + seed + '#9';
+            var filledCount = 0;
+            function hintFor(el) {
+                var lbl = '';
+                try {
+                    if (el.labels && el.labels.length) lbl = Array.prototype.map.call(el.labels, function(l){ return l.textContent || ''; }).join(' ');
+                } catch (_) {}
+                return ((el.name || '') + ' ' + (el.id || '') + ' ' + (el.placeholder || '') + ' ' + (el.getAttribute('aria-label') || '') + ' ' + (el.getAttribute('autocomplete') || '') + ' ' + lbl).toLowerCase();
+            }
+            var controls = document.querySelectorAll('input, textarea, select');
+            var radioGroups = {};
+            for (var i = 0; i < controls.length; i++) {
+                var el = controls[i];
+                if (!isVis(el)) continue;
+                var tag = el.tagName;
+                if (tag === 'SELECT') {
+                    var picked = -1;
+                    for (var oi = 0; oi < el.options.length; oi++) {
+                        if (!el.options[oi].disabled && el.options[oi].value !== '') { picked = oi; break; }
+                    }
+                    if (picked >= 0) {
+                        el.selectedIndex = picked;
+                        el.dispatchEvent(new Event('input', { bubbles: true }));
+                        el.dispatchEvent(new Event('change', { bubbles: true }));
+                        filledCount++;
+                    }
+                    continue;
+                }
+                var t = (el.type || (tag === 'TEXTAREA' ? 'textarea' : 'text')).toLowerCase();
+                if (t === 'hidden' || t === 'submit' || t === 'button' || t === 'reset' || t === 'image' || t === 'file') continue;
+                if (t === 'search' || el.getAttribute('role') === 'searchbox') continue;
+                var h = hintFor(el);
+                if (t === 'checkbox') {
+                    if (!el.checked && (/agree|terms|consent|accept|privacy|confirm/.test(h) || el.required)) {
+                        el.click();
+                        filledCount++;
+                    }
+                    continue;
+                }
+                if (t === 'radio') {
+                    var rg = el.name || ('__rg_' + i);
+                    if (!radioGroups[rg]) {
+                        radioGroups[rg] = true;
+                        if (!el.checked) el.click();
+                        filledCount++;
+                    }
+                    continue;
+                }
+                var val = '';
+                if (t === 'password') {
+                    val = demoPw;
+                } else if (t === 'email' || /e-?mail/.test(h) && !/user/.test(h)) {
+                    val = demoEmail;
+                } else if (/user|username|login|handle|account/.test(h)) {
+                    val = /email/.test(h) ? demoEmail : userHandle;
+                } else if (t === 'tel' || /phone|mobile|whatsapp|cell|contact/.test(h)) {
+                    val = '+1 555 014 ' + (1000 + seed);
+                } else if (/first.?name|given.?name|fname/.test(h)) {
+                    val = fn;
+                } else if (/last.?name|family.?name|surname|lname/.test(h)) {
+                    val = ln;
+                } else if (/full.?name|your.?name|\bname\b/.test(h)) {
+                    val = fullName;
+                } else if (/company|org|business|school|academy/.test(h)) {
+                    val = 'Velto Studio Labs';
+                } else if (t === 'url' || /website|url|domain|site|link/.test(h)) {
+                    val = 'https://demo.velto.example.com';
+                } else if (/street|address|addr/.test(h)) {
+                    val = seed + ' Aurora Avenue, Suite 4B';
+                } else if (/city|town/.test(h)) {
+                    val = 'London';
+                } else if (/state|province|region|county/.test(h)) {
+                    val = 'Greater London';
+                } else if (/zip|postal|postcode/.test(h)) {
+                    val = 'SW1A 1AA';
+                } else if (/country/.test(h)) {
+                    val = 'United Kingdom';
+                } else if (t === 'date') {
+                    val = '1998-06-15';
+                } else if (t === 'time') {
+                    val = '10:30';
+                } else if (t === 'number' || /age|qty|quantity|amount|price|year/.test(h)) {
+                    var minV = Number(el.min); var maxV = Number(el.max);
+                    var num = /year/.test(h) ? 2026 : (/age/.test(h) ? 26 : 12);
+                    if (!isNaN(minV) && el.min !== '') num = Math.max(num, minV);
+                    if (!isNaN(maxV) && el.max !== '') num = Math.min(num, maxV);
+                    val = String(num);
+                } else if (tag === 'TEXTAREA' || /bio|message|comment|desc|about|notes/.test(h)) {
+                    val = 'Sample demo inquiry generated by Velto Fake Fill for quick form testing.';
+                } else {
+                    val = 'Demo ' + fn + ' ' + seed;
+                }
+                setNative(el, val);
+                filledCount++;
+            }
+            return filledCount;
+        })();
+    """
+
+    private const val FAKE_FILL_PAGE_SCRIPT = """
+        (function() {
+            if (window.__veltoFakeFillInstalled) return;
+            window.__veltoFakeFillInstalled = true;
+            window.__veltoRunFakeFill = function() {
+                return $FAKE_FILL_RUN_BODY_JS
+            };
+            function maybeShowPill() {
+                if (document.getElementById('velto-fake-fill-pill')) return;
+                var inputs = document.querySelectorAll('form input, input[type="email"], input[type="password"], input[type="text"], textarea, select');
+                var visibleCount = 0;
+                for (var i = 0; i < inputs.length; i++) {
+                    var t = (inputs[i].type || 'text').toLowerCase();
+                    if (t === 'hidden' || t === 'submit' || t === 'button' || t === 'search') continue;
+                    var r = inputs[i].getBoundingClientRect ? inputs[i].getBoundingClientRect() : null;
+                    if (r && r.width > 0 && r.height > 0) visibleCount++;
+                    if (visibleCount >= 2) break;
+                }
+                if (visibleCount < 2) return;
+                var host = document.createElement('div');
+                host.id = 'velto-fake-fill-pill';
+                host.style.cssText = 'position:fixed;right:12px;bottom:14px;z-index:2147483646;display:flex;align-items:center;gap:4px;background:rgba(15,23,42,0.92);color:#e2e8f0;border:1px solid rgba(56,189,248,0.45);border-radius:999px;padding:5px 10px;font:600 12px sans-serif;box-shadow:0 8px 24px rgba(0,0,0,0.35);';
+                var btn = document.createElement('button');
+                btn.type = 'button';
+                btn.textContent = 'Fake Fill';
+                btn.style.cssText = 'background:transparent;border:none;color:#38bdf8;font:700 12px sans-serif;cursor:pointer;padding:2px 4px;';
+                btn.onclick = function() {
+                    var c = window.__veltoRunFakeFill();
+                    btn.textContent = 'Filled ' + c;
+                    setTimeout(function() { btn.textContent = 'Fake Fill'; }, 1800);
+                };
+                var x = document.createElement('button');
+                x.type = 'button';
+                x.textContent = '✕';
+                x.style.cssText = 'background:transparent;border:none;color:#94a3b8;font:600 11px sans-serif;cursor:pointer;padding:0 3px;';
+                x.onclick = function() { host.remove(); };
+                host.appendChild(btn);
+                host.appendChild(x);
+                (document.body || document.documentElement).appendChild(host);
+            }
+            setTimeout(maybeShowPill, 450);
+        })();
+    """
+
+    private const val REMOVE_FAKE_FILL_PAGE_SCRIPT = """
+        (function() {
+            window.__veltoFakeFillInstalled = false;
+            var el = document.getElementById('velto-fake-fill-pill');
+            if (el) el.remove();
+        })();
+    """
+
     private const val YOUTUBE_AD_SPONSOR_JS = """
         (function() {
             if (!location.hostname.includes('youtube.com') && !location.hostname.includes('youtu.be')) return;
@@ -353,12 +534,13 @@ object WebViewPool {
             function isUsernameField(el) {
                 if (!el || el.tagName !== 'INPUT') return false;
                 var t = (el.type || 'text').toLowerCase();
-                if (t === 'password' || t === 'hidden' || t === 'submit' || t === 'button' || t === 'checkbox' || t === 'radio') return false;
+                if (t === 'password' || t === 'hidden' || t === 'submit' || t === 'button' || t === 'checkbox' || t === 'radio' || t === 'search') return false;
                 var ac = (el.getAttribute('autocomplete') || '').toLowerCase();
+                var hint = ((el.name || '') + ' ' + (el.id || '') + ' ' + (el.placeholder || '') + ' ' + (el.getAttribute('aria-label') || '')).toLowerCase();
+                if (/search|newsletter|subscribe|coupon|promo/.test(hint) && !/user|login|sign/.test(hint)) return false;
                 if (ac === 'username' || ac === 'email' || ac === 'tel') return true;
                 if (t === 'email' || t === 'tel' || (el.getAttribute('inputmode') || '').toLowerCase() === 'email') return true;
-                var hint = ((el.name || '') + ' ' + (el.id || '') + ' ' + (el.placeholder || '') + ' ' + (el.getAttribute('aria-label') || '')).toLowerCase();
-                return /user|email|e-mail|login|account|identifier|phone|mobile|uid|uname|handle/.test(hint);
+                return /user|email|e-mail|login|account|identifier|phone|mobile|uid|uname|handle/.test(hint) || t === 'text';
             }
             function isLoginField(el) {
                 if (!el || el.tagName !== 'INPUT') return false;
@@ -377,22 +559,37 @@ object WebViewPool {
                     }
                 } catch (e) {}
             }
-            function pickBestUserValue(root) {
-                var selector = 'input[autocomplete="username"], input[autocomplete="email"], input[type="email"], input[inputmode="email"], input[name*="email" i], input[name*="user" i], input[name*="login" i], input[name*="identifier" i], input[id*="email" i], input[id*="user" i], input[id*="identifier" i], input[type="text"], input:not([type])';
-                var candidates = [];
-                try {
-                    if (root && root.querySelectorAll) {
-                        var scoped = root.querySelectorAll(selector);
-                        for (var i = 0; i < scoped.length; i++) candidates.push(scoped[i]);
+            function pickBestUserValue(root, passInput) {
+                if (passInput && passInput.form) {
+                    var fi = passInput.form.querySelectorAll('input');
+                    for (var i = 0; i < fi.length; i++) {
+                        if (fi[i] !== passInput && isUsernameField(fi[i])) {
+                            var fv = (fi[i].value || '').trim();
+                            if (fv.length > 0) return fv;
+                        }
                     }
-                } catch (e) {}
-                candidates = candidates.concat(queryAllDeep(selector));
-                for (var k = 0; k < candidates.length; k++) {
-                    var c = candidates[k];
-                    var ct = (c.type || 'text').toLowerCase();
-                    if (ct === 'password' || ct === 'hidden' || ct === 'search') continue;
-                    var val = (c.value || '').trim();
-                    if (val.length > 0) return val;
+                }
+                if (passInput) {
+                    var anc = passInput.parentElement;
+                    for (var d = 0; d < 7 && anc && anc !== document.body; d++) {
+                        var ai = anc.querySelectorAll('input');
+                        for (var j = 0; j < ai.length; j++) {
+                            if (ai[j] !== passInput && isUsernameField(ai[j])) {
+                                var av = (ai[j].value || '').trim();
+                                if (av.length > 0) return av;
+                            }
+                        }
+                        anc = anc.parentElement;
+                    }
+                }
+                var all = queryAllDeep('input');
+                for (var k = 0; k < all.length; k++) {
+                    var c = all[k];
+                    if (c === passInput || (c.closest && c.closest('footer'))) continue;
+                    if (isUsernameField(c)) {
+                        var val = (c.value || '').trim();
+                        if (val.length > 0) return val;
+                    }
                 }
                 try {
                     return (sessionStorage.getItem('__velto_last_user') || '').trim();
@@ -409,7 +606,7 @@ object WebViewPool {
                         }
                     }
                     if (!passInput || !passInput.value) return;
-                    var userVal = pickBestUserValue(root);
+                    var userVal = pickBestUserValue(root, passInput);
                     if (window.VeltoBridge && typeof window.VeltoBridge.onLoginSubmitted === 'function') {
                         window.VeltoBridge.onLoginSubmitted(userVal, passInput.value, location.href);
                     }
@@ -428,6 +625,7 @@ object WebViewPool {
                 try {
                     var el = ev && ev.target;
                     if (!isLoginField(el)) return;
+                    window.__veltoLastLoginEl = el;
                     var now = Date.now();
                     if (now - lastFocusNotify < 250) return;
                     lastFocusNotify = now;
@@ -446,8 +644,6 @@ object WebViewPool {
                 }
             }, true);
             document.addEventListener('click', function(ev) {
-                var allInputs = queryAllDeep('input');
-                for (var i = 0; i < allInputs.length; i++) rememberUsername(allInputs[i]);
                 var el = ev.target && ev.target.closest ? ev.target.closest('button, input[type="submit"], [role="button"]') : null;
                 if (el) {
                     captureFromContainer(el.form || document);
@@ -638,6 +834,9 @@ object WebViewPool {
         if (flags.videoBoostEnabled) {
             webView.evaluateJavascript(VIDEO_BOOST_JS, null)
         }
+        if (flags.fakeFillEnabled) {
+            webView.evaluateJavascript(FAKE_FILL_PAGE_SCRIPT, null)
+        }
         injectCustomExtensions(webView, pageUrl, flags.customExtensions)
     }
 
@@ -719,6 +918,9 @@ object WebViewPool {
             if (prevConfig.extensions.videoBoostEnabled != extensions.videoBoostEnabled) {
                 webView.evaluateJavascript(if (extensions.videoBoostEnabled) VIDEO_BOOST_JS else REMOVE_VIDEO_BOOST_JS, null)
             }
+            if (prevConfig.extensions.fakeFillEnabled != extensions.fakeFillEnabled) {
+                webView.evaluateJavascript(if (extensions.fakeFillEnabled) FAKE_FILL_PAGE_SCRIPT else REMOVE_FAKE_FILL_PAGE_SCRIPT, null)
+            }
             if ((extensions.youtubeAdBlockEnabled || extensions.sponsorBlockEnabled) &&
                 (!prevConfig.extensions.youtubeAdBlockEnabled && !prevConfig.extensions.sponsorBlockEnabled)
             ) {
@@ -761,6 +963,12 @@ object WebViewPool {
         pool[tabId]?.clearMatches()
     }
 
+    fun runFakeFill(tabId: String): Boolean {
+        val wv = pool[tabId] ?: return false
+        wv.evaluateJavascript(FAKE_FILL_RUN_BODY_JS, null)
+        return true
+    }
+
     fun autofillCredentials(tabId: String, username: String, password: String): Boolean {
         val wv = pool[tabId] ?: return false
         val userJson = JSONObject.quote(username)
@@ -786,26 +994,111 @@ object WebViewPool {
                     }
                     return out;
                 }
-                function isUsable(el) {
-                    if (!el || el.disabled || el.readOnly) return false;
-                    var t = (el.type || 'text').toLowerCase();
-                    return t !== 'hidden' && t !== 'submit' && t !== 'button' && t !== 'checkbox' && t !== 'radio';
+                function isVis(el) {
+                    if (!el) return false;
+                    var rect = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+                    return (el.offsetParent !== null || (rect && rect.width > 0 && rect.height > 0)) &&
+                        getComputedStyle(el).visibility !== 'hidden' && getComputedStyle(el).display !== 'none';
                 }
-                function pickVisible(selectors) {
-                    var list = queryAllDeep(selectors);
-                    var fallback = null;
-                    for (var i = 0; i < list.length; i++) {
-                        var el = list[i];
-                        if (!isUsable(el)) continue;
-                        if (!fallback) fallback = el;
-                        var rect = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
-                        if (el.offsetParent !== null || (rect && rect.width > 0 && rect.height > 0)) return el;
+                function isUsableText(el) {
+                    if (!el || el.tagName !== 'INPUT' || el.disabled || el.readOnly) return false;
+                    var t = (el.type || 'text').toLowerCase();
+                    return t === 'text' || t === 'email' || t === 'tel' || t === 'url' || t === '';
+                }
+                function modalRoot(el) {
+                    return el && el.closest ? el.closest('[role="dialog"],dialog,[aria-modal="true"],[class*="modal" i],[class*="dialog" i]') : null;
+                }
+                function inFooter(el) {
+                    return !!(el && el.closest && el.closest('footer,[role="contentinfo"],[class*="footer" i],[id*="footer" i]'));
+                }
+                function labelText(el) {
+                    var txt = '';
+                    try {
+                        if (el.labels && el.labels.length) {
+                            for (var i = 0; i < el.labels.length; i++) txt += ' ' + (el.labels[i].textContent || '');
+                        }
+                        var wrap = el.parentElement;
+                        if (wrap) txt += ' ' + (wrap.textContent || '').slice(0, 120);
+                    } catch (e) {}
+                    return txt.toLowerCase();
+                }
+                var lastActive = window.__veltoLastLoginEl || document.activeElement;
+                var pwList = queryAllDeep('input[type="password"], input[autocomplete="current-password"], input[autocomplete="new-password"]').filter(function(el) {
+                    return !el.disabled && !el.readOnly;
+                });
+                var p = null;
+                var bestPw = -9999;
+                for (var pi = 0; pi < pwList.length; pi++) {
+                    var pe = pwList[pi];
+                    var ps = 0;
+                    if (isVis(pe)) ps += 100;
+                    if (pe === lastActive) ps += 120;
+                    if (modalRoot(pe)) ps += 80;
+                    if (!inFooter(pe)) ps += 40;
+                    if (ps > bestPw) { bestPw = ps; p = pe; }
+                }
+                function scoreUser(el, refPw) {
+                    if (!isUsableText(el)) return -9999;
+                    var t = (el.type || 'text').toLowerCase();
+                    var ac = (el.getAttribute('autocomplete') || '').toLowerCase();
+                    var own = ((el.name || '') + ' ' + (el.id || '') + ' ' + (el.placeholder || '') + ' ' + (el.getAttribute('aria-label') || '')).toLowerCase();
+                    var hint = own + ' ' + labelText(el);
+                    var s = 0;
+                    if (isVis(el)) s += 90; else s -= 80;
+                    if (el === lastActive) s += 110;
+                    if (ac === 'username' || ac === 'email') s += 65;
+                    if (t === 'email' || (el.getAttribute('inputmode') || '').toLowerCase() === 'email') s += 45;
+                    if (/user|username|email|e-mail|login|account|identifier|phone|mobile|uid|uname/.test(own)) s += 50;
+                    else if (/user|username|email|e-mail|login|account|identifier/.test(hint)) s += 30;
+                    if (/search|newsletter|subscribe|unsubscribe|coupon|promo|voucher|comment|captcha/.test(hint) && !/user|username|login|sign.?in/.test(own)) s -= 260;
+                    if (t === 'search' || el.getAttribute('role') === 'searchbox') s -= 300;
+                    if (refPw) {
+                        if (inFooter(el) && !inFooter(refPw)) s -= 500;
+                        if (refPw.form && el.form === refPw.form) s += 120;
+                        var pm = modalRoot(refPw), um = modalRoot(el);
+                        if (pm && um === pm) s += 110;
+                        else if (pm && um !== pm) s -= 250;
+                        try {
+                            if ((refPw.compareDocumentPosition(el) & 2) !== 0) s += 60;
+                            var pr2 = refPw.getBoundingClientRect(), ur = el.getBoundingClientRect();
+                            if (ur && pr2 && ur.top <= pr2.top + 8) {
+                                var dist = pr2.top - ur.bottom;
+                                if (dist >= -10 && dist < 340) s += Math.max(10, 70 - Math.round(dist / 6));
+                            }
+                        } catch (e) {}
+                    } else {
+                        if (inFooter(el) && el !== lastActive) s -= 320;
+                        if (modalRoot(el)) s += 60;
                     }
-                    return fallback;
+                    return s;
+                }
+                var candidates = [];
+                if (p) {
+                    if (p.form) {
+                        var fi = p.form.querySelectorAll('input');
+                        for (var i = 0; i < fi.length; i++) if (isUsableText(fi[i])) candidates.push(fi[i]);
+                    }
+                    if (candidates.length === 0) {
+                        var anc = p.parentElement;
+                        for (var depth = 0; depth < 8 && anc && anc !== document.body && anc !== document.documentElement; depth++) {
+                            var ai = anc.querySelectorAll('input');
+                            var usable = [];
+                            for (var j = 0; j < ai.length; j++) if (isUsableText(ai[j])) usable.push(ai[j]);
+                            if (usable.length > 0) { candidates = usable; break; }
+                            anc = anc.parentElement;
+                        }
+                    }
+                }
+                if (candidates.length === 0) candidates = queryAllDeep('input').filter(isUsableText);
+                var u = null;
+                var bestUScore = -120;
+                for (var ui = 0; ui < candidates.length; ui++) {
+                    var sc = scoreUser(candidates[ui], p);
+                    if (sc > bestUScore) { bestUScore = sc; u = candidates[ui]; }
                 }
                 function setNativeValue(el, val) {
                     if (!el || !val) return false;
-                    try { el.focus(); } catch (e) {}
+                    try { el.focus({ preventScroll: true }); } catch (e) { try { el.focus(); } catch (_) {} }
                     var win = (el.ownerDocument && el.ownerDocument.defaultView) || window;
                     var proto = (win.HTMLInputElement && win.HTMLInputElement.prototype) || window.HTMLInputElement.prototype;
                     var desc = Object.getOwnPropertyDescriptor(proto, 'value');
@@ -822,12 +1115,10 @@ object WebViewPool {
                         el.dispatchEvent(new Event('input', { bubbles: true }));
                     }
                     el.dispatchEvent(new Event('change', { bubbles: true }));
-                    el.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: 'Enter' }));
+                    el.dispatchEvent(new KeyboardEvent('keyup', { bubbles: true, key: 'a' }));
                     el.dispatchEvent(new Event('blur', { bubbles: true }));
                     return true;
                 }
-                var u = pickVisible('input[autocomplete="username"], input[autocomplete="email"], input[type="email"], input[inputmode="email"], input[name*="email" i], input[name*="user" i], input[name*="login" i], input[name*="identifier" i], input[id*="email" i], input[id*="user" i], input[id*="identifier" i], input[aria-label*="email" i], input[aria-label*="user" i], input[placeholder*="email" i], input[placeholder*="user" i], input[type="text"], input:not([type])');
-                var p = pickVisible('input[type="password"], input[autocomplete="current-password"], input[autocomplete="new-password"]');
                 var filledUser = setNativeValue(u, $userJson);
                 if ($userJson) {
                     try { sessionStorage.setItem('__velto_last_user', $userJson); } catch (e) {}

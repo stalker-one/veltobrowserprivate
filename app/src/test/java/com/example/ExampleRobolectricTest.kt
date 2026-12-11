@@ -35,7 +35,12 @@ class ExampleRobolectricTest {
   @Test
   fun `browser defaults exclude dummy tabs and include youtube adblock in online store`() {
     assertEquals(6, BrowserRepository.defaultSpeedDial().size)
-    assertEquals(5, BrowserRepository.defaultBuiltInExtensions().size)
+    assertEquals(6, BrowserRepository.defaultBuiltInExtensions().size)
+    assertTrue(
+      BrowserRepository.defaultBuiltInExtensions().any {
+        it.scriptKey == "fake_fill"
+      }
+    )
     assertTrue(
       OnlineExtensionCatalog.defaultCatalog.any {
         it.scriptKey == "youtube_total_adblock"

@@ -471,6 +471,17 @@ public static class VeltoStorage
             Enabled = false,
             BuiltIn = true,
             ScriptKey = "video_boost"
+        },
+        new BrowserExtensionEntry
+        {
+            Id = "ext_fake_fill",
+            Name = "Fake Fill · Auto Form Filler",
+            Version = "2.1.0",
+            Description = "Instantly populates all form inputs, dropdowns, checkboxes, and signup modals with realistic demo data (Alt+Shift+F).",
+            Category = "Developer & Forms",
+            Enabled = true,
+            BuiltIn = true,
+            ScriptKey = "fake_fill"
         }
     };
 

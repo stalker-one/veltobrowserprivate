@@ -151,6 +151,7 @@ fun AndroidBrowserShell(
     onAskVeltoAi: (String) -> Unit,
     onSummarizePage: () -> Unit,
     onOpenShieldDashboard: () -> Unit = {},
+    onRunFakeFill: () -> Unit = {},
     onShowToast: (String) -> Unit,
     content: @Composable () -> Unit
 ) {
@@ -310,6 +311,10 @@ fun AndroidBrowserShell(
             onSummarizeAi = {
                 onOpenBottomMenu(false)
                 onSummarizePage()
+            },
+            onRunFakeFill = {
+                onOpenBottomMenu(false)
+                onRunFakeFill()
             },
             onShare = {
                 onOpenBottomMenu(false)
@@ -904,6 +909,7 @@ private fun AndroidBottomSheetMenu(
     onFindInPage: () -> Unit,
     onPrintOrPdf: () -> Unit,
     onSummarizeAi: () -> Unit,
+    onRunFakeFill: () -> Unit,
     onShare: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -980,6 +986,9 @@ private fun AndroidBottomSheetMenu(
                 }
                 if (isWebPage) {
                     MenuGridTile(Icons.Filled.Print, "Print / PDF", Modifier.weight(1f), onPrintOrPdf)
+                }
+                if (isWebPage && uiState.fakeFillEnabled) {
+                    MenuGridTile(Icons.Filled.AutoAwesome, "Fake Fill", Modifier.weight(1f), onRunFakeFill)
                 }
             }
 

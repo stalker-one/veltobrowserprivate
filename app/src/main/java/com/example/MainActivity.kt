@@ -8,13 +8,10 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.lifecycle.lifecycleScope
 import com.example.browser.VeltoDownloadNotifications
-import com.example.firebase.ensureFirebaseAndAppCheckInitialized
+import com.example.firebase.configureAppCheck
 import com.example.firebase.extractAppCheckDebugToken
 import com.example.ui.VeltoBrowserApp
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 
 data class NotificationNavigationRequest(
     val navigatePage: String? = null,
@@ -30,6 +27,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Configure Firebase App Check synchronously before any UI, ViewModel, or Firebase access.
+        configureAppCheck(this, intent)
         enableEdgeToEdge()
         appCheckDebugToken = extractAppCheckDebugToken(intent)
         extractNotificationNavigation(intent)?.let { notificationNavigationRequest = it }
@@ -45,12 +44,10 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        configureAppCheck(this, intent)
         val token = extractAppCheckDebugToken(intent)
         if (!token.isNullOrEmpty()) {
             appCheckDebugToken = token
-            lifecycleScope.launch(Dispatchers.IO) {
-                ensureFirebaseAndAppCheckInitialized(applicationContext, token)
-            }
         }
         extractNotificationNavigation(intent)?.let { notificationNavigationRequest = it }
     }

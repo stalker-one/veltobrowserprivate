@@ -139,6 +139,9 @@ data class BrowserUiState(
     val utmStripperEnabled: Boolean
         get() = extensions.any { it.scriptKey == "utm_stripper" && it.isEnabled }
 
+    val fakeFillEnabled: Boolean
+        get() = extensions.any { it.scriptKey == "fake_fill" && it.isEnabled }
+
     val customExtensions: List<ExtensionItem>
         get() = extensions.filter {
             !it.isBuiltIn && (it.customJs.isNotBlank() || it.customCss.isNotBlank() || it.sourceLabel != "Velto Built-in")
@@ -526,9 +529,12 @@ class BrowserViewModel(
         baseItems: List<ExtensionItem>,
         localCustom: List<ExtensionItem>
     ): List<ExtensionItem> {
-        if (localCustom.isEmpty()) return baseItems
+        val defaults = BrowserRepository.defaultBuiltInExtensions()
+        val baseIds = baseItems.mapTo(hashSetOf()) { it.id }
+        val withBuiltIns = baseItems + defaults.filterNot { it.id in baseIds }
+        if (localCustom.isEmpty()) return withBuiltIns
         val customById = localCustom.associateBy { it.id }
-        val mergedBase = baseItems.map { item ->
+        val mergedBase = withBuiltIns.map { item ->
             val local = customById[item.id]
             if (local != null) {
                 item.copy(
@@ -1647,6 +1653,14 @@ class BrowserViewModel(
         if (WebViewPool.autofillCredentials(tabId, item.username, item.password)) {
             _uiState.update { it.copy(isLoginFieldFocused = false) }
             showToast("Autofilled ${item.username.ifBlank { item.siteName }}")
+        }
+    }
+
+    fun runFakeFillOnTab(tabId: String) {
+        if (WebViewPool.runFakeFill(tabId)) {
+            showToast("Fake Fill populated visible form fields")
+        } else {
+            showToast("Open a webpage with a form to run Fake Fill")
         }
     }
 

@@ -168,6 +168,9 @@ public static class ExtensionsEngine
                 case "video_boost":
                     scripts.Add(VideoBoostScript);
                     break;
+                case "fake_fill":
+                    scripts.Add(FakeFillAutoHookScript);
+                    break;
             }
 
             if (!ext.BuiltIn && MatchesUrlPattern(pageUrl, ext.UrlPattern))
@@ -468,4 +471,178 @@ public static class ExtensionsEngine
         });
         document.body.appendChild(bar);
     })();";
+
+    public const string FakeFillCoreScript = @"(function(){
+        function isVis(el) {
+            if (!el || el.disabled || el.readOnly) return false;
+            var r = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+            return (el.offsetParent !== null || (r && r.width > 0 && r.height > 0)) && getComputedStyle(el).visibility !== 'hidden' && getComputedStyle(el).display !== 'none';
+        }
+        function setNative(el, val) {
+            try { el.focus({ preventScroll: true }); } catch (_) { try { el.focus(); } catch (__) {} }
+            var win = (el.ownerDocument && el.ownerDocument.defaultView) || window;
+            var tag = el.tagName === 'TEXTAREA' ? 'HTMLTextAreaElement' : (el.tagName === 'SELECT' ? 'HTMLSelectElement' : 'HTMLInputElement');
+            var proto = (win[tag] && win[tag].prototype) || win.HTMLInputElement.prototype;
+            var desc = Object.getOwnPropertyDescriptor(proto, 'value');
+            var prev = el.value;
+            if (desc && desc.set) desc.set.call(el, val); else el.value = val;
+            try { if (el._valueTracker && typeof el._valueTracker.setValue === 'function') el._valueTracker.setValue(prev); } catch (_) {}
+            try { el.dispatchEvent(new InputEvent('input', { bubbles: true, cancelable: true, inputType: 'insertText', data: String(val) })); }
+            catch (_) { el.dispatchEvent(new Event('input', { bubbles: true })); }
+            el.dispatchEvent(new Event('change', { bubbles: true }));
+            el.dispatchEvent(new Event('blur', { bubbles: true }));
+        }
+        function collectRoots(doc) {
+            var roots = [doc], q = [doc];
+            while (q.length > 0) {
+                var cur = q.shift();
+                var all = cur.querySelectorAll ? cur.querySelectorAll('*') : [];
+                for (var i = 0; i < all.length; i++) {
+                    if (all[i].shadowRoot) { roots.push(all[i].shadowRoot); q.push(all[i].shadowRoot); }
+                    if (all[i].tagName === 'IFRAME') {
+                        try { if (all[i].contentDocument) { roots.push(all[i].contentDocument); q.push(all[i].contentDocument); } } catch (_) {}
+                    }
+                }
+            }
+            return roots;
+        }
+        function hintFor(el) {
+            var lbl = '';
+            try {
+                if (el.labels && el.labels.length) lbl = Array.prototype.map.call(el.labels, function(l){ return l.textContent || ''; }).join(' ');
+            } catch (_) {}
+            return ((el.name || '') + ' ' + (el.id || '') + ' ' + (el.placeholder || '') + ' ' + (el.getAttribute('aria-label') || '') + ' ' + (el.getAttribute('autocomplete') || '') + ' ' + lbl).toLowerCase();
+        }
+        var seed = Math.floor(100 + Math.random() * 899);
+        var firstNames = ['Alex', 'Jordan', 'Taylor', 'Ahsan', 'Morgan', 'Sam'];
+        var lastNames = ['Carter', 'Khan', 'Bennett', 'Parker', 'Hayes', 'Reed'];
+        var fn = firstNames[seed % firstNames.length];
+        var ln = lastNames[(seed + 2) % lastNames.length];
+        var fullName = fn + ' ' + ln;
+        var userHandle = (fn + '.' + ln + seed).toLowerCase();
+        var demoEmail = userHandle + '@example.com';
+        var demoPw = 'VeltoDemo!' + seed + '#9';
+        var filledCount = 0;
+        var roots = collectRoots(document);
+        var radioGroups = {};
+        for (var r = 0; r < roots.length; r++) {
+            var controls = roots[r].querySelectorAll ? roots[r].querySelectorAll('input, textarea, select') : [];
+            for (var i = 0; i < controls.length; i++) {
+                var el = controls[i];
+                if (!isVis(el)) continue;
+                var tag = el.tagName;
+                if (tag === 'SELECT') {
+                    var picked = -1;
+                    for (var oi = 0; oi < el.options.length; oi++) {
+                        if (!el.options[oi].disabled && el.options[oi].value !== '') { picked = oi; break; }
+                    }
+                    if (picked >= 0) {
+                        el.selectedIndex = picked;
+                        el.dispatchEvent(new Event('input', { bubbles: true }));
+                        el.dispatchEvent(new Event('change', { bubbles: true }));
+                        filledCount++;
+                    }
+                    continue;
+                }
+                var t = (el.type || (tag === 'TEXTAREA' ? 'textarea' : 'text')).toLowerCase();
+                if (t === 'hidden' || t === 'submit' || t === 'button' || t === 'reset' || t === 'image' || t === 'file') continue;
+                if (t === 'search' || el.getAttribute('role') === 'searchbox') continue;
+                var h = hintFor(el);
+                if (t === 'checkbox') {
+                    if (!el.checked && (/agree|terms|consent|accept|privacy|confirm/.test(h) || el.required)) { el.click(); filledCount++; }
+                    continue;
+                }
+                if (t === 'radio') {
+                    var rg = el.name || ('__rg_' + r + '_' + i);
+                    if (!radioGroups[rg]) { radioGroups[rg] = true; if (!el.checked) el.click(); filledCount++; }
+                    continue;
+                }
+                var val = '';
+                if (t === 'password') val = demoPw;
+                else if (t === 'email' || (/e-?mail/.test(h) && !/user/.test(h))) val = demoEmail;
+                else if (/user|username|login|handle|account/.test(h)) val = /email/.test(h) ? demoEmail : userHandle;
+                else if (t === 'tel' || /phone|mobile|whatsapp|cell|contact/.test(h)) val = '+1 555 014 ' + (1000 + seed);
+                else if (/first.?name|given.?name|fname/.test(h)) val = fn;
+                else if (/last.?name|family.?name|surname|lname/.test(h)) val = ln;
+                else if (/full.?name|your.?name|\bname\b/.test(h)) val = fullName;
+                else if (/company|org|business|school|academy/.test(h)) val = 'Velto Studio Labs';
+                else if (t === 'url' || /website|url|domain|site|link/.test(h)) val = 'https://demo.velto.example.com';
+                else if (/street|address|addr/.test(h)) val = seed + ' Aurora Avenue, Suite 4B';
+                else if (/city|town/.test(h)) val = 'London';
+                else if (/state|province|region|county/.test(h)) val = 'Greater London';
+                else if (/zip|postal|postcode/.test(h)) val = 'SW1A 1AA';
+                else if (/country/.test(h)) val = 'United Kingdom';
+                else if (t === 'date') val = '1998-06-15';
+                else if (t === 'time') val = '10:30';
+                else if (t === 'number' || /age|qty|quantity|amount|price|year/.test(h)) {
+                    var minV = Number(el.min), maxV = Number(el.max);
+                    var num = /year/.test(h) ? 2026 : (/age/.test(h) ? 26 : 12);
+                    if (!isNaN(minV) && el.min !== '') num = Math.max(num, minV);
+                    if (!isNaN(maxV) && el.max !== '') num = Math.min(num, maxV);
+                    val = String(num);
+                } else if (tag === 'TEXTAREA' || /bio|message|comment|desc|about|notes/.test(h)) {
+                    val = 'Sample demo inquiry generated by Velto Fake Fill for quick form testing.';
+                } else {
+                    val = 'Demo ' + fn + ' ' + seed;
+                }
+                setNative(el, val);
+                filledCount++;
+            }
+        }
+        return filledCount;
+    })();";
+
+    public static string BuildFakeFillRunScript() => FakeFillCoreScript;
+
+    private static readonly string FakeFillAutoHookScript = $@"(function(){{
+        if (window.__veltoFakeFillReady) return;
+        window.__veltoFakeFillReady = true;
+        window.__veltoRunFakeFill = function() {{
+            var count = {FakeFillCoreScript};
+            var badge = document.getElementById('velto-fake-fill-pill-btn');
+            if (badge) {{
+                badge.textContent = 'Filled ' + count + ' fields';
+                setTimeout(function(){{ badge.textContent = '⚡ Fake Fill'; }}, 1800);
+            }}
+            return count;
+        }};
+        document.addEventListener('keydown', function(e) {{
+            if (e.altKey && e.shiftKey && (e.key === 'F' || e.key === 'f')) {{
+                e.preventDefault();
+                window.__veltoRunFakeFill();
+            }}
+        }}, true);
+        function showQuickPill() {{
+            if (document.getElementById('velto-fake-fill-pill')) return;
+            var inputs = document.querySelectorAll('form input, input[type=""email""], input[type=""password""], input[type=""text""], textarea, select');
+            var vis = 0;
+            for (var i = 0; i < inputs.length; i++) {{
+                var t = (inputs[i].type || 'text').toLowerCase();
+                if (t === 'hidden' || t === 'submit' || t === 'button' || t === 'search') continue;
+                var r = inputs[i].getBoundingClientRect ? inputs[i].getBoundingClientRect() : null;
+                if (r && r.width > 0 && r.height > 0) vis++;
+                if (vis >= 2) break;
+            }}
+            if (vis < 2) return;
+            var host = document.createElement('div');
+            host.id = 'velto-fake-fill-pill';
+            host.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:2147483645;display:flex;align-items:center;gap:6px;background:rgba(15,23,42,.92);color:#f8fafc;border:1px solid rgba(56,189,248,.48);border-radius:999px;padding:6px 12px;font:600 12px Segoe UI,sans-serif;box-shadow:0 10px 28px rgba(0,0,0,.38);backdrop-filter:blur(8px);';
+            var btn = document.createElement('button');
+            btn.id = 'velto-fake-fill-pill-btn';
+            btn.type = 'button';
+            btn.textContent = '⚡ Fake Fill';
+            btn.title = 'Fill all visible form fields with demo data (Alt+Shift+F)';
+            btn.style.cssText = 'background:transparent;border:none;color:#38bdf8;font:700 12px Segoe UI,sans-serif;cursor:pointer;padding:0;';
+            btn.onclick = function() {{ window.__veltoRunFakeFill(); }};
+            var x = document.createElement('button');
+            x.type = 'button';
+            x.textContent = '✕';
+            x.style.cssText = 'background:transparent;border:none;color:#94a3b8;font:600 11px Segoe UI,sans-serif;cursor:pointer;padding:0 2px;';
+            x.onclick = function() {{ host.remove(); }};
+            host.appendChild(btn);
+            host.appendChild(x);
+            (document.body || document.documentElement).appendChild(host);
+        }}
+        setTimeout(showQuickPill, 500);
+    }})();";
 }

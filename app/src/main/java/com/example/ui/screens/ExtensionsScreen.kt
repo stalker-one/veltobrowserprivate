@@ -91,7 +91,8 @@ fun ExtensionsScreen(
     onImportChromeExtensionFile: (Uri) -> Unit,
     onSaveCustomExtension: (id: String?, name: String, version: String, description: String, urlPattern: String, customJs: String, customCss: String) -> Unit,
     onOpenChromeWebStore: () -> Unit,
-    onLaunchAiSummarizer: () -> Unit
+    onLaunchAiSummarizer: () -> Unit,
+    onRunFakeFill: () -> Unit = {}
 ) {
     var selectedTab by rememberSaveable { mutableIntStateOf(0) } // 0 = Online Store, 1 = Installed
     var searchQuery by rememberSaveable { mutableStateOf("") }
@@ -360,7 +361,8 @@ fun ExtensionsScreen(
                             }
                         } else null,
                         onUninstall = if (!ext.isBuiltIn) ({ onUninstallExtension(ext.id) }) else null,
-                        onLaunchSummarizer = if (ext.id == "ext_ai_summarizer") onLaunchAiSummarizer else null
+                        onLaunchSummarizer = if (ext.id == "ext_ai_summarizer") onLaunchAiSummarizer else null,
+                        onRunFakeFill = if (ext.id == "ext_fake_fill") onRunFakeFill else null
                     )
                 }
             }
@@ -665,7 +667,8 @@ private fun ExtensionCard(
     onToggle: () -> Unit,
     onEditCustom: (() -> Unit)?,
     onUninstall: (() -> Unit)?,
-    onLaunchSummarizer: (() -> Unit)?
+    onLaunchSummarizer: (() -> Unit)?,
+    onRunFakeFill: (() -> Unit)? = null
 ) {
     val accent = TileColors[item.accentIndex % TileColors.size]
     val statusColor = if (item.isEnabled) ShieldEmerald else MaterialTheme.colorScheme.onSurfaceVariant
@@ -822,6 +825,18 @@ private fun ExtensionCard(
                         Icon(Icons.Filled.AutoAwesome, null, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(6.dp))
                         Text("Summarize Tab", style = MaterialTheme.typography.labelMedium)
+                    }
+                } else if (onRunFakeFill != null && item.isEnabled) {
+                    Spacer(Modifier.width(8.dp))
+                    OutlinedButton(
+                        onClick = onRunFakeFill,
+                        shape = MaterialTheme.shapes.small,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                        modifier = Modifier.testTag("run_fake_fill_button")
+                    ) {
+                        Icon(Icons.Filled.Extension, null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Fill Forms", style = MaterialTheme.typography.labelMedium)
                     }
                 }
             }

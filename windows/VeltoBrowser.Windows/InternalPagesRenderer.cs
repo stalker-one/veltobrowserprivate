@@ -2232,9 +2232,10 @@ public static class InternalPagesRenderer
           </label>
         </div>
         <div style="font-size:13px;color:var(--muted);line-height:1.48">${esc(ext.description)}</div>
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:auto;padding-top:6px">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:auto;padding-top:6px;flex-wrap:wrap">
           <span class="pill accent">Match: ${esc(ext.urlPattern)}</span>
-          <div style="display:flex;gap:6px">
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            ${ext.scriptKey === "fake_fill" ? `<button class="btn-primary" style="padding:5px 12px;font-size:12px" onclick="send('velto_fake_fill_run')" title="Populate all form inputs on your active web tab (Alt+Shift+F)">⚡ Fill Active Tab</button>` : ""}
             ${!ext.builtIn ? `<button class="btn-soft" style="padding:5px 10px;font-size:12px" data-id="${esc(ext.id)}" onclick="window.__openExtEditor(this.dataset.id)">Edit Code</button>` : ""}
             ${!ext.builtIn ? `<button class="btn-danger" style="padding:5px 10px;font-size:12px" data-id="${esc(ext.id)}" onclick="send('velto_ext_remove', { id: this.dataset.id })">Remove</button>` : ""}
           </div>
@@ -2914,6 +2915,10 @@ public static class InternalPagesRenderer
             <label class="switch"><input type="checkbox" ${state.showBookmarksBar ? "checked" : ""} onchange="window.__saveSetting('showBookmarksBar', this.checked)"><span class="slider"></span></label>
           </div>
           <div style="display:flex;align-items:center;justify-content:space-between;padding:6px 0">
+            <div><div style="font-weight:600">Keep Sidebar Expanded</div><div style="font-size:12px;color:var(--muted)">Show full labels alongside navigation icons</div></div>
+            <label class="switch"><input type="checkbox" ${state.sidebarExpanded ? "checked" : ""} onchange="window.__saveSetting('sidebarExpanded', this.checked)"><span class="slider"></span></label>
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;padding:6px 0">
             <div><div style="font-weight:600">Default Page Zoom</div><div style="font-size:12px;color:var(--muted)">Current scale: ${state.zoomPercent}%</div></div>
             <div style="display:flex;gap:6px">
               <button class="btn-soft" onclick="send('velto_zoom',{delta:-10})">−</button>
@@ -2924,9 +2929,12 @@ public static class InternalPagesRenderer
         </div>
 
         <div class="card">
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
             <div style="font-weight:800;font-size:16px">Velto Shield &amp; Privacy</div>
-            <button class="btn-soft" style="padding:5px 10px;font-size:12px" onclick="window.__nav('velto://shield')">${sh.totalBlocked || 0} blocked · View Breakdown</button>
+            <div style="display:flex;gap:6px;flex-wrap:wrap">
+              <button class="btn-soft" style="padding:5px 10px;font-size:12px" onclick="window.__nav('velto://shield')">${sh.totalBlocked || 0} blocked</button>
+              <button class="btn-soft" style="padding:5px 10px;font-size:12px" onclick="send('velto_open_clear_history')">${iconSvg("trash", 12, "currentColor")} Clear Data</button>
+            </div>
           </div>
           <div style="display:flex;align-items:center;justify-content:space-between;padding:6px 0">
             <div><div style="font-weight:600">Ad &amp; Tracker Blocker</div><div style="font-size:12px;color:var(--muted)">Filter analytics &amp; ad-network requests</div></div>
@@ -2970,6 +2978,21 @@ public static class InternalPagesRenderer
           <div style="font-size:12.5px;color:var(--muted);word-break:break-all">${esc(state.installedExePath)}</div>
           <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:auto">
             <button class="${state.pcInstalled ? "btn-soft" : "btn-primary"}" onclick="send('velto_pc_install')">${state.pcInstalled ? "Refresh Shortcuts & Repair Install" : "Install Velto-Browser on PC"}</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div style="font-weight:800;font-size:16px">Developer Tools, Fake Fill &amp; Shortcuts</div>
+          <div style="font-size:12.5px;color:var(--muted);line-height:1.65">
+            <div><strong style="color:var(--text)">F12 / Ctrl+Shift+I</strong> · In-page Developer Tools</div>
+            <div><strong style="color:var(--text)">Ctrl+Shift+C</strong> · Inspect Element Picker</div>
+            <div><strong style="color:var(--text)">Alt+Shift+F</strong> · Fake Fill Form Data</div>
+            <div><strong style="color:var(--text)">Ctrl+L</strong> Focus Omnibox · <strong style="color:var(--text)">Ctrl+Shift+N</strong> Incognito</div>
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:auto">
+            <button class="btn-primary" onclick="send('velto_open_devtools')">Open DevTools</button>
+            <button class="btn-soft" onclick="window.__nav('velto://extensions')">Fake Fill Extension</button>
+            <button class="btn-danger" onclick="send('velto_setting_reset')">Reset Defaults</button>
           </div>
         </div>
 
@@ -3205,6 +3228,10 @@ public static class InternalPagesRenderer
     send("velto_setting_update", { key, value: val });
     if (key === "darkMode" || key === "themeId" || key === "accentPreset" || key === "wallpaperBlurPx" || key === "wallpaperDimPercent") {
       applyBodyClass();
+    }
+    if (key === "sidebarExpanded") {
+      const sb = document.querySelector(".velto-sidebar");
+      if (sb) sb.classList.toggle("expanded", !!val);
     }
     if (key === "searchEngine" && (state.route === "start" || state.route === "incognito")) render();
     if (key === "darkMode" && state.route === "speedtest") drawSpeedGauge(state.speedTest.gaugeMbps || 0, document.body.classList.contains("dark"));

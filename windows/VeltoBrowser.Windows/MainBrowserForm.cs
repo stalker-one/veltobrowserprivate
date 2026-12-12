@@ -98,6 +98,7 @@ public sealed class MainBrowserForm : Form
 
     private VeltoAuthSession? _authSession;
     private bool _isCloudSyncing;
+    private bool _isVerifyingSystemLock;
     private string _lastSyncLabel = "Not synced";
     private string _syncStatusText = "Sign in with Google to sync bookmarks, history, themes, Shield stats & passwords";
 
@@ -163,6 +164,7 @@ public sealed class MainBrowserForm : Form
     private readonly VeltoIconButton _goUrlBtn = new() { IconKind = VeltoIconKind.ArrowGo, Size = new Size(28, 26), IconSize = 13, Visible = false };
     private readonly VeltoIconButton _zoomBadgeBtn = new() { IconKind = VeltoIconKind.Search, PillText = "100%", Size = new Size(56, 26), IconSize = 12, Visible = false };
     private readonly VeltoIconButton _autofillBtn = new() { IconKind = VeltoIconKind.Key, PillText = "Fill", Size = new Size(60, 26), IconSize = 13, Visible = false };
+    private readonly VeltoIconButton _qrBtn = new() { IconKind = VeltoIconKind.QrScan, Size = new Size(26, 26), IconSize = 15 };
     private readonly VeltoIconButton _bookmarkBtn = new() { IconKind = VeltoIconKind.Star, Size = new Size(26, 26), IconSize = 15 };
 
     private readonly VeltoIconButton _shieldBtn = new() { IconKind = VeltoIconKind.Shield, PillText = "0", Size = new Size(54, 30), IconSize = 14 };
@@ -604,6 +606,8 @@ public sealed class MainBrowserForm : Form
             int bmSize = Dpi(26);
             _bookmarkBtn.SetBounds(rx - bmSize, (h - bmSize) / 2, bmSize, bmSize);
             rx -= bmSize + Dpi(2);
+            _qrBtn.SetBounds(rx - bmSize, (h - bmSize) / 2, bmSize, bmSize);
+            rx -= bmSize + Dpi(2);
 
             if (_autofillBtn.Visible)
             {
@@ -696,6 +700,7 @@ public sealed class MainBrowserForm : Form
         _toolTip.SetToolTip(_shieldBtn, "Velto Shield — Live Blocked Ads, Trackers & Data Saved");
         _toolTip.SetToolTip(_zoomBadgeBtn, "Reset Page Zoom to 100% (Ctrl+0)");
         _toolTip.SetToolTip(_autofillBtn, "Autofill Saved Credentials");
+        _toolTip.SetToolTip(_qrBtn, "Scan QR Code or Barcode");
         _toolTip.SetToolTip(_bookmarkBtn, "Bookmark This Page");
         _toolTip.SetToolTip(_passwordsBtn, "Password Manager");
         _toolTip.SetToolTip(_downloadsBtn, "Downloads Manager");
@@ -707,7 +712,7 @@ public sealed class MainBrowserForm : Form
         // 2. Properly Redesigned Omnibox URL Box (DPI-proof explicit positioning, zero clipping)
         _omniboxPill.Controls.AddRange(new Control[]
         {
-            _securityBtn, _omnibox, _clearUrlBtn, _goUrlBtn, _zoomBadgeBtn, _autofillBtn, _bookmarkBtn
+            _securityBtn, _omnibox, _clearUrlBtn, _goUrlBtn, _zoomBadgeBtn, _autofillBtn, _qrBtn, _bookmarkBtn
         });
         _omniboxPill.Layout += (_, _) => LayoutOmnibox();
         _omniboxPill.Resize += (_, _) => { _omniboxPill.Invalidate(); LayoutOmnibox(); };
@@ -891,6 +896,7 @@ public sealed class MainBrowserForm : Form
                 }
             }
         };
+        _qrBtn.Click += async (_, _) => await OpenQrBarcodeScannerAsync();
         _bookmarkBtn.Click += (_, _) => ToggleActiveBookmark();
         _autofillBtn.Click += (_, _) => ShowAutofillPopup();
         _passwordsBtn.Click += async (_, _) => await OpenOrFocusInternalTabAsync("velto://passwords");
@@ -1536,59 +1542,89 @@ public sealed class MainBrowserForm : Form
             }
             case "velto_pw_unlock_system":
             {
-                var (ok, statusMsg) = PasswordVaultManager.UnlockWithSystemLockDetailed(Handle);
-                if (ok)
+                if (_isVerifyingSystemLock) break;
+                if (PasswordVaultManager.IsUnlocked)
                 {
                     _passwords.Clear();
                     _passwords.AddRange(PasswordVaultManager.LoadPasswords());
                     SyncToolbarFromActiveTab();
                     await PushStateToOpenInternalTabsAsync();
-                    await ShowWebToastAsync(tab, statusMsg);
-                    if (_authSession != null && !IsIncognitoWindow)
+                    break;
+                }
+                _isVerifyingSystemLock = true;
+                try
+                {
+                    var (ok, statusMsg) = PasswordVaultManager.UnlockWithSystemLockDetailed(Handle);
+                    if (ok)
                     {
-                        _ = RunCloudSyncAsync();
+                        _passwords.Clear();
+                        _passwords.AddRange(PasswordVaultManager.LoadPasswords());
+                        SyncToolbarFromActiveTab();
+                        await PushStateToOpenInternalTabsAsync();
+                        await ShowWebToastAsync(tab, statusMsg);
+                        if (_authSession != null && !IsIncognitoWindow)
+                        {
+                            _ = RunCloudSyncAsync();
+                        }
+                    }
+                    else
+                    {
+                        await ShowWebToastAsync(tab, statusMsg);
                     }
                 }
-                else
+                finally
                 {
-                    await ShowWebToastAsync(tab, statusMsg);
+                    _isVerifyingSystemLock = false;
                 }
                 break;
             }
             case "velto_pw_toggle_system_lock":
             {
                 bool enabled = root.TryGetProperty("enabled", out var enEl) && enEl.ValueKind == JsonValueKind.True;
-                if (enabled)
+                if (_isVerifyingSystemLock || PasswordVaultManager.UseSystemLock == enabled)
                 {
-                    var (ok, statusMsg) = PasswordVaultManager.VerifySystemLockDetailed(
-                        Handle,
-                        "Velto-Browser System Lock",
-                        "Verify Windows Hello, fingerprint, PIN, or Windows password to protect your Password Vault.");
-                    if (ok)
+                    await PushStateToOpenInternalTabsAsync();
+                    break;
+                }
+                _isVerifyingSystemLock = true;
+                try
+                {
+                    if (enabled)
                     {
-                        PasswordVaultManager.SetUseSystemLock(true);
-                        await ShowWebToastAsync(tab, $"Windows Lock protection enabled ({statusMsg})");
+                        var (ok, statusMsg) = PasswordVaultManager.VerifySystemLockDetailed(
+                            Handle,
+                            "Velto-Browser System Lock",
+                            "Verify Windows Hello, fingerprint, PIN, or Windows password to protect your Password Vault.");
+                        if (ok)
+                        {
+                            PasswordVaultManager.SetUseSystemLock(true);
+                            await ShowWebToastAsync(tab, $"Windows Lock protection enabled ({statusMsg})");
+                        }
+                        else
+                        {
+                            await ShowWebToastAsync(tab, statusMsg);
+                        }
                     }
                     else
                     {
-                        await ShowWebToastAsync(tab, statusMsg);
+                        var (ok, statusMsg) = PasswordVaultManager.VerifySystemLockDetailed(
+                            Handle,
+                            "Velto-Browser System Lock",
+                            "Verify Windows Hello, fingerprint, PIN, or Windows password to turn off system lock protection.");
+                        if (ok)
+                        {
+                            PasswordVaultManager.SetUseSystemLock(false);
+                            await ShowWebToastAsync(tab, "Windows Lock protection disabled");
+                        }
+                        else
+                        {
+                            await ShowWebToastAsync(tab, statusMsg);
+                        }
                     }
                 }
-                else
+                finally
                 {
-                    var (ok, statusMsg) = PasswordVaultManager.VerifySystemLockDetailed(
-                        Handle,
-                        "Velto-Browser System Lock",
-                        "Verify Windows Hello, fingerprint, PIN, or Windows password to turn off system lock protection.");
-                    if (ok)
-                    {
-                        PasswordVaultManager.SetUseSystemLock(false);
-                        await ShowWebToastAsync(tab, "Windows Lock protection disabled");
-                    }
-                    else
-                    {
-                        await ShowWebToastAsync(tab, statusMsg);
-                    }
+                    _isVerifyingSystemLock = false;
                 }
                 SyncToolbarFromActiveTab();
                 await PushStateToOpenInternalTabsAsync();
@@ -4917,6 +4953,9 @@ public sealed class MainBrowserForm : Form
         _autofillBtn.PillColor = _palette.AccentSoft;
         _autofillBtn.HoverColor = _palette.HoverOverlay;
 
+        _qrBtn.IconColor = _palette.TextMuted;
+        _qrBtn.HoverColor = _palette.HoverOverlay;
+        _qrBtn.Invalidate();
         _bookmarkBtn.HoverColor = _palette.HoverOverlay;
 
         VeltoThemePalette.ApplyControlPaletteRecursive(_findBar, _palette);
@@ -5001,5 +5040,33 @@ public sealed class MainBrowserForm : Form
             }
         }
         else if (e.KeyCode == Keys.F12) { e.SuppressKeyPress = true; ToggleInPageDevTools(); }
+    }
+
+    private async Task OpenQrBarcodeScannerAsync()
+    {
+        try
+        {
+            using var dlg = new QrBarcodeScannerDialog(_palette, EnsureEnvironmentAsync);
+            if (dlg.ShowDialog(this) != DialogResult.OK || string.IsNullOrWhiteSpace(dlg.SelectedPayload))
+            {
+                return;
+            }
+            string payload = dlg.SelectedPayload.Trim();
+            if (dlg.ShouldCopyOnly)
+            {
+                Clipboard.SetText(payload);
+                UpdateBottomStatusPill("Copied scanned code to clipboard", false);
+                return;
+            }
+            string resolved = VeltoStorage.ResolveOmniboxInput(payload, _settings.SearchEngine, _settings.HttpsOnlyEnabled);
+            if (_activeTab != null)
+            {
+                await NavigateTabAsync(_activeTab, resolved);
+            }
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, "QR scanner error: " + ex.Message, "Velto-Browser", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
     }
 }

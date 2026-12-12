@@ -10,4 +10,9 @@
     <string name="velto_shield_top_domains">Top Blocked Domains</string>
     <string name="velto_shield_reset_stats">Reset Stats</string>
     <string name="velto_shield_open_dashboard">Open Live Shield Dashboard</string>
+    <string name="qr_scanner_title">QR &amp; Barcode Scanner</string>
+    <string name="qr_scanner_subtitle">Point camera at any QR code or product barcode</string>
+    <string name="qr_scanner_open_url">Open Link</string>
+    <string name="qr_scanner_search_web">Search Web</string>
+    <string name="qr_scanner_scan_image">Scan Image</string>
 </resources>

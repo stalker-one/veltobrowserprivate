@@ -143,9 +143,11 @@ public static class PasswordVaultManager
     [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     private interface IUserConsentVerifierInterop
     {
-        // IInspectable slots
+        [PreserveSig]
         int GetIids(out uint iidCount, out IntPtr iids);
+        [PreserveSig]
         int GetRuntimeClassName(out IntPtr className);
+        [PreserveSig]
         int GetTrustLevel(out int trustLevel);
 
         [PreserveSig]
@@ -161,13 +163,21 @@ public static class PasswordVaultManager
     [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     private interface IAsyncInfoWinRt
     {
+        [PreserveSig]
         int GetIids(out uint iidCount, out IntPtr iids);
+        [PreserveSig]
         int GetRuntimeClassName(out IntPtr className);
+        [PreserveSig]
         int GetTrustLevel(out int trustLevel);
+        [PreserveSig]
         int get_Id(out uint id);
+        [PreserveSig]
         int get_Status(out int status);
+        [PreserveSig]
         int get_ErrorCode(out int errorCode);
+        [PreserveSig]
         int Cancel();
+        [PreserveSig]
         int Close();
     }
 
@@ -176,11 +186,17 @@ public static class PasswordVaultManager
     [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     private interface IAsyncOperationUserConsentVerificationResult
     {
+        [PreserveSig]
         int GetIids(out uint iidCount, out IntPtr iids);
+        [PreserveSig]
         int GetRuntimeClassName(out IntPtr className);
+        [PreserveSig]
         int GetTrustLevel(out int trustLevel);
+        [PreserveSig]
         int put_Completed(IntPtr handler);
+        [PreserveSig]
         int get_Completed(out IntPtr handler);
+        [PreserveSig]
         int GetResults(out int result);
     }
 
@@ -191,6 +207,7 @@ public static class PasswordVaultManager
         IntPtr asyncOpPtr = IntPtr.Zero;
         object? factoryObj = null;
         object? asyncObj = null;
+        bool helloPromptAttempted = false;
 
         try
         {
@@ -222,11 +239,12 @@ public static class PasswordVaultManager
                 return (false, false, "");
             }
 
+            helloPromptAttempted = true;
             asyncObj = Marshal.GetObjectForIUnknown(asyncOpPtr);
             if (asyncObj is not IAsyncInfoWinRt asyncInfo ||
                 asyncObj is not IAsyncOperationUserConsentVerificationResult typedOp)
             {
-                return (false, false, "");
+                return (true, false, "Windows Hello verification interface mismatch");
             }
 
             var deadline = Environment.TickCount64 + 60_000;
@@ -238,19 +256,22 @@ public static class PasswordVaultManager
                 System.Threading.Thread.Sleep(25);
             }
 
-            asyncInfo.get_Status(out int finalStatus);
+            if (asyncInfo.get_Status(out int finalStatus) != 0)
+            {
+                return (true, false, "Windows Hello status unavailable");
+            }
             if (finalStatus == 2)
             {
                 return (true, false, "Windows Hello verification cancelled");
             }
             if (finalStatus != 1)
             {
-                return (false, false, "");
+                return (true, false, "Windows Hello verification did not complete");
             }
 
             if (typedOp.GetResults(out int result) != 0)
             {
-                return (false, false, "");
+                return (true, false, "Windows Hello result could not be read");
             }
 
             return result switch
@@ -260,15 +281,18 @@ public static class PasswordVaultManager
                 1 or 2 or 3 => (false, false, "Windows Hello unavailable — trying Windows credential prompt"),
                 4 => (true, false, "Windows Hello biometric device is busy"),
                 5 => (true, false, "Windows Hello verification retries exhausted"),
-                _ => (false, false, "")
+                _ => (true, false, "Windows Hello verification failed")
             };
         }
         catch
         {
-            return (false, false, "");
+            return helloPromptAttempted
+                ? (true, false, "Windows Hello verification interrupted")
+                : (false, false, "");
         }
         finally
         {
+            try { (asyncObj as IAsyncInfoWinRt)?.Close(); } catch { }
             if (asyncOpPtr != IntPtr.Zero) Marshal.Release(asyncOpPtr);
             if (asyncObj != null && Marshal.IsComObject(asyncObj)) Marshal.ReleaseComObject(asyncObj);
             if (factoryObj != null && Marshal.IsComObject(factoryObj)) Marshal.ReleaseComObject(factoryObj);

@@ -2135,7 +2135,7 @@ public static class InternalPagesRenderer
             Verify with ${state.vaultUseSystemLock ? "Windows Hello / System Lock" : ""}${state.vaultUseSystemLock && state.vaultHasPin ? " or " : ""}${state.vaultHasPin ? "your Master Vault PIN" : ""} to view credentials, export CSV, or use 1-click autofill.
           </p>
           ${state.vaultUseSystemLock ? `
-            <button class="btn-primary" style="width:100%;justify-content:center;padding:11px 18px;margin-bottom:${state.vaultHasPin ? "12px" : "0"}" onclick="send('velto_pw_unlock_system')">
+            <button class="btn-primary" style="width:100%;justify-content:center;padding:11px 18px;margin-bottom:${state.vaultHasPin ? "12px" : "0"}" onclick="if(this.dataset.busy==='1')return;this.dataset.busy='1';setTimeout(()=>{this.dataset.busy='';},1800);send('velto_pw_unlock_system')">
               ${iconSvg("unlock", 15, "#fff")} Unlock with Windows Hello (Biometric / PIN)
             </button>
           ` : ""}

@@ -16,6 +16,8 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.WinForms;
 using Microsoft.Win32;
 
 namespace VeltoBrowser.Windows;
@@ -1074,3 +1076,393 @@ public sealed class ShieldStatisticsModalDialog : Form
         VeltoThemePalette.ApplyControlPaletteRecursive(this, palette);
     }
 }
+
+public sealed class QrBarcodeScannerDialog : Form
+{
+    public string? SelectedPayload { get; private set; }
+    public bool ShouldCopyOnly { get; private set; }
+
+    private readonly WebView2 _webView = new() { Dock = DockStyle.Fill };
+    private string? _scannerFolder;
+
+    public QrBarcodeScannerDialog(VeltoThemePalette palette, Func<Task<CoreWebView2Environment>> ensureEnv)
+    {
+        Text = "QR Code & Barcode Scanner";
+        StartPosition = FormStartPosition.CenterParent;
+        ClientSize = new Size(760, 620);
+        MinimumSize = new Size(560, 480);
+        FormBorderStyle = FormBorderStyle.Sizable;
+        MaximizeBox = false;
+        MinimizeBox = false;
+        ShowInTaskbar = false;
+        BackColor = palette.WindowBg;
+        ForeColor = palette.TextPrimary;
+        Icon = VeltoThemePalette.LoadAppIcon();
+        VeltoThemePalette.ApplyWindowTitleBarTheme(this, palette.IsDark);
+
+        _webView.DefaultBackgroundColor = palette.WindowBg;
+        Controls.Add(_webView);
+
+        Shown += async (_, _) => await InitScannerAsync(palette, ensureEnv);
+        FormClosing += (_, _) =>
+        {
+            try
+            {
+                _webView.CoreWebView2?.ExecuteScriptAsync("if(window.__stopVeltoCamera) window.__stopVeltoCamera();");
+            }
+            catch { }
+            try { _webView.Dispose(); } catch { }
+        };
+    }
+
+    private async Task InitScannerAsync(VeltoThemePalette palette, Func<Task<CoreWebView2Environment>> ensureEnv)
+    {
+        try
+        {
+            var env = await ensureEnv();
+            await _webView.EnsureCoreWebView2Async(env);
+            if (IsDisposed || _webView.IsDisposed || _webView.CoreWebView2 == null) return;
+
+            var core = _webView.CoreWebView2;
+            core.Settings.AreDevToolsEnabled = false;
+            core.Settings.IsStatusBarEnabled = false;
+            core.Settings.AreDefaultContextMenusEnabled = false;
+
+            core.PermissionRequested += (_, e) =>
+            {
+                if (e.PermissionKind == CoreWebView2PermissionKind.Camera &&
+                    e.Uri.StartsWith("https://velto-scanner.local/", StringComparison.OrdinalIgnoreCase))
+                {
+                    e.State = CoreWebView2PermissionState.Allow;
+                    e.Handled = true;
+                }
+            };
+
+            core.WebMessageReceived += (_, e) =>
+            {
+                try
+                {
+                    string raw = e.TryGetWebMessageAsString();
+                    using var doc = JsonDocument.Parse(raw);
+                    var root = doc.RootElement;
+                    string action = root.TryGetProperty("action", out var a) ? (a.GetString() ?? "") : "";
+                    string value = root.TryGetProperty("value", out var v) ? (v.GetString() ?? "").Trim() : "";
+                    if (action == "close")
+                    {
+                        BeginInvoke(new Action(() =>
+                        {
+                            if (!IsDisposed) DialogResult = DialogResult.Cancel;
+                        }));
+                        return;
+                    }
+                    if (!string.IsNullOrWhiteSpace(value) && (action == "open" || action == "copy"))
+                    {
+                        SelectedPayload = value;
+                        ShouldCopyOnly = action == "copy";
+                        BeginInvoke(new Action(() =>
+                        {
+                            if (!IsDisposed) DialogResult = DialogResult.OK;
+                        }));
+                    }
+                }
+                catch { }
+            };
+
+            _scannerFolder = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "VeltoBrowser",
+                "ScannerHost");
+            Directory.CreateDirectory(_scannerFolder);
+            string htmlPath = Path.Combine(_scannerFolder, "index.html");
+            await File.WriteAllTextAsync(htmlPath, BuildScannerHtml(palette), Encoding.UTF8);
+            core.SetVirtualHostNameToFolderMapping(
+                "velto-scanner.local",
+                _scannerFolder,
+                CoreWebView2HostResourceAccessKind.Allow);
+            core.Navigate("https://velto-scanner.local/index.html");
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, "Could not start QR scanner: " + ex.Message, "QR & Barcode Scanner", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            Close();
+        }
+    }
+
+    private static string Hex(Color c) => $"#{c.R:X2}{c.G:X2}{c.B:X2}";
+
+    private static string BuildScannerHtml(VeltoThemePalette p)
+    {
+        string bg = Hex(p.WindowBg);
+        string card = Hex(p.CardBg);
+        string border = Hex(p.Border);
+        string text = Hex(p.TextPrimary);
+        string muted = Hex(p.TextMuted);
+        string accent = Hex(p.Accent);
+        string cyan = Hex(p.Cyan);
+        string emerald = Hex(p.Emerald);
+
+        return $@"<!doctype html>
+<html lang=""en"">
+<head>
+<meta charset=""utf-8"" />
+<meta name=""viewport"" content=""width=device-width,initial-scale=1"" />
+<style>
+:root {{
+  --bg: {bg}; --card: {card}; --border: {border}; --text: {text}; --muted: {muted};
+  --accent: {accent}; --cyan: {cyan}; --emerald: {emerald};
+}}
+* {{ box-sizing: border-box; font-family: 'Segoe UI', system-ui, sans-serif; }}
+body {{ margin: 0; padding: 18px; background: var(--bg); color: var(--text); display: flex; flex-direction: column; gap: 14px; min-height: 100vh; }}
+.head {{ display: flex; align-items: center; justify-content: space-between; gap: 12px; }}
+.title h2 {{ margin: 0; font-size: 18px; font-weight: 700; }}
+.title p {{ margin: 2px 0 0; font-size: 12px; color: var(--muted); }}
+.btn {{ border: 1px solid var(--border); background: var(--card); color: var(--text); border-radius: 10px; padding: 8px 14px; font-size: 12.5px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }}
+.btn:hover {{ filter: brightness(1.12); }}
+.btn.primary {{ background: linear-gradient(135deg, var(--accent), var(--cyan)); color: #fff; border: none; }}
+.stage {{ position: relative; border-radius: 16px; border: 1px solid var(--border); background: #070b14; overflow: hidden; height: 280px; display: flex; align-items: center; justify-content: center; }}
+video {{ width: 100%; height: 100%; object-fit: cover; display: block; }}
+.reticle {{ position: absolute; width: 200px; height: 200px; border: 2px solid rgba(255,255,255,0.28); border-radius: 16px; box-shadow: 0 0 0 9999px rgba(0,0,0,0.42); pointer-events: none; overflow: hidden; }}
+.scanline {{ position: absolute; left: 8px; right: 8px; height: 2px; background: linear-gradient(90deg, transparent, var(--cyan), transparent); animation: sweep 2.1s ease-in-out infinite; }}
+@keyframes sweep {{ 0% {{ top: 10%; }} 50% {{ top: 88%; }} 100% {{ top: 10%; }} }}
+.cam-fallback {{ position: absolute; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 20px; text-align: center; background: rgba(7,11,20,0.92); color: #e2e8f0; }}
+.tools {{ display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }}
+.input {{ flex: 1; min-width: 180px; background: var(--card); color: var(--text); border: 1px solid var(--border); border-radius: 10px; padding: 9px 12px; font-size: 13px; outline: none; }}
+.result {{ display: none; padding: 14px; border-radius: 14px; background: var(--card); border: 1px solid var(--emerald); flex-direction: column; gap: 10px; }}
+.badge {{ display: inline-block; padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 700; background: rgba(16,185,129,0.16); color: var(--emerald); }}
+.payload {{ font-size: 13.5px; font-weight: 600; word-break: break-all; }}
+.status {{ font-size: 12px; color: var(--muted); }}
+</style>
+</head>
+<body>
+<div class=""head"">
+  <div class=""title"">
+    <h2>QR Code &amp; Barcode Scanner</h2>
+    <p>Live webcam detection, image drop/upload, or paste barcode payload</p>
+  </div>
+  <div class=""tools"">
+    <button id=""restartCamBtn"" class=""btn"" type=""button"">Restart Camera</button>
+    <button id=""uploadImgBtn"" class=""btn"" type=""button"">Scan Image File</button>
+    <input id=""fileInput"" type=""file"" accept=""image/*"" style=""display:none"" />
+  </div>
+</div>
+
+<div id=""stage"" class=""stage"">
+  <video id=""video"" autoplay muted playsinline></video>
+  <div class=""reticle""><div class=""scanline""></div></div>
+  <div id=""camFallback"" class=""cam-fallback"">
+    <div id=""fallbackMsg"" style=""font-size:13px;font-weight:600"">Starting camera...</div>
+    <div style=""font-size:12px;color:#94a3b8"">Drop any QR/barcode image here, click Scan Image File, or press Ctrl+V to paste a screenshot.</div>
+  </div>
+</div>
+
+<div class=""tools"">
+  <input id=""manualInput"" class=""input"" type=""text"" placeholder=""Paste or type a QR URL / barcode number and press Enter..."" />
+  <button id=""decodeManualBtn"" class=""btn"" type=""button"">Decode</button>
+</div>
+
+<div id=""resultCard"" class=""result"">
+  <div style=""display:flex;justify-content:space-between;align-items:center;gap:8px"">
+    <span id=""fmtBadge"" class=""badge"">QR Code</span>
+    <span class=""status"" id=""scanSource"">Detected</span>
+  </div>
+  <div id=""payloadText"" class=""payload""></div>
+  <div class=""tools"">
+    <button id=""openBtn"" class=""btn primary"" type=""button"">Open Link</button>
+    <button id=""copyBtn"" class=""btn"" type=""button"">Copy Code</button>
+    <button id=""scanAgainBtn"" class=""btn"" type=""button"">Scan Another</button>
+  </div>
+</div>
+
+<div id=""statusLine"" class=""status"">Initializing Chromium BarcodeDetector...</div>
+
+<script>
+(() => {{
+  const video = document.getElementById('video');
+  const stage = document.getElementById('stage');
+  const fallback = document.getElementById('camFallback');
+  const fallbackMsg = document.getElementById('fallbackMsg');
+  const statusLine = document.getElementById('statusLine');
+  const resultCard = document.getElementById('resultCard');
+  const fmtBadge = document.getElementById('fmtBadge');
+  const scanSource = document.getElementById('scanSource');
+  const payloadText = document.getElementById('payloadText');
+  const openBtn = document.getElementById('openBtn');
+  const copyBtn = document.getElementById('copyBtn');
+  const scanAgainBtn = document.getElementById('scanAgainBtn');
+  const manualInput = document.getElementById('manualInput');
+  const decodeManualBtn = document.getElementById('decodeManualBtn');
+  const uploadImgBtn = document.getElementById('uploadImgBtn');
+  const restartCamBtn = document.getElementById('restartCamBtn');
+  const fileInput = document.getElementById('fileInput');
+
+  let activeStream = null;
+  let rafId = 0;
+  let detector = null;
+  let paused = false;
+  let currentValue = '';
+
+  function send(action, value) {{
+    if (window.chrome && window.chrome.webview) {{
+      window.chrome.webview.postMessage(JSON.stringify({{ action: action, value: value || '' }}));
+    }}
+  }}
+
+  function isNavigableUrl(raw) {{
+    const s = (raw || '').trim();
+    if (/^(https?:\/\/|velto:\/\/)/i.test(s)) return true;
+    return !/\s/.test(s) && /^[a-zA-Z0-9.-]+\.[a-zA-Z]{{2,}}(\/.*)?$/.test(s);
+  }}
+
+  function showDetection(rawValue, formatLabel, sourceLabel) {{
+    const clean = (rawValue || '').trim();
+    if (!clean) return;
+    currentValue = clean;
+    paused = true;
+    fmtBadge.textContent = formatLabel || 'Code';
+    scanSource.textContent = sourceLabel || 'Detected';
+    payloadText.textContent = clean;
+    openBtn.textContent = isNavigableUrl(clean) ? 'Open Link' : 'Search Web';
+    resultCard.style.display = 'flex';
+    statusLine.textContent = 'Detected ' + (formatLabel || 'code') + '. Ready to open or search.';
+  }}
+
+  async function initDetector() {{
+    if ('BarcodeDetector' in window) {{
+      try {{
+        const supported = await window.BarcodeDetector.getSupportedFormats();
+        detector = new window.BarcodeDetector({{ formats: supported.length ? supported : ['qr_code', 'ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128', 'code_39', 'aztec', 'data_matrix', 'pdf417'] }});
+        return true;
+      }} catch (e) {{
+        detector = new window.BarcodeDetector();
+        return true;
+      }}
+    }}
+    return false;
+  }}
+
+  window.__stopVeltoCamera = () => {{
+    if (rafId) {{
+      cancelAnimationFrame(rafId);
+      rafId = 0;
+    }}
+    if (activeStream) {{
+      activeStream.getTracks().forEach(t => t.stop());
+      activeStream = null;
+    }}
+  }};
+
+  async function scanLoop() {{
+    if (!paused && detector && video.readyState >= 2) {{
+      try {{
+        const codes = await detector.detect(video);
+        if (codes && codes.length > 0 && codes[0].rawValue) {{
+          showDetection(codes[0].rawValue, (codes[0].format || 'code').toUpperCase().replace(/_/g, ' '), 'Live Camera');
+        }}
+      }} catch (e) {{}}
+    }}
+    rafId = requestAnimationFrame(() => {{
+      setTimeout(scanLoop, 140);
+    }});
+  }}
+
+  async function startCamera() {{
+    window.__stopVeltoCamera();
+    const okDetector = await initDetector();
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {{
+      fallback.style.display = 'flex';
+      fallbackMsg.textContent = 'Camera preview unavailable on this device.';
+      statusLine.textContent = 'Camera unavailable — drop/upload an image or enter a code below.';
+      return;
+    }}
+    try {{
+      activeStream = await navigator.mediaDevices.getUserMedia({{ video: {{ facingMode: 'environment' }}, audio: false }});
+      video.srcObject = activeStream;
+      fallback.style.display = 'none';
+      statusLine.textContent = okDetector
+        ? 'Point a QR code or barcode at your webcam...'
+        : 'Camera active; BarcodeDetector unsupported here — paste/enter code manually.';
+      scanLoop();
+    }} catch (err) {{
+      fallback.style.display = 'flex';
+      fallbackMsg.textContent = 'Camera not available or permission denied.';
+      statusLine.textContent = 'Use Scan Image File, paste an image, or enter a code manually.';
+    }}
+  }}
+
+  async function decodeImageBlob(blob, label) {{
+    if (!detector) {{
+      await initDetector();
+    }}
+    if (!detector) {{
+      statusLine.textContent = 'Image BarcodeDetector is unavailable on this WebView runtime.';
+      return;
+    }}
+    try {{
+      const bmp = await createImageBitmap(blob);
+      const codes = await detector.detect(bmp);
+      if (codes && codes.length > 0 && codes[0].rawValue) {{
+        showDetection(codes[0].rawValue, (codes[0].format || 'code').toUpperCase().replace(/_/g, ' '), label);
+      }} else {{
+        statusLine.textContent = 'No QR code or barcode found in that image.';
+      }}
+    }} catch (err) {{
+      statusLine.textContent = 'Could not decode selected image.';
+    }}
+  }}
+
+  uploadImgBtn.addEventListener('click', () => fileInput.click());
+  restartCamBtn.addEventListener('click', () => {{ paused = false; resultCard.style.display = 'none'; startCamera(); }});
+  fileInput.addEventListener('change', (e) => {{
+    const f = e.target.files && e.target.files[0];
+    if (f) decodeImageBlob(f, 'Image File');
+    fileInput.value = '';
+  }});
+
+  stage.addEventListener('dragover', (e) => {{ e.preventDefault(); }});
+  stage.addEventListener('drop', (e) => {{
+    e.preventDefault();
+    const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (f) decodeImageBlob(f, 'Dropped Image');
+  }});
+
+  window.addEventListener('paste', (e) => {{
+    const items = e.clipboardData && e.clipboardData.items;
+    if (!items) return;
+    for (const item of items) {{
+      if (item.type && item.type.startsWith('image/')) {{
+        const blob = item.getAsFile();
+        if (blob) decodeImageBlob(blob, 'Pasted Image');
+        return;
+      }}
+    }}
+  }});
+
+  decodeManualBtn.addEventListener('click', () => {{
+    const v = manualInput.value.trim();
+    if (v) showDetection(v, isNavigableUrl(v) ? 'URL' : 'Manual Code', 'Manual Entry');
+  }});
+  manualInput.addEventListener('keydown', (e) => {{
+    if (e.key === 'Enter') decodeManualBtn.click();
+  }});
+
+  openBtn.addEventListener('click', () => {{
+    if (currentValue) send('open', currentValue);
+  }});
+  copyBtn.addEventListener('click', () => {{
+    if (currentValue) send('copy', currentValue);
+  }});
+  scanAgainBtn.addEventListener('click', () => {{
+    currentValue = '';
+    resultCard.style.display = 'none';
+    paused = false;
+    statusLine.textContent = 'Ready for next QR code or barcode.';
+  }});
+
+  startCamera();
+}})();
+</script>
+</body>
+</html>";
+    }
+}
+

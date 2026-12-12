@@ -53,7 +53,8 @@ public enum VeltoIconKind
     WindowMaximize,
     WindowRestore,
     UserAccount,
-    CloudSync
+    CloudSync,
+    QrScan
 }
 
 public sealed class VeltoThemePalette
@@ -812,6 +813,24 @@ public static class VeltoVectorIcons
                 g.DrawArc(pen, b.X + w * 0.52f, b.Y + h * 0.36f, w * 0.34f, h * 0.36f, 270f, 180f);
                 g.DrawLine(pen, b.X + w * 0.32f, b.Y + h * 0.72f, b.X + w * 0.70f, b.Y + h * 0.72f);
                 break;
+
+            case VeltoIconKind.QrScan:
+            {
+                // Top-left, top-right, bottom-left finder squares + bottom-right code dots
+                float sq = w * 0.24f;
+                g.DrawRectangle(pen, b.X + w * 0.16f, b.Y + h * 0.16f, sq, sq);
+                g.DrawRectangle(pen, b.X + w * 0.60f, b.Y + h * 0.16f, sq, sq);
+                g.DrawRectangle(pen, b.X + w * 0.16f, b.Y + h * 0.60f, sq, sq);
+                g.FillRectangle(brush, b.X + w * 0.24f, b.Y + h * 0.24f, w * 0.08f, h * 0.08f);
+                g.FillRectangle(brush, b.X + w * 0.68f, b.Y + h * 0.24f, w * 0.08f, h * 0.08f);
+                g.FillRectangle(brush, b.X + w * 0.24f, b.Y + h * 0.68f, w * 0.08f, h * 0.08f);
+                g.DrawLine(pen, b.X + w * 0.60f, b.Y + h * 0.60f, b.X + w * 0.84f, b.Y + h * 0.60f);
+                g.DrawLine(pen, b.X + w * 0.60f, b.Y + h * 0.60f, b.X + w * 0.60f, b.Y + h * 0.72f);
+                g.DrawLine(pen, b.X + w * 0.74f, b.Y + h * 0.72f, b.X + w * 0.84f, b.Y + h * 0.72f);
+                g.DrawLine(pen, b.X + w * 0.84f, b.Y + h * 0.72f, b.X + w * 0.84f, b.Y + h * 0.84f);
+                g.DrawLine(pen, b.X + w * 0.60f, b.Y + h * 0.84f, b.X + w * 0.72f, b.Y + h * 0.84f);
+                break;
+            }
         }
     }
 }

@@ -190,6 +190,7 @@ fun AndroidBrowserShell(
                         autoStartVoice = true
                         onOpenSearchOverlay(true)
                     },
+                    onOpenQrScanner = onOpenQrScanner,
                     onToggleBookmark = onToggleBookmark,
                     onReload = onReload
                 )
@@ -230,6 +231,7 @@ fun AndroidBrowserShell(
                         autoStartVoice = true
                         onOpenSearchOverlay(true)
                     },
+                    onOpenQrScanner = onOpenQrScanner,
                     onToggleBookmark = onToggleBookmark,
                     onReload = onReload
                 )
@@ -420,6 +422,7 @@ private fun AndroidAddressBar(
     onOpenShieldDashboard: () -> Unit,
     onTapOmnibox: () -> Unit,
     onTapVoiceSearch: () -> Unit,
+    onOpenQrScanner: () -> Unit,
     onToggleBookmark: () -> Unit,
     onReload: () -> Unit
 ) {
@@ -508,13 +511,26 @@ private fun AndroidAddressBar(
                 IconButton(
                     onClick = onTapVoiceSearch,
                     modifier = Modifier
-                        .size(36.dp)
+                        .size(34.dp)
                         .testTag("android_address_mic_button")
                 ) {
                     Icon(
                         imageVector = Icons.Filled.Mic,
                         contentDescription = "Voice search",
                         tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                IconButton(
+                    onClick = onOpenQrScanner,
+                    modifier = Modifier
+                        .size(34.dp)
+                        .testTag("android_address_qr_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.QrCodeScanner,
+                        contentDescription = "Scan QR or Barcode",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(18.dp)
                     )
                 }

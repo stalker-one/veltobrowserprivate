@@ -44,6 +44,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Print
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Restore
@@ -132,6 +133,7 @@ fun DesktopBrowserShell(
     onFindInPage: () -> Unit,
     onPrintOrPdf: () -> Unit,
     onSummarizeAi: () -> Unit,
+    onOpenQrScanner: () -> Unit = {},
     onOpenShieldDashboard: () -> Unit = {},
     onAutofillCredential: (SavedPasswordItem) -> Unit = {},
     onRunFakeFill: () -> Unit = {},
@@ -337,6 +339,20 @@ fun DesktopBrowserShell(
                                 .onFocusChanged { omniboxFocused = it.isFocused }
                                 .testTag("desktop_omnibox_input")
                         )
+
+                        IconButton(
+                            onClick = onOpenQrScanner,
+                            modifier = Modifier
+                                .size(32.dp)
+                                .testTag("desktop_qr_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.QrCodeScanner,
+                                contentDescription = "Scan QR or Barcode",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
 
                         IconButton(
                             onClick = onSummarizeAi,

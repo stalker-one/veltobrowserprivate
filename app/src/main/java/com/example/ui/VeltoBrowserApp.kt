@@ -88,7 +88,7 @@ import com.example.ui.components.AddBookmarkDialog
 import com.example.ui.components.AndroidBrowserShell
 import com.example.ui.components.ClearBrowsingDataDialog
 import com.example.ui.components.DesktopBrowserShell
-import com.example.ui.components.QrScannerDialog
+import com.example.ui.components.QrBarcodeScannerDialog
 import com.example.ui.components.VeltoAiSheet
 import com.example.ui.components.VeltoCompassLogo
 import com.example.ui.components.VeltoShieldDashboardSheet
@@ -711,6 +711,9 @@ private fun AuthenticatedVeltoBrowser(
                             onFindInPage = onOpenFindInPage,
                             onPrintOrPdf = onPrintOrPdf,
                             onSummarizeAi = onSummarizeActivePage,
+                            onOpenQrScanner = {
+                                engineState.setQrScannerDialogVisible(true)
+                            },
                             onOpenShieldDashboard = viewModel::openShieldDashboard,
                             onAutofillCredential = { item ->
                                 viewModel.autofillTabCredentials(activeTab.id, item)
@@ -816,11 +819,14 @@ private fun AuthenticatedVeltoBrowser(
         }
 
         if (engineState.showQrScannerDialog) {
-            QrScannerDialog(
+            QrBarcodeScannerDialog(
                 onDismiss = { engineState.setQrScannerDialogVisible(false) },
-                onOpenUrl = { url ->
+                onNavigateOrSearch = { scannedInput ->
                     engineState.setQrScannerDialogVisible(false)
-                    navigateUrl(url, null)
+                    navigateInput(scannedInput)
+                },
+                onCopyCode = {
+                    viewModel.showToast("Scanned code copied to clipboard")
                 }
             )
         }

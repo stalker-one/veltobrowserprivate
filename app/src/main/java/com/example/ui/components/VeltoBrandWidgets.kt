@@ -37,7 +37,6 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SystemUpdate
@@ -689,60 +688,6 @@ private fun ClearCheckRow(
         Spacer(Modifier.width(8.dp))
         Text(text = label, style = MaterialTheme.typography.bodyMedium)
     }
-}
-
-@Composable
-fun QrScannerDialog(
-    onDismiss: () -> Unit,
-    onOpenUrl: (String) -> Unit
-) {
-    val quickCodes = listOf(
-        "https://developer.android.com" to "Android Developers Portal",
-        "https://github.com/trending" to "GitHub Trending Repositories",
-        "velto://extensions" to "Velto Extensions Marketplace"
-    )
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        icon = {
-            Icon(
-                imageVector = Icons.Filled.QrCodeScanner,
-                contentDescription = "QR Scanner",
-                tint = MaterialTheme.colorScheme.primary
-            )
-        },
-        title = { Text("QR & Link Scanner") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = "Select a detected QR link or launch a Velto destination:",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                quickCodes.forEach { (url, label) ->
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onOpenUrl(url) }
-                    ) {
-                        Column(modifier = Modifier.padding(12.dp)) {
-                            Text(label, style = MaterialTheme.typography.titleSmall)
-                            Text(
-                                url,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Close") }
-        }
-    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)

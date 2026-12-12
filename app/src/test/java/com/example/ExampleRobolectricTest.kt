@@ -498,4 +498,37 @@ class ExampleRobolectricTest {
     assertEquals(1, vm.uiState.value.savedPasswords.size)
     assertEquals("alpha@example.com", vm.uiState.value.savedPasswords.first().username)
   }
+
+  @Test
+  fun `qr and barcode classifier distinguishes URLs domains and product barcodes`() {
+    val qrUrl = com.example.ui.components.classifyScannedBarcode(
+      "https://github.com/velto-browser",
+      com.google.mlkit.vision.barcode.common.Barcode.FORMAT_QR_CODE
+    )
+    assertTrue(qrUrl.isNavigableUrl)
+    assertEquals("QR Link", qrUrl.formatLabel)
+    assertEquals("https://github.com/velto-browser", qrUrl.targetInput)
+
+    val bareDomain = com.example.ui.components.classifyScannedBarcode(
+      "kotlinlang.org/docs",
+      com.google.mlkit.vision.barcode.common.Barcode.FORMAT_QR_CODE
+    )
+    assertTrue(bareDomain.isNavigableUrl)
+    assertEquals("https://kotlinlang.org/docs", bareDomain.targetInput)
+
+    val ean13 = com.example.ui.components.classifyScannedBarcode(
+      "8901030865239",
+      com.google.mlkit.vision.barcode.common.Barcode.FORMAT_EAN_13
+    )
+    assertFalse(ean13.isNavigableUrl)
+    assertEquals("EAN-13 Barcode", ean13.formatLabel)
+    assertEquals("8901030865239", ean13.targetInput)
+
+    val code128 = com.example.ui.components.classifyScannedBarcode(
+      "VELTO-PASS-2026",
+      com.google.mlkit.vision.barcode.common.Barcode.FORMAT_CODE_128
+    )
+    assertFalse(code128.isNavigableUrl)
+    assertEquals("Code 128 Barcode", code128.formatLabel)
+  }
 }

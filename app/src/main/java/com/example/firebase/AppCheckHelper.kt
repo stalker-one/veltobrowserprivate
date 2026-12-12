@@ -8,6 +8,7 @@ import com.google.firebase.FirebaseApp
 import com.google.firebase.appcheck.FirebaseAppCheck
 import com.google.firebase.appcheck.debug.DebugAppCheckProviderFactory
 import com.google.firebase.appcheck.recaptcha.RecaptchaAppCheckProviderFactory
+import kotlinx.coroutines.tasks.await
 
 private const val TAG = "AppCheckInit"
 private const val DEBUG_TOKEN_EXTRA = "FIREBASE_APPCHECK_DEBUG_TOKEN"
@@ -98,4 +99,20 @@ fun ensureFirebaseAndAppCheckInitialized(context: Context, debugToken: String? =
 
 fun configureAppCheck(context: Context, intent: Intent?) {
     ensureFirebaseAndAppCheckInitialized(context, extractAppCheckDebugToken(intent))
+}
+
+suspend fun refreshAppCheckToken(context: Context, forceRefresh: Boolean = true): String? {
+    return try {
+        if (!ensureFirebaseAndAppCheckInitialized(context, null)) return null
+        val tokenResult = FirebaseAppCheck.getInstance().getAppCheckToken(forceRefresh).await()
+        tokenResult.token.takeIf { it.isNotBlank() }
+    } catch (e: Exception) {
+        Log.w(TAG, "App Check token refresh failed: ${e.message}")
+        null
+    }
+}
+
+fun isAppCheckErrorMessage(message: String?): Boolean {
+    val m = message.orEmpty().lowercase()
+    return "app check" in m || "appcheck" in m || "attestation" in m || "403" in m
 }

@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.IO;
 using System.Linq;
 using System.Net.Http;
@@ -13,6 +15,7 @@ using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Windows.Forms;
 using Microsoft.Win32;
 
 namespace VeltoBrowser.Windows;
@@ -816,5 +819,258 @@ public static class VeltoUpdaterService
         {
             return (false, ex.Message);
         }
+    }
+}
+
+public sealed class ShieldStatisticsModalDialog : Form
+{
+    public ShieldStatisticsModalDialog(
+        VeltoThemePalette palette,
+        ShieldStatsData stats,
+        BrowserSettingsData settings,
+        int tabBlockedCount,
+        string activeHost,
+        Action<bool, bool, bool> onTogglesChanged,
+        Action onResetStats,
+        Action onOpenFullPage)
+    {
+        var snap = stats.CreateSnapshot();
+        int total = snap.TotalBlocked;
+        int score = settings.AdBlockerEnabled
+            ? (settings.YouTubeAdBlockEnabled && settings.HttpsOnlyEnabled ? 99 : 88)
+            : (settings.HttpsOnlyEnabled ? 62 : 40);
+        double estSecSaved = Math.Round(total * 0.14, 1);
+
+        Text = "Velto Shield · Detailed Statistics & Insights";
+        Size = new Size(640, 680);
+        MinimumSize = new Size(540, 560);
+        StartPosition = FormStartPosition.CenterParent;
+        FormBorderStyle = FormBorderStyle.FixedDialog;
+        MaximizeBox = false;
+        MinimizeBox = false;
+        ShowInTaskbar = false;
+        BackColor = palette.WindowBg;
+        ForeColor = palette.TextPrimary;
+        Font = new Font("Segoe UI", 9.5f);
+        Icon = VeltoThemePalette.LoadAppIcon();
+
+        Shown += (_, _) => VeltoThemePalette.ApplyWindowTitleBarTheme(this, palette.IsDark);
+
+        var root = new Panel
+        {
+            Dock = DockStyle.Fill,
+            Padding = new Padding(18),
+            AutoScroll = true,
+            BackColor = palette.WindowBg
+        };
+        Controls.Add(root);
+
+        var header = new Panel { Dock = DockStyle.Top, Height = 58, BackColor = Color.Transparent };
+        var badge = new Panel { Size = new Size(42, 42), Location = new Point(0, 6), BackColor = Color.Transparent };
+        badge.Paint += (_, e) =>
+        {
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            using var bg = new SolidBrush(Color.FromArgb(34, palette.Emerald));
+            using var path = VeltoGeometry.RoundedRect(new RectangleF(0, 0, 41, 41), 12f);
+            e.Graphics.FillPath(bg, path);
+            VeltoVectorIcons.Draw(e.Graphics, VeltoIconKind.Shield, new RectangleF(9, 9, 24, 24), palette.Emerald, 1.85f);
+        };
+        var titleLbl = new Label
+        {
+            Text = "Velto Shield Statistics",
+            Font = new Font("Segoe UI", 14f, FontStyle.Bold),
+            ForeColor = palette.TextPrimary,
+            AutoSize = true,
+            Location = new Point(52, 4)
+        };
+        string hostSub = string.IsNullOrWhiteSpace(activeHost)
+            ? $"Protection Score: {score}% · Real-time tracker & ad filtering"
+            : $"Site: {activeHost} ({tabBlockedCount} blocked this visit) · Score: {score}%";
+        var subLbl = new Label
+        {
+            Text = hostSub,
+            Font = new Font("Segoe UI", 9f),
+            ForeColor = palette.TextMuted,
+            AutoSize = true,
+            Location = new Point(52, 31)
+        };
+        header.Controls.AddRange(new Control[] { badge, titleLbl, subLbl });
+
+        // KPI Grid (2x2)
+        var kpiGrid = new TableLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            Height = 148,
+            ColumnCount = 2,
+            RowCount = 2,
+            Margin = new Padding(0, 8, 0, 12)
+        };
+        kpiGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
+        kpiGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
+        kpiGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 50f));
+        kpiGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 50f));
+
+        Panel MakeKpi(string label, string val, Color accent)
+        {
+            var card = new Panel
+            {
+                Dock = DockStyle.Fill,
+                Margin = new Padding(4),
+                Padding = new Padding(12, 8, 12, 8),
+                BackColor = palette.CardBg
+            };
+            card.Paint += (_, e) =>
+            {
+                using var pen = new Pen(palette.Border, 1f);
+                e.Graphics.DrawRectangle(pen, 0, 0, card.Width - 1, card.Height - 1);
+            };
+            var l1 = new Label { Text = label, Dock = DockStyle.Top, Height = 18, ForeColor = palette.TextMuted, Font = new Font("Segoe UI", 8.5f, FontStyle.Bold) };
+            var l2 = new Label { Text = val, Dock = DockStyle.Fill, ForeColor = accent, Font = new Font("Segoe UI", 15f, FontStyle.Bold) };
+            card.Controls.Add(l2);
+            card.Controls.Add(l1);
+            return card;
+        }
+
+        kpiGrid.Controls.Add(MakeKpi("TOTAL REQUESTS BLOCKED", total.ToString("N0"), palette.Emerald), 0, 0);
+        kpiGrid.Controls.Add(MakeKpi("BANDWIDTH SAVED", ShieldStatsData.FormatBytes(snap.SavedBytes), palette.Accent), 1, 0);
+        kpiGrid.Controls.Add(MakeKpi("TRACKERS & ANALYTICS", snap.TrackersBlocked.ToString("N0"), palette.Cyan), 0, 1);
+        kpiGrid.Controls.Add(MakeKpi("ADS & YOUTUBE BLOCKED", (snap.AdsBlocked + snap.YouTubeAdsBlocked).ToString("N0"), palette.Amber), 1, 1);
+
+        // Distribution Bar + Security Insights Panel
+        var insightCard = new Panel
+        {
+            Dock = DockStyle.Top,
+            Height = 148,
+            Padding = new Padding(14),
+            Margin = new Padding(4, 6, 4, 10),
+            BackColor = palette.CardBg
+        };
+        insightCard.Paint += (_, e) =>
+        {
+            using var pen = new Pen(palette.Border, 1f);
+            e.Graphics.DrawRectangle(pen, 0, 0, insightCard.Width - 1, insightCard.Height - 1);
+        };
+        var insightTitle = new Label
+        {
+            Text = "Security & Speed Insights",
+            Dock = DockStyle.Top,
+            Height = 24,
+            Font = new Font("Segoe UI", 10.5f, FontStyle.Bold),
+            ForeColor = palette.TextPrimary
+        };
+        var barHost = new Panel { Dock = DockStyle.Top, Height = 22, Padding = new Padding(0, 4, 0, 4) };
+        barHost.Paint += (_, e) =>
+        {
+            var r = new Rectangle(0, 5, Math.Max(10, barHost.Width), 10);
+            using var track = new SolidBrush(palette.OmniboxBg);
+            e.Graphics.FillRectangle(track, r);
+            if (total > 0)
+            {
+                int wAds = (int)Math.Round(r.Width * (snap.AdsBlocked / (double)total));
+                int wYt = (int)Math.Round(r.Width * (snap.YouTubeAdsBlocked / (double)total));
+                int wTrk = Math.Max(0, r.Width - wAds - wYt);
+                using var bAds = new SolidBrush(palette.Amber);
+                using var bYt = new SolidBrush(palette.Rose);
+                using var bTrk = new SolidBrush(palette.Cyan);
+                if (wAds > 0) e.Graphics.FillRectangle(bAds, r.X, r.Y, wAds, r.Height);
+                if (wYt > 0) e.Graphics.FillRectangle(bYt, r.X + wAds, r.Y, wYt, r.Height);
+                if (wTrk > 0) e.Graphics.FillRectangle(bTrk, r.X + wAds + wYt, r.Y, wTrk, r.Height);
+            }
+        };
+        string insightBodyText =
+            $"• Protection Posture: {(settings.AdBlockerEnabled ? "Full Shield Active" : "Shield Paused")} · YouTube Skip {(settings.YouTubeAdBlockEnabled ? "ON" : "OFF")} · HTTPS-Only {(settings.HttpsOnlyEnabled ? "ON" : "OFF")}\r\n" +
+            $"• Estimated Page Load Time Saved: ~{estSecSaved}s across {snap.TopDomains.Count} tracked threat domain(s)\r\n" +
+            $"• Breakdown: {snap.AdsBlocked} Display Ads · {snap.YouTubeAdsBlocked} YouTube Ads · {snap.TrackersBlocked} Trackers";
+        var insightBody = new Label
+        {
+            Text = insightBodyText,
+            Dock = DockStyle.Fill,
+            ForeColor = palette.TextMuted,
+            Font = new Font("Segoe UI", 9f)
+        };
+        insightCard.Controls.Add(insightBody);
+        insightCard.Controls.Add(barHost);
+        insightCard.Controls.Add(insightTitle);
+
+        // Live Toggles Panel
+        var togglesPanel = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Top,
+            Height = 42,
+            WrapContents = true,
+            Padding = new Padding(4, 6, 4, 4),
+            BackColor = Color.Transparent
+        };
+        var chkAd = new CheckBox { Text = "Ad & Tracker Blocker", Checked = settings.AdBlockerEnabled, AutoSize = true, ForeColor = palette.TextPrimary, Margin = new Padding(0, 4, 14, 0) };
+        var chkYt = new CheckBox { Text = "YouTube Ad Skipper", Checked = settings.YouTubeAdBlockEnabled, AutoSize = true, ForeColor = palette.TextPrimary, Margin = new Padding(0, 4, 14, 0) };
+        var chkHttps = new CheckBox { Text = "HTTPS-Only Mode", Checked = settings.HttpsOnlyEnabled, AutoSize = true, ForeColor = palette.TextPrimary, Margin = new Padding(0, 4, 0, 0) };
+        void EmitToggle() => onTogglesChanged(chkAd.Checked, chkYt.Checked, chkHttps.Checked);
+        chkAd.CheckedChanged += (_, _) => EmitToggle();
+        chkYt.CheckedChanged += (_, _) => EmitToggle();
+        chkHttps.CheckedChanged += (_, _) => EmitToggle();
+        togglesPanel.Controls.AddRange(new Control[] { chkAd, chkYt, chkHttps });
+
+        // Top Blocked Domains List
+        var domHeader = new Label
+        {
+            Text = $"Top Blocked Domains ({snap.TopDomains.Count})",
+            Dock = DockStyle.Top,
+            Height = 26,
+            Padding = new Padding(4, 4, 0, 0),
+            Font = new Font("Segoe UI", 10f, FontStyle.Bold),
+            ForeColor = palette.TextPrimary
+        };
+        var domList = new ListView
+        {
+            Dock = DockStyle.Top,
+            Height = 154,
+            View = View.Details,
+            FullRowSelect = true,
+            BackColor = palette.CardBg,
+            ForeColor = palette.TextPrimary,
+            BorderStyle = BorderStyle.FixedSingle
+        };
+        domList.Columns.Add("Domain", 240);
+        domList.Columns.Add("Category", 110);
+        domList.Columns.Add("Hits", 80);
+        domList.Columns.Add("Saved", 110);
+        foreach (var d in snap.TopDomains.Take(15))
+        {
+            var li = new ListViewItem(d.Domain);
+            li.SubItems.Add(d.Category);
+            li.SubItems.Add(d.Count.ToString());
+            li.SubItems.Add(ShieldStatsData.FormatBytes(d.SavedBytes));
+            domList.Items.Add(li);
+        }
+        if (snap.TopDomains.Count == 0)
+        {
+            domList.Items.Add(new ListViewItem("No blocked hosts recorded yet — browse to collect telemetry"));
+        }
+
+        // Bottom Buttons
+        var footer = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Bottom,
+            Height = 46,
+            FlowDirection = FlowDirection.RightToLeft,
+            Padding = new Padding(0, 8, 0, 0),
+            BackColor = Color.Transparent
+        };
+        var closeBtn = new Button { Text = "Close", Width = 88, Height = 32, DialogResult = DialogResult.OK };
+        var fullBtn = new Button { Text = "Open Full Shield Page", Width = 172, Height = 32, Tag = "primary" };
+        var resetBtn = new Button { Text = "Reset Stats", Width = 110, Height = 32 };
+        fullBtn.Click += (_, _) => { onOpenFullPage(); Close(); };
+        resetBtn.Click += (_, _) => { onResetStats(); Close(); };
+        footer.Controls.AddRange(new Control[] { closeBtn, fullBtn, resetBtn });
+
+        root.Controls.Add(domList);
+        root.Controls.Add(domHeader);
+        root.Controls.Add(togglesPanel);
+        root.Controls.Add(insightCard);
+        root.Controls.Add(kpiGrid);
+        root.Controls.Add(header);
+        Controls.Add(footer);
+
+        VeltoThemePalette.ApplyControlPaletteRecursive(this, palette);
     }
 }

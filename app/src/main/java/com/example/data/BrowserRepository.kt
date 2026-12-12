@@ -4,6 +4,8 @@ import android.content.Context
 import android.util.Log
 import com.example.firebase.OperationType
 import com.example.firebase.handleFirestoreError
+import com.example.firebase.isAppCheckErrorMessage
+import com.example.firebase.refreshAppCheckToken
 import com.example.model.BookmarkItem
 import com.example.model.BrowserSettings
 import com.example.model.DownloadItem
@@ -190,6 +192,22 @@ class BrowserRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            if (!emittedAny && isAppCheckErrorMessage(e.message)) {
+                val refreshed = refreshAppCheckToken(appContext, forceRefresh = true)
+                if (!refreshed.isNullOrBlank()) {
+                    currentCoroutineContext().ensureActive()
+                    withTimeout(PRIMARY_AI_TIMEOUT_MS) {
+                        primaryAiModel.generateContentStream(prompt).collect { chunk ->
+                            val txt = chunk.text.orEmpty()
+                            if (txt.isNotEmpty()) {
+                                emittedAny = true
+                                emit(txt)
+                            }
+                        }
+                    }
+                    return@flow
+                }
+            }
             if (!emittedAny && isTransientAiFailure(e)) {
                 currentCoroutineContext().ensureActive()
                 withTimeout(FALLBACK_AI_TIMEOUT_MS) {
@@ -232,7 +250,12 @@ class BrowserRepository(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (isTransientAiFailure(e)) {
+                if (isAppCheckErrorMessage(e.message) &&
+                    !refreshAppCheckToken(appContext, forceRefresh = true).isNullOrBlank()
+                ) {
+                    currentCoroutineContext().ensureActive()
+                    runModel(primaryExtensionAiModel, PRIMARY_AI_TIMEOUT_MS)
+                } else if (isTransientAiFailure(e)) {
                     currentCoroutineContext().ensureActive()
                     runModel(fallbackExtensionAiModel, FALLBACK_AI_TIMEOUT_MS)
                 } else {

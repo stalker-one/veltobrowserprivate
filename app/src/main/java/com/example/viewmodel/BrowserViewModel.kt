@@ -170,9 +170,17 @@ class BrowserViewModel(
     isSignedIn: Boolean = firestore != null
 ) : AndroidViewModel(application) {
 
-    private val uiPrefs by lazy {
-        application.getSharedPreferences("velto_ui_cache", Context.MODE_PRIVATE)
+    private val authMetaPrefs by lazy {
+        application.getSharedPreferences("velto_auth_meta", Context.MODE_PRIVATE)
     }
+
+    private fun scopeCacheName(uid: String): String {
+        val safe = uid.trim().ifBlank { "local_device" }.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+        return "velto_ui_cache_$safe"
+    }
+
+    private fun prefsForScope(uid: String) =
+        getApplication<Application>().getSharedPreferences(scopeCacheName(uid), Context.MODE_PRIVATE)
 
     private data class CachedBootstrap(
         val userId: String,
@@ -250,25 +258,26 @@ class BrowserViewModel(
         viewModelScope.launch(Dispatchers.IO) {
             val app = getApplication<Application>()
             val currentUserId = _uiState.value.userId
-            val cachedSignedIn = currentUserId == "local_device" && uiPrefs.getBoolean("cached_is_signed_in", false)
+            val cachedSignedIn = currentUserId == "local_device" && authMetaPrefs.getBoolean("cached_is_signed_in", false)
             val cachedUid = if (cachedSignedIn) {
-                uiPrefs.getString("cached_user_id", null)?.takeIf { it.isNotBlank() }
+                authMetaPrefs.getString("cached_user_id", null)?.takeIf { it.isNotBlank() }
             } else null
             val resolvedUserId = cachedUid ?: currentUserId
             val resolvedName = if (cachedUid != null) {
-                uiPrefs.getString("cached_display_name", null)?.takeIf { it.isNotBlank() } ?: "Velto User"
+                authMetaPrefs.getString("cached_display_name", null)?.takeIf { it.isNotBlank() } ?: "Velto User"
             } else {
                 _uiState.value.userDisplayName.ifBlank { "Velto User" }
             }
             val resolvedEmail = if (cachedUid != null) {
-                uiPrefs.getString("cached_email", null).orEmpty()
+                authMetaPrefs.getString("cached_email", null).orEmpty()
             } else {
                 _uiState.value.userEmail
             }
-            val cachedSettings = loadCachedSettings()
-            val cachedSpeedDial = loadCachedSpeedDial()
-            val cachedTrackers = uiPrefs.getInt("cached_trackers_blocked", 0).coerceAtLeast(0)
-            val cachedShieldStats = loadCachedShieldStats()
+            val scopePrefs = prefsForScope(resolvedUserId)
+            val cachedSettings = loadCachedSettings(resolvedUserId)
+            val cachedSpeedDial = loadCachedSpeedDial(resolvedUserId)
+            val cachedTrackers = scopePrefs.getInt("cached_trackers_blocked", 0).coerceAtLeast(0)
+            val cachedShieldStats = loadCachedShieldStats(resolvedUserId)
 
             VeltoDownloadManager.ensureInitialized(app, resolvedUserId)
             val savedDownloads = VeltoDownloadManager.downloadsFlow.value
@@ -289,17 +298,17 @@ class BrowserViewModel(
             val entryCount = if (isProtected) PasswordVaultStore.savedEntryCount(app, resolvedUserId) else savedVault.size
 
             _uiState.update { cur ->
-                val resolvedShield = cachedShieldStats ?: cur.shieldStats
-                val resolvedBlockedTotal = maxOf(cur.totalTrackersBlocked, cachedTrackers, resolvedShield.totalBlocked)
+                val resolvedShield = cachedShieldStats ?: ShieldStatistics()
+                val resolvedBlockedTotal = maxOf(cachedTrackers, resolvedShield.totalBlocked)
                 cur.copy(
                     userId = resolvedUserId,
                     userDisplayName = resolvedName,
                     userEmail = resolvedEmail,
                     isSignedIn = if (cachedUid != null) true else cur.isSignedIn,
-                    settings = cachedSettings ?: cur.settings,
-                    speedDial = cachedSpeedDial ?: cur.speedDial,
+                    settings = cachedSettings ?: BrowserSettings(),
+                    speedDial = cachedSpeedDial ?: BrowserRepository.defaultSpeedDial(),
                     downloads = savedDownloads,
-                    extensions = mergeExtensionsWithLocalCustom(cur.extensions, localCustom),
+                    extensions = mergeExtensionsWithLocalCustom(BrowserRepository.defaultBuiltInExtensions(), localCustom),
                     savedPasswords = savedVault,
                     vaultEntryCount = entryCount,
                     isVaultPinEnabled = hasPin,
@@ -327,13 +336,19 @@ class BrowserViewModel(
     ) {
         val nextSignature = Triple(userId, isSignedIn, firestore != null)
         if (currentSessionSignature == nextSignature) return
+        val accountChanged = currentSessionSignature.first != userId
         currentSessionSignature = nextSignature
 
         cloudObserverJob?.cancel()
+        shieldSyncDebounceJob?.cancel()
+        aiJob?.cancel()
+        onlineSearchJob?.cancel()
         pendingCloudPasswords = emptyList()
         pushedLocalPasswordsForSession = false
+
+        val app = getApplication<Application>()
         val currentRepo = BrowserRepository(
-            context = getApplication(),
+            context = app,
             firestore = firestore,
             userId = userId,
             userDisplayName = displayName,
@@ -343,7 +358,20 @@ class BrowserViewModel(
 
         if (isSignedIn && userId != "local_device") {
             saveCachedAuthSession(userId, displayName, email)
+        } else if (!isSignedIn) {
+            clearCachedAuthSession()
         }
+
+        val scopePrefs = prefsForScope(userId)
+        val scopedSettings = loadCachedSettings(userId) ?: BrowserSettings()
+        val scopedSpeedDial = loadCachedSpeedDial(userId) ?: BrowserRepository.defaultSpeedDial()
+        val scopedShield = loadCachedShieldStats(userId) ?: ShieldStatistics()
+        val scopedBlockedTotal = maxOf(scopePrefs.getInt("cached_trackers_blocked", 0).coerceAtLeast(0), scopedShield.totalBlocked)
+        val hasPin = PasswordVaultStore.hasVaultPin(app, userId)
+        val sysLock = PasswordVaultStore.isSystemLockEnabled(app, userId)
+        val isProtected = hasPin || sysLock
+        val scopedVault = if (isProtected) emptyList() else PasswordVaultStore.loadPasswords(app, userId)
+        val scopedEntryCount = if (isProtected) PasswordVaultStore.savedEntryCount(app, userId) else scopedVault.size
 
         _uiState.update { state ->
             state.copy(
@@ -352,13 +380,25 @@ class BrowserViewModel(
                 userEmail = email,
                 isSignedIn = isSignedIn,
                 isCloudSynced = false,
-                bookmarks = if (isSignedIn) state.bookmarks else emptyList(),
-                history = if (isSignedIn) state.history else emptyList()
+                settings = if (accountChanged) scopedSettings else state.settings,
+                speedDial = if (accountChanged) scopedSpeedDial else state.speedDial,
+                shieldStats = if (accountChanged) scopedShield else state.shieldStats,
+                totalTrackersBlocked = if (accountChanged) scopedBlockedTotal else state.totalTrackersBlocked,
+                bookmarks = if (accountChanged || !isSignedIn) emptyList() else state.bookmarks,
+                history = if (accountChanged || !isSignedIn) emptyList() else state.history,
+                extensions = if (accountChanged) BrowserRepository.defaultBuiltInExtensions() else state.extensions,
+                savedPasswords = scopedVault,
+                vaultEntryCount = scopedEntryCount,
+                isVaultPinEnabled = hasPin,
+                isSystemLockEnabled = sysLock,
+                isVaultUnlocked = !isProtected,
+                isLoginFieldFocused = false,
+                pendingPasswordSavePrompt = null
             )
         }
 
         viewModelScope.launch {
-            VeltoDownloadManager.ensureInitialized(getApplication(), userId)
+            VeltoDownloadManager.ensureInitialized(app, userId)
         }
         startSessionObservers(hasFirestore = firestore != null)
     }
@@ -367,26 +407,28 @@ class BrowserViewModel(
         cloudObserverJob?.cancel()
         val activeRepo = repository
         val scopeUserId = _uiState.value.userId
+        val app = getApplication<Application>()
         cloudObserverJob = viewModelScope.launch {
             launch {
                 withContext(Dispatchers.IO) {
-                    VeltoDownloadManager.ensureInitialized(getApplication(), scopeUserId)
+                    VeltoDownloadManager.ensureInitialized(app, scopeUserId)
                 }
                 val liveDownloads = VeltoDownloadManager.downloadsFlow.value
                 if (liveDownloads.any { it.status == DownloadStatus.DOWNLOADING && it.systemDownloadId > 0L }) {
                     startDownloadProgressPolling()
                 }
                 val (hasPin, sysLock) = withContext(Dispatchers.IO) {
-                    PasswordVaultStore.hasVaultPin(getApplication(), scopeUserId) to
-                        PasswordVaultStore.isSystemLockEnabled(getApplication(), scopeUserId)
+                    PasswordVaultStore.hasVaultPin(app, scopeUserId) to
+                        PasswordVaultStore.isSystemLockEnabled(app, scopeUserId)
                 }
                 val isProtected = hasPin || sysLock
                 if (isProtected) {
                     val count = withContext(Dispatchers.IO) {
-                        PasswordVaultStore.savedEntryCount(getApplication(), scopeUserId)
+                        PasswordVaultStore.savedEntryCount(app, scopeUserId)
                     }
                     _uiState.update {
-                        it.copy(
+                        if (it.userId != scopeUserId) it
+                        else it.copy(
                             isVaultPinEnabled = hasPin,
                             isSystemLockEnabled = sysLock,
                             isVaultUnlocked = false,
@@ -396,12 +438,11 @@ class BrowserViewModel(
                     }
                 } else {
                     val vault = withContext(Dispatchers.IO) {
-                        val userVault = PasswordVaultStore.loadPasswords(getApplication(), scopeUserId)
-                        if (userVault.isNotEmpty()) userVault
-                        else PasswordVaultStore.loadPasswords(getApplication(), "local_device")
+                        PasswordVaultStore.loadPasswords(app, scopeUserId)
                     }
                     _uiState.update {
-                        it.copy(
+                        if (it.userId != scopeUserId) it
+                        else it.copy(
                             isVaultPinEnabled = false,
                             isSystemLockEnabled = false,
                             isVaultUnlocked = true,
@@ -411,10 +452,14 @@ class BrowserViewModel(
                     }
                 }
                 val localCustom = withContext(Dispatchers.IO) { activeRepo.loadCustomExtensions() }
-                if (localCustom.isNotEmpty()) {
-                    _uiState.update { state ->
-                        state.copy(extensions = mergeExtensionsWithLocalCustom(state.extensions, localCustom))
-                    }
+                _uiState.update { state ->
+                    if (state.userId != scopeUserId) state
+                    else state.copy(
+                        extensions = mergeExtensionsWithLocalCustom(
+                            BrowserRepository.defaultBuiltInExtensions(),
+                            localCustom
+                        )
+                    )
                 }
             }
             if (!hasFirestore) return@launch
@@ -427,6 +472,7 @@ class BrowserViewModel(
             launch {
                 activeRepo.observeProfile().collect { profile ->
                     _uiState.update { state ->
+                        if (state.userId != scopeUserId) return@update state
                         val nextBlocked = maxOf(profile.totalTrackersBlocked, state.shieldStats.totalBlocked)
                         state.copy(
                             isCloudSynced = true,
@@ -435,8 +481,8 @@ class BrowserViewModel(
                         )
                     }
                     viewModelScope.launch(Dispatchers.IO) {
-                        saveCachedSettings(profile.settings)
-                        uiPrefs.edit()
+                        saveCachedSettings(scopeUserId, profile.settings)
+                        prefsForScope(scopeUserId).edit()
                             .putInt("cached_trackers_blocked", maxOf(profile.totalTrackersBlocked, _uiState.value.shieldStats.totalBlocked))
                             .apply()
                     }
@@ -445,6 +491,7 @@ class BrowserViewModel(
             launch {
                 var hydratedCloudShield = false
                 activeRepo.observeShieldStats().collect { remoteStats ->
+                    if (_uiState.value.userId != scopeUserId) return@collect
                     if (remoteStats == null) {
                         hydratedCloudShield = true
                         val localStats = _uiState.value.shieldStats
@@ -463,14 +510,15 @@ class BrowserViewModel(
                     }
                     hydratedCloudShield = true
                     _uiState.update { state ->
-                        state.copy(
+                        if (state.userId != scopeUserId) state
+                        else state.copy(
                             shieldStats = merged,
                             totalTrackersBlocked = merged.totalBlocked
                         )
                     }
                     launch(Dispatchers.IO) {
-                        saveCachedShieldStats(merged)
-                        uiPrefs.edit().putInt("cached_trackers_blocked", merged.totalBlocked).apply()
+                        saveCachedShieldStats(scopeUserId, merged)
+                        prefsForScope(scopeUserId).edit().putInt("cached_trackers_blocked", merged.totalBlocked).apply()
                         if (merged.totalBlocked > remoteStats.totalBlocked ||
                             merged.savedBytes > remoteStats.savedBytes
                         ) {
@@ -481,9 +529,10 @@ class BrowserViewModel(
             }
             launch {
                 activeRepo.observeCloudPasswords().collect { cloudList ->
+                    if (_uiState.value.userId != scopeUserId) return@collect
                     pendingCloudPasswords = cloudList
                     val state = _uiState.value
-                    if (!state.isVaultPinEnabled || state.isVaultUnlocked) {
+                    if (!state.isVaultProtected || state.isVaultUnlocked) {
                         withContext(Dispatchers.IO) {
                             reconcileCloudPasswords(scopeUserId, activeRepo, cloudList)
                         }
@@ -494,30 +543,37 @@ class BrowserViewModel(
             }
             launch {
                 activeRepo.observeSpeedDial().collect { items ->
+                    if (_uiState.value.userId != scopeUserId) return@collect
                     if (items.isNotEmpty()) {
                         _uiState.update { it.copy(speedDial = items) }
                         viewModelScope.launch(Dispatchers.IO) {
-                            saveCachedSpeedDial(items)
+                            saveCachedSpeedDial(scopeUserId, items)
                         }
                     }
                 }
             }
             launch {
                 activeRepo.observeBookmarks().collect { items ->
-                    _uiState.update { it.copy(bookmarks = items) }
+                    if (_uiState.value.userId == scopeUserId) {
+                        _uiState.update { it.copy(bookmarks = items) }
+                    }
                 }
             }
             launch {
                 activeRepo.observeHistory().collect { items ->
-                    _uiState.update { it.copy(history = items) }
+                    if (_uiState.value.userId == scopeUserId) {
+                        _uiState.update { it.copy(history = items) }
+                    }
                 }
             }
             launch {
                 activeRepo.observeExtensions().collect { items ->
+                    if (_uiState.value.userId != scopeUserId) return@collect
                     if (items.isNotEmpty()) {
                         val localCustom = withContext(Dispatchers.IO) { activeRepo.loadCustomExtensions() }
                         _uiState.update { state ->
-                            state.copy(extensions = mergeExtensionsWithLocalCustom(items, localCustom))
+                            if (state.userId != scopeUserId) state
+                            else state.copy(extensions = mergeExtensionsWithLocalCustom(items, localCustom))
                         }
                     }
                 }
@@ -549,38 +605,39 @@ class BrowserViewModel(
         return mergedBase + localCustom.filterNot { it.id in existingIds }
     }
 
-    private fun loadCachedSettings(): BrowserSettings? {
+    private fun loadCachedSettings(uid: String): BrowserSettings? {
         return runCatching {
-            if (!uiPrefs.contains("initialized")) return@runCatching null
+            val prefs = prefsForScope(uid)
+            if (!prefs.contains("initialized")) return@runCatching null
             BrowserSettings(
-                isDarkMode = uiPrefs.getBoolean("dark_mode", false),
-                showBookmarksBar = uiPrefs.getBoolean("bookmarks_bar", true),
-                zoomPercent = uiPrefs.getInt("zoom_percent", 100).coerceIn(75, 150),
-                isBottomAddressBar = uiPrefs.getBoolean("bottom_bar", false),
-                isDesktopSite = uiPrefs.getBoolean("desktop_site", false),
-                adBlockerEnabled = uiPrefs.getBoolean("ad_blocker", true),
-                trackerShieldEnabled = uiPrefs.getBoolean("tracker_shield", true),
-                httpsOnlyEnabled = uiPrefs.getBoolean("https_only", true),
+                isDarkMode = prefs.getBoolean("dark_mode", false),
+                showBookmarksBar = prefs.getBoolean("bookmarks_bar", true),
+                zoomPercent = prefs.getInt("zoom_percent", 100).coerceIn(75, 150),
+                isBottomAddressBar = prefs.getBoolean("bottom_bar", false),
+                isDesktopSite = prefs.getBoolean("desktop_site", false),
+                adBlockerEnabled = prefs.getBoolean("ad_blocker", true),
+                trackerShieldEnabled = prefs.getBoolean("tracker_shield", true),
+                httpsOnlyEnabled = prefs.getBoolean("https_only", true),
                 searchEngine = SearchEngine.entries.firstOrNull {
-                    it.name == uiPrefs.getString("search_engine", SearchEngine.GOOGLE.name)
+                    it.name == prefs.getString("search_engine", SearchEngine.GOOGLE.name)
                 } ?: SearchEngine.GOOGLE,
-                wallpaperIndex = uiPrefs.getInt("wallpaper_index", 0).coerceIn(0, 2),
+                wallpaperIndex = prefs.getInt("wallpaper_index", 0).coerceIn(0, 2),
                 themeStyle = ThemeStyle.entries.firstOrNull {
-                    it.name == uiPrefs.getString("theme_style", ThemeStyle.VELTO_OCEAN.name)
+                    it.name == prefs.getString("theme_style", ThemeStyle.VELTO_OCEAN.name)
                 } ?: ThemeStyle.VELTO_OCEAN,
                 fontStyle = FontStyle.entries.firstOrNull {
-                    it.name == uiPrefs.getString("font_style", FontStyle.INTER_MODERN.name)
+                    it.name == prefs.getString("font_style", FontStyle.INTER_MODERN.name)
                 } ?: FontStyle.INTER_MODERN,
                 cornerStyle = UiCornerStyle.entries.firstOrNull {
-                    it.name == uiPrefs.getString("corner_style", UiCornerStyle.ROUNDED.name)
+                    it.name == prefs.getString("corner_style", UiCornerStyle.ROUNDED.name)
                 } ?: UiCornerStyle.ROUNDED
             )
         }.getOrNull()
     }
 
-    private fun saveCachedSettings(settings: BrowserSettings) {
+    private fun saveCachedSettings(uid: String, settings: BrowserSettings) {
         runCatching {
-            uiPrefs.edit()
+            prefsForScope(uid).edit()
                 .putBoolean("initialized", true)
                 .putBoolean("dark_mode", settings.isDarkMode)
                 .putBoolean("bookmarks_bar", settings.showBookmarksBar)
@@ -601,7 +658,7 @@ class BrowserViewModel(
 
     private fun saveCachedAuthSession(uid: String, displayName: String, email: String) {
         runCatching {
-            uiPrefs.edit()
+            authMetaPrefs.edit()
                 .putBoolean("cached_is_signed_in", true)
                 .putString("cached_user_id", uid)
                 .putString("cached_display_name", displayName.ifBlank { "Velto User" })
@@ -612,7 +669,7 @@ class BrowserViewModel(
 
     private fun clearCachedAuthSession() {
         runCatching {
-            uiPrefs.edit()
+            authMetaPrefs.edit()
                 .putBoolean("cached_is_signed_in", false)
                 .remove("cached_user_id")
                 .remove("cached_display_name")
@@ -621,8 +678,8 @@ class BrowserViewModel(
         }
     }
 
-    private fun loadCachedSpeedDial(): List<SpeedDialItem>? {
-        val raw = uiPrefs.getString("speed_dial_json", null) ?: return null
+    private fun loadCachedSpeedDial(uid: String): List<SpeedDialItem>? {
+        val raw = prefsForScope(uid).getString("speed_dial_json", null) ?: return null
         return runCatching {
             val arr = JSONArray(raw)
             if (arr.length() == 0) return@runCatching null
@@ -640,7 +697,7 @@ class BrowserViewModel(
         }.getOrNull()
     }
 
-    private fun saveCachedSpeedDial(items: List<SpeedDialItem>) {
+    private fun saveCachedSpeedDial(uid: String, items: List<SpeedDialItem>) {
         runCatching {
             val arr = JSONArray()
             items.forEach { item ->
@@ -653,7 +710,7 @@ class BrowserViewModel(
                     put("sortOrder", item.sortOrder)
                 })
             }
-            uiPrefs.edit().putString("speed_dial_json", arr.toString()).apply()
+            prefsForScope(uid).edit().putString("speed_dial_json", arr.toString()).apply()
         }
     }
 
@@ -729,20 +786,24 @@ class BrowserViewModel(
             )
         }
 
+        val activeScope = _uiState.value.userId
+        val activeRepo = repository
         viewModelScope.launch(Dispatchers.IO) {
-            saveCachedShieldStats(latestStats)
-            uiPrefs.edit().putInt("cached_trackers_blocked", latestStats.totalBlocked).apply()
+            saveCachedShieldStats(activeScope, latestStats)
+            prefsForScope(activeScope).edit().putInt("cached_trackers_blocked", latestStats.totalBlocked).apply()
         }
 
         shieldSyncDebounceJob?.cancel()
         shieldSyncDebounceJob = viewModelScope.launch(Dispatchers.IO) {
             delay(2500L)
-            repository.upsertShieldStats(latestStats)
+            activeRepo.upsertShieldStats(latestStats)
         }
     }
 
     fun resetShieldStats() {
         shieldSyncDebounceJob?.cancel()
+        val activeScope = _uiState.value.userId
+        val activeRepo = repository
         val empty = ShieldStatistics()
         _uiState.update {
             it.copy(
@@ -751,9 +812,9 @@ class BrowserViewModel(
             )
         }
         viewModelScope.launch(Dispatchers.IO) {
-            saveCachedShieldStats(empty)
-            uiPrefs.edit().putInt("cached_trackers_blocked", 0).apply()
-            repository.upsertShieldStats(empty)
+            saveCachedShieldStats(activeScope, empty)
+            prefsForScope(activeScope).edit().putInt("cached_trackers_blocked", 0).apply()
+            activeRepo.upsertShieldStats(empty)
         }
         showToast("Velto Shield statistics reset")
     }
@@ -783,8 +844,8 @@ class BrowserViewModel(
         )
     }
 
-    private fun loadCachedShieldStats(): ShieldStatistics? {
-        val raw = uiPrefs.getString("cached_shield_stats_json", null) ?: return null
+    private fun loadCachedShieldStats(uid: String): ShieldStatistics? {
+        val raw = prefsForScope(uid).getString("cached_shield_stats_json", null) ?: return null
         return runCatching {
             val obj = JSONObject(raw)
             ShieldStatistics(
@@ -797,7 +858,7 @@ class BrowserViewModel(
         }.getOrNull()
     }
 
-    private fun saveCachedShieldStats(stats: ShieldStatistics) {
+    private fun saveCachedShieldStats(uid: String, stats: ShieldStatistics) {
         runCatching {
             val obj = JSONObject().apply {
                 put("adsBlocked", stats.adsBlocked)
@@ -806,7 +867,7 @@ class BrowserViewModel(
                 put("savedBytes", stats.savedBytes)
                 put("topDomainsJson", BrowserRepository.serializeTopDomainsJson(stats.topDomains))
             }
-            uiPrefs.edit().putString("cached_shield_stats_json", obj.toString()).apply()
+            prefsForScope(uid).edit().putString("cached_shield_stats_json", obj.toString()).apply()
         }
     }
 
@@ -897,13 +958,15 @@ class BrowserViewModel(
             colorIndex = _uiState.value.speedDial.size % 8,
             sortOrder = (_uiState.value.speedDial.maxOfOrNull { it.sortOrder } ?: 0) + 1
         )
+        val activeScope = _uiState.value.userId
+        val activeRepo = repository
         _uiState.update {
             val updated = it.speedDial + item
-            saveCachedSpeedDial(updated)
+            saveCachedSpeedDial(activeScope, updated)
             it.copy(speedDial = updated)
         }
         viewModelScope.launch {
-            repository.addSpeedDial(item).onFailure {
+            activeRepo.addSpeedDial(item).onFailure {
                 showToast("Failed to sync Speed Dial item")
             }
         }
@@ -911,13 +974,15 @@ class BrowserViewModel(
     }
 
     fun removeSpeedDialShortcut(id: String) {
+        val activeScope = _uiState.value.userId
+        val activeRepo = repository
         _uiState.update { state ->
             val updated = state.speedDial.filterNot { it.id == id }
-            saveCachedSpeedDial(updated)
+            saveCachedSpeedDial(activeScope, updated)
             state.copy(speedDial = updated)
         }
         viewModelScope.launch {
-            repository.removeSpeedDial(id)
+            activeRepo.removeSpeedDial(id)
         }
     }
 
@@ -1529,12 +1594,10 @@ class BrowserViewModel(
     }
 
     private fun completeVaultUnlock(scope: String, toast: String) {
-        val decrypted = PasswordVaultStore.loadPasswords(getApplication(), scope).let { userVault ->
-            if (userVault.isNotEmpty()) userVault
-            else PasswordVaultStore.loadPasswords(getApplication(), "local_device")
-        }
+        val decrypted = PasswordVaultStore.loadPasswords(getApplication(), scope)
         _uiState.update {
-            it.copy(
+            if (it.userId != scope) it
+            else it.copy(
                 isVaultUnlocked = true,
                 savedPasswords = decrypted,
                 vaultEntryCount = decrypted.size
@@ -2038,19 +2101,88 @@ class BrowserViewModel(
     }
 
     private fun updateSettings(transform: (BrowserSettings) -> BrowserSettings) {
-        val updated = transform(_uiState.value.settings)
+        val state = _uiState.value
+        val activeScope = state.userId
+        val activeRepo = repository
+        val updated = transform(state.settings)
         _uiState.update { it.copy(settings = updated) }
         viewModelScope.launch(Dispatchers.IO) {
-            saveCachedSettings(updated)
-            repository.saveSettings(updated)
+            saveCachedSettings(activeScope, updated)
+            activeRepo.saveSettings(updated)
         }
     }
 
-    // --- Firebase AI Logic: Velto AI & Page Summarizer ---
+    // --- Firebase AI Logic & On-Device Page Brief ---
 
     fun dismissAiSheet() {
         aiJob?.cancel()
         _uiState.update { it.copy(showAiSheet = false) }
+    }
+
+    fun analyzePageLocally(tabId: String, pageTitle: String, pageUrl: String) {
+        aiJob?.cancel()
+        val label = "On-Device Page Brief · ${pageTitle.ifBlank { pageUrl.ifBlank { "Current Page" } }}"
+        _uiState.update {
+            it.copy(
+                showAiSheet = true,
+                aiPromptLabel = label,
+                aiUiState = AiUiState.Loading
+            )
+        }
+        if (!pageUrl.startsWith("http://", ignoreCase = true) && !pageUrl.startsWith("https://", ignoreCase = true)) {
+            val state = _uiState.value
+            val localReport = buildString {
+                appendLine("On-Device Page Inspector (No Cloud Required)")
+                appendLine()
+                appendLine("Page: ${pageTitle.ifBlank { VeltoPage.fromUrl(pageUrl).title }}")
+                appendLine("Route: $pageUrl")
+                appendLine("Account Mode: ${if (state.isSignedIn) state.userEmail else "Local Device Profile"}")
+                appendLine("Velto Shield: ${state.shieldStats.totalBlocked} requests blocked · ${state.shieldStats.formattedSavedData()} saved")
+                appendLine("HTTPS-Only Guard: ${if (state.settings.httpsOnlyEnabled) "Enabled" else "Paused"}")
+            }.trim()
+            _uiState.update { it.copy(aiUiState = AiUiState.Success(localReport)) }
+            return
+        }
+
+        WebViewPool.extractPageSnapshot(tabId) { snap ->
+            if (snap == null) {
+                val cleanHost = PasswordVaultStore.normalizeDomain(pageUrl).ifBlank { pageUrl }
+                val fallback = buildString {
+                    appendLine("On-Device Page Brief (WebDOM Pending)")
+                    appendLine()
+                    appendLine("Title: ${pageTitle.ifBlank { cleanHost }}")
+                    appendLine("Domain: $cleanHost")
+                    appendLine("Transport: ${if (pageUrl.startsWith("https://", true)) "Encrypted HTTPS" else "Unencrypted HTTP"}")
+                    appendLine()
+                    appendLine("Wait for the webpage to finish loading, then tap \"On-Device Brief\" again to read its headings and summary offline.")
+                }.trim()
+                _uiState.update { it.copy(aiUiState = AiUiState.Success(fallback)) }
+                return@extractPageSnapshot
+            }
+
+            val mins = maxOf(1, (snap.wordCount + 199) / 200)
+            val isHttps = snap.url.startsWith("https://", ignoreCase = true)
+            val brief = buildString {
+                appendLine("On-Device Page Brief (Processed Locally)")
+                appendLine()
+                appendLine("Title: ${snap.title.ifBlank { pageTitle }}")
+                if (snap.description.isNotBlank()) {
+                    appendLine("Overview: ${snap.description}")
+                }
+                appendLine("Stats: ~${snap.wordCount} words (~$mins min read) · ${snap.linkCount} links · ${if (isHttps) "HTTPS Secured" else "HTTP"}")
+                if (snap.headings.isNotEmpty()) {
+                    appendLine()
+                    appendLine("Key Sections:")
+                    snap.headings.forEach { h -> appendLine("• $h") }
+                }
+                if (snap.excerpt.isNotBlank()) {
+                    appendLine()
+                    appendLine("Opening Excerpt:")
+                    appendLine(snap.excerpt + if (snap.excerpt.length >= 475) "..." else "")
+                }
+            }.trim()
+            _uiState.update { it.copy(aiUiState = AiUiState.Success(brief)) }
+        }
     }
 
     fun askVeltoAi(query: String) {
@@ -2079,6 +2211,7 @@ class BrowserViewModel(
 
     private fun launchAiInference(label: String, prompt: String) {
         aiJob?.cancel()
+        val activeRepo = repository
         _uiState.update {
             it.copy(
                 showAiSheet = true,
@@ -2094,7 +2227,7 @@ class BrowserViewModel(
             val accumulated = StringBuilder()
             try {
                 withTimeout(60_000L) {
-                    repository.streamAiResponse(prompt).collect { chunk ->
+                    activeRepo.streamAiResponse(prompt).collect { chunk ->
                         if (chunk.isNotEmpty()) {
                             accumulated.append(chunk)
                             _uiState.update {
@@ -2115,7 +2248,7 @@ class BrowserViewModel(
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "Velto AI timed out", e)
                 _uiState.update {
-                    it.copy(aiUiState = AiUiState.Error("Request timed out after 60 seconds. Please try again."))
+                    it.copy(aiUiState = AiUiState.Error("Request timed out after 60 seconds. Try \"On-Device Brief\" below or retry."))
                 }
             } catch (e: CancellationException) {
                 throw e

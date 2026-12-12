@@ -1689,7 +1689,7 @@ public static class InternalPagesRenderer
     const totalBlocked = (sh.totalBlocked ?? ((sh.adsBlocked || 0) + (sh.youTubeAdsBlocked || 0) + (sh.trackersBlocked || 0)));
     const batChip = pt.hasBattery ? `<span class="tele-chip">🔋 ${pt.batteryPercent}%${pt.isCharging ? " ⚡" : ""}</span>` : `<span class="tele-chip">⚡ AC Power</span>`;
     return `
-      <span class="tele-chip ok" style="cursor:pointer" onclick="window.__nav('velto://shield')">${iconSvg("shield", 12, "currentColor")} Shield ${totalBlocked} (${fmtSavedBytes(sh.savedBytes)} saved)</span>
+      <span class="tele-chip ok" style="cursor:pointer" onclick="window.__openShieldStatsModal()">${iconSvg("shield", 12, "currentColor")} Shield ${totalBlocked} (${fmtSavedBytes(sh.savedBytes)} saved)</span>
       <span class="tele-chip">${iconSvg("key", 12, "currentColor")} Vault Active</span>
       <span class="tele-chip">${iconSvg("cpu", 12, "currentColor")} CPU ${pt.cpuPercent}%</span>
       <span class="tele-chip">RAM ${Number(pt.ramUsedGb || 0).toFixed(1)} GB</span>
@@ -2043,7 +2043,7 @@ public static class InternalPagesRenderer
                 <span>${(state.account && state.account.isSignedIn) ? esc(state.account.displayName || state.account.email) : "Sign in"}</span>
               </button>
             ` : ""}
-            <button class="top-chip ok" onclick="window.__nav('velto://shield')" title="View live Velto Shield breakdown">
+            <button class="top-chip ok" onclick="window.__openShieldStatsModal()" title="View Detailed Velto Shield Statistics &amp; Insights">
               ${iconSvg("shield", 14, "currentColor")}
               <span id="start-shield-chip">${(state.shieldStats && state.shieldStats.totalBlocked) || 0} Blocked · ${fmtSavedBytes(state.shieldStats && state.shieldStats.savedBytes)}</span>
             </button>
@@ -2136,7 +2136,7 @@ public static class InternalPagesRenderer
           </p>
           ${state.vaultUseSystemLock ? `
             <button class="btn-primary" style="width:100%;justify-content:center;padding:11px 18px;margin-bottom:${state.vaultHasPin ? "12px" : "0"}" onclick="send('velto_pw_unlock_system')">
-              ${iconSvg("unlock", 15, "#fff")} Unlock with Windows Lock / Hello
+              ${iconSvg("unlock", 15, "#fff")} Unlock with Windows Hello (Biometric / PIN)
             </button>
           ` : ""}
           ${state.vaultHasPin ? `
@@ -2932,7 +2932,7 @@ public static class InternalPagesRenderer
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
             <div style="font-weight:800;font-size:16px">Velto Shield &amp; Privacy</div>
             <div style="display:flex;gap:6px;flex-wrap:wrap">
-              <button class="btn-soft" style="padding:5px 10px;font-size:12px" onclick="window.__nav('velto://shield')">${sh.totalBlocked || 0} blocked</button>
+              <button class="btn-soft" style="padding:5px 10px;font-size:12px" onclick="window.__openShieldStatsModal()">${sh.totalBlocked || 0} blocked · Stats</button>
               <button class="btn-soft" style="padding:5px 10px;font-size:12px" onclick="send('velto_open_clear_history')">${iconSvg("trash", 12, "currentColor")} Clear Data</button>
             </div>
           </div>
@@ -3247,6 +3247,100 @@ public static class InternalPagesRenderer
     `);
   };
 
+  window.__openShieldStatsModal = () => {
+    const sh = state.shieldStats || { adsBlocked: 0, youTubeAdsBlocked: 0, trackersBlocked: 0, savedBytes: 0, topDomains: [] };
+    const ads = sh.adsBlocked || 0;
+    const yt = sh.youTubeAdsBlocked || 0;
+    const trk = sh.trackersBlocked || 0;
+    const total = Math.max(0, sh.totalBlocked ?? (ads + yt + trk));
+    const denom = Math.max(1, total);
+    const pAds = Math.round((ads * 100) / denom);
+    const pYt = Math.round((yt * 100) / denom);
+    const pTrk = Math.max(0, 100 - pAds - pYt);
+    const domains = Array.isArray(sh.topDomains) ? sh.topDomains.slice(0, 8) : [];
+    const score = state.adBlockerEnabled
+      ? (state.youTubeAdBlockEnabled && state.httpsOnlyEnabled ? 99 : 88)
+      : (state.httpsOnlyEnabled ? 62 : 40);
+    const latencySaved = (total * 0.14).toFixed(1);
+    const domHtml = domains.length === 0
+      ? `<div style="font-size:12.5px;color:var(--muted);padding:10px 0">Browse any website to populate live blocked tracker &amp; ad domain statistics.</div>`
+      : domains.map(d => {
+          const catColor = d.category === "YouTubeAd" ? "var(--rose)" : (d.category === "Tracker" ? "var(--cyan)" : "var(--amber)");
+          return `
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 10px;border-radius:10px;background:var(--card-soft);border:1px solid var(--border);font-size:12.5px">
+              <div style="display:flex;align-items:center;gap:8px;min-width:0">
+                <span style="width:8px;height:8px;border-radius:50%;background:${catColor};flex-shrink:0"></span>
+                <strong style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(d.domain)}</strong>
+              </div>
+              <div style="display:flex;gap:10px;flex-shrink:0">
+                <span style="color:var(--emerald);font-weight:700">${fmtSavedBytes(d.savedBytes)}</span>
+                <strong>${d.count}</strong>
+              </div>
+            </div>
+          `;
+        }).join("");
+
+    openModal(`
+      <div id="shield-stats-modal-body">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:14px">
+          <div style="display:flex;align-items:center;gap:12px">
+            <div class="quick-icon" style="background:rgba(16,185,129,0.16)">${iconSvg("shield", 22, "var(--emerald)")}</div>
+            <div>
+              <h3 style="margin:0;font-size:18px;font-weight:800">Velto Shield Statistics</h3>
+              <div style="font-size:12px;color:var(--muted)">Blocked trackers, saved bandwidth &amp; security insights</div>
+            </div>
+          </div>
+          <span class="pill ok">Score ${score}%</span>
+        </div>
+
+        <div class="kpi-row" style="grid-template-columns:repeat(auto-fit,minmax(130px,1fr));margin-bottom:14px">
+          <div class="kpi"><small>Total Blocked</small><strong style="color:var(--emerald)">${total}</strong></div>
+          <div class="kpi"><small>Bandwidth Saved</small><strong style="color:var(--accent)">${fmtSavedBytes(sh.savedBytes)}</strong></div>
+          <div class="kpi"><small>Trackers</small><strong style="color:var(--cyan)">${trk}</strong></div>
+          <div class="kpi"><small>Ads + YouTube</small><strong style="color:var(--amber)">${ads + yt}</strong></div>
+        </div>
+
+        <div style="padding:12px 14px;border-radius:14px;background:var(--card-soft);border:1px solid var(--border);margin-bottom:14px">
+          <div style="font-weight:700;font-size:13px;margin-bottom:6px">Security &amp; Speed Insights</div>
+          <div style="height:10px;border-radius:999px;background:var(--card);border:1px solid var(--border);overflow:hidden;display:flex;margin-bottom:8px">
+            ${total > 0
+              ? `<div style="width:${pAds}%;background:var(--amber)"></div><div style="width:${pYt}%;background:var(--rose)"></div><div style="width:${pTrk}%;background:var(--cyan)"></div>`
+              : `<div style="width:100%;background:rgba(148,163,184,0.2)"></div>`}
+          </div>
+          <div style="font-size:12px;color:var(--muted);line-height:1.55">
+            Estimated <strong style="color:var(--text)">~${latencySaved}s</strong> page-load overhead eliminated ·
+            Shield <strong style="color:var(--text)">${state.adBlockerEnabled ? "ON" : "PAUSED"}</strong> ·
+            HTTPS-Only <strong style="color:var(--text)">${state.httpsOnlyEnabled ? "ON" : "OFF"}</strong>
+          </div>
+        </div>
+
+        <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:14px">
+          <div style="display:flex;align-items:center;justify-content:space-between;font-size:13px">
+            <span>Ad &amp; Tracker Blocker</span>
+            <label class="switch"><input type="checkbox" ${state.adBlockerEnabled ? "checked" : ""} onchange="window.__saveSetting('adBlockerEnabled', this.checked)"><span class="slider"></span></label>
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;font-size:13px">
+            <span>YouTube Ad &amp; Sponsor Skipper</span>
+            <label class="switch"><input type="checkbox" ${state.youTubeAdBlockEnabled ? "checked" : ""} onchange="window.__saveSetting('youTubeAdBlockEnabled', this.checked)"><span class="slider"></span></label>
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;font-size:13px">
+            <span>HTTPS-Only Mode</span>
+            <label class="switch"><input type="checkbox" ${state.httpsOnlyEnabled ? "checked" : ""} onchange="window.__saveSetting('httpsOnlyEnabled', this.checked)"><span class="slider"></span></label>
+          </div>
+        </div>
+
+        <div style="font-weight:700;font-size:12.5px;margin-bottom:6px">Top Blocked Domains</div>
+        <div style="display:flex;flex-direction:column;gap:6px;max-height:175px;overflow-y:auto;margin-bottom:14px">${domHtml}</div>
+
+        <div style="display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap">
+          <button class="btn-soft" onclick="send('velto_shield_reset'); closeModal();">Reset Stats</button>
+          <button class="btn-soft" onclick="closeModal(); window.__nav('velto://shield')">Full Dashboard</button>
+          <button class="btn-primary" onclick="closeModal()">Done</button>
+        </div>
+      </div>
+    `);
+  };
+
   window.__openAddShortcut = () => {
     openModal(`
       <h3 style="margin:0 0 14px">Add Shortcut / Bookmark</h3>
@@ -3364,6 +3458,10 @@ public static class InternalPagesRenderer
       const mainPane = document.querySelector(".main-pane");
       if (mainPane) mainPane.innerHTML = renderShieldDashboard();
       else render();
+    }
+    const mr = document.getElementById("modal-root");
+    if (mr && mr.classList.contains("open") && mr.querySelector("#shield-stats-modal-body")) {
+      window.__openShieldStatsModal();
     }
   };
 

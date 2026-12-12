@@ -753,7 +753,8 @@ fun VeltoAiSheet(
     currentUrl: String,
     onDismiss: () -> Unit,
     onAskPrompt: (String) -> Unit,
-    onSummarizePage: () -> Unit
+    onSummarizePage: () -> Unit,
+    onAnalyzePageLocally: () -> Unit = {}
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var followUpInput by rememberSaveable { mutableStateOf("") }
@@ -819,7 +820,14 @@ fun VeltoAiSheet(
                     onClick = onSummarizePage,
                     shape = RoundedCornerShape(20.dp)
                 ) {
-                    Text("Summarize Current Page", style = MaterialTheme.typography.labelMedium)
+                    Text("Summarize Page (AI)", style = MaterialTheme.typography.labelMedium)
+                }
+                OutlinedButton(
+                    onClick = onAnalyzePageLocally,
+                    shape = RoundedCornerShape(20.dp),
+                    modifier = Modifier.testTag("velto_ai_local_brief_btn")
+                ) {
+                    Text("On-Device Brief", style = MaterialTheme.typography.labelMedium)
                 }
                 OutlinedButton(
                     onClick = { onAskPrompt("Explain how Velto Shield stops YouTube ads and tracker fingerprinting") },
@@ -882,19 +890,27 @@ fun VeltoAiSheet(
                             )
                         }
                         is AiUiState.Error -> {
-                            Row(verticalAlignment = Alignment.Top) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Info,
-                                    contentDescription = null,
-                                    tint = DangerRose,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    text = aiUiState.message,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = DangerRose
-                                )
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Row(verticalAlignment = Alignment.Top) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Info,
+                                        contentDescription = null,
+                                        tint = DangerRose,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = aiUiState.message,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = DangerRose
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = onAnalyzePageLocally,
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
+                                    Text("Read Current Page On-Device (Offline)")
+                                }
                             }
                         }
                     }
@@ -1524,6 +1540,66 @@ fun VeltoShieldDashboardSheet(
                         label = stringResource(R.string.velto_shield_trackers),
                         count = shieldStats.trackersBlocked,
                         total = total
+                    )
+                }
+            }
+
+            val protectionScore = when {
+                adBlockerEnabled && trackerShieldEnabled && httpsOnlyEnabled -> 99
+                adBlockerEnabled && trackerShieldEnabled -> 88
+                adBlockerEnabled || trackerShieldEnabled || httpsOnlyEnabled -> 64
+                else -> 32
+            }
+            val estLatencySavedSec = String.format(Locale.US, "%.1f", total * 0.14)
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("shield_security_insights_card")
+            ) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(14.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Security & Speed Insights",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = ShieldEmerald.copy(alpha = 0.16f)
+                        ) {
+                            Text(
+                                text = "Score $protectionScore%",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = ShieldEmerald,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                    Text(
+                        text = "• Estimated ~${estLatencySavedSec}s of ad-script & tracker load latency eliminated",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "• Active posture: ${if (adBlockerEnabled) "AdBlock ON" else "AdBlock OFF"} · ${if (trackerShieldEnabled) "Tracker Shield ON" else "Trackers OFF"} · ${if (httpsOnlyEnabled) "HTTPS-Only ON" else "HTTP Allowed"}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "• Tracked threat hosts mitigated: ${shieldStats.topDomains.size} distinct domains",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }

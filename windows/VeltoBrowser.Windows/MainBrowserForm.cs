@@ -408,9 +408,10 @@ public sealed class MainBrowserForm : Form
     public MainBrowserForm(string? initialUrl = null, bool isIncognitoWindow = false)
     {
         IsIncognitoWindow = isIncognitoWindow;
+        _authSession = isIncognitoWindow ? null : VeltoCloudAuthService.LoadSession();
+        VeltoStorage.SetActiveProfile(_authSession?.LocalId);
         _settings = VeltoStorage.LoadSettings();
         _shieldStats = VeltoStorage.LoadShieldStats();
-        _authSession = isIncognitoWindow ? null : VeltoCloudAuthService.LoadSession();
         if (_authSession != null)
         {
             _syncStatusText = $"Signed in as {_authSession.Email}";
@@ -419,7 +420,9 @@ public sealed class MainBrowserForm : Form
         _history = VeltoStorage.LoadHistory();
         _downloads = VeltoStorage.LoadDownloads();
         _extensions = VeltoStorage.LoadExtensions();
-        _passwords = PasswordVaultManager.LoadPasswords();
+        _passwords = PasswordVaultManager.IsUnlocked
+            ? PasswordVaultManager.LoadPasswords()
+            : new List<SavedPasswordEntry>();
         _palette = VeltoThemePalette.For(_settings.DarkMode, isIncognitoWindow, _settings.ThemeId, _settings.AccentPreset);
 
         // Pre-warm WebView2 environment with GPU/QUIC acceleration flags
@@ -853,8 +856,8 @@ public sealed class MainBrowserForm : Form
         {
             if (_activeTab != null) await NavigateTabAsync(_activeTab, _activeTab.IsIncognito ? "velto://incognito" : "velto://start");
         };
-        _securityBtn.Click += async (_, _) => await OpenOrFocusInternalTabAsync("velto://shield");
-        _shieldBtn.Click += async (_, _) => await OpenOrFocusInternalTabAsync("velto://shield");
+        _securityBtn.Click += (_, _) => ShowShieldStatisticsModal();
+        _shieldBtn.Click += (_, _) => ShowShieldStatisticsModal();
         _clearUrlBtn.Click += (_, _) =>
         {
             _omnibox.Clear();
@@ -1533,13 +1536,14 @@ public sealed class MainBrowserForm : Form
             }
             case "velto_pw_unlock_system":
             {
-                if (PasswordVaultManager.UnlockWithSystemLock(Handle))
+                var (ok, statusMsg) = PasswordVaultManager.UnlockWithSystemLockDetailed(Handle);
+                if (ok)
                 {
                     _passwords.Clear();
                     _passwords.AddRange(PasswordVaultManager.LoadPasswords());
                     SyncToolbarFromActiveTab();
                     await PushStateToOpenInternalTabsAsync();
-                    await ShowWebToastAsync(tab, "Password Vault unlocked with Windows Lock");
+                    await ShowWebToastAsync(tab, statusMsg);
                     if (_authSession != null && !IsIncognitoWindow)
                     {
                         _ = RunCloudSyncAsync();
@@ -1547,7 +1551,7 @@ public sealed class MainBrowserForm : Form
                 }
                 else
                 {
-                    await ShowWebToastAsync(tab, "Windows Lock verification cancelled");
+                    await ShowWebToastAsync(tab, statusMsg);
                 }
                 break;
             }
@@ -1556,26 +1560,34 @@ public sealed class MainBrowserForm : Form
                 bool enabled = root.TryGetProperty("enabled", out var enEl) && enEl.ValueKind == JsonValueKind.True;
                 if (enabled)
                 {
-                    if (PasswordVaultManager.VerifySystemLock(Handle, "Velto-Browser System Lock", "Verify Windows Lock / Hello to protect your Password Vault."))
+                    var (ok, statusMsg) = PasswordVaultManager.VerifySystemLockDetailed(
+                        Handle,
+                        "Velto-Browser System Lock",
+                        "Verify Windows Hello, fingerprint, PIN, or Windows password to protect your Password Vault.");
+                    if (ok)
                     {
                         PasswordVaultManager.SetUseSystemLock(true);
-                        await ShowWebToastAsync(tab, "Windows Lock protection enabled for Vault");
+                        await ShowWebToastAsync(tab, $"Windows Lock protection enabled ({statusMsg})");
                     }
                     else
                     {
-                        await ShowWebToastAsync(tab, "Windows Lock verification cancelled");
+                        await ShowWebToastAsync(tab, statusMsg);
                     }
                 }
                 else
                 {
-                    if (PasswordVaultManager.VerifySystemLock(Handle, "Velto-Browser System Lock", "Verify Windows Lock / Hello to turn off system lock protection."))
+                    var (ok, statusMsg) = PasswordVaultManager.VerifySystemLockDetailed(
+                        Handle,
+                        "Velto-Browser System Lock",
+                        "Verify Windows Hello, fingerprint, PIN, or Windows password to turn off system lock protection.");
+                    if (ok)
                     {
                         PasswordVaultManager.SetUseSystemLock(false);
                         await ShowWebToastAsync(tab, "Windows Lock protection disabled");
                     }
                     else
                     {
-                        await ShowWebToastAsync(tab, "Verification cancelled — System Lock remains active");
+                        await ShowWebToastAsync(tab, statusMsg);
                     }
                 }
                 SyncToolbarFromActiveTab();
@@ -1802,6 +1814,7 @@ public sealed class MainBrowserForm : Form
             case "velto_pw_lock":
             {
                 PasswordVaultManager.LockVault();
+                _passwords.Clear();
                 SyncToolbarFromActiveTab();
                 await PushStateToOpenInternalTabsAsync();
                 await ShowWebToastAsync(tab, "Vault locked");
@@ -2544,6 +2557,49 @@ public sealed class MainBrowserForm : Form
         }
     }
 
+    private void ReloadActiveProfileState()
+    {
+        _cloudSync.ResetSessionCache();
+        PasswordVaultManager.ResetSessionState();
+        VeltoStorage.SetActiveProfile(_authSession?.LocalId);
+
+        _pendingPassword = null;
+        _savePasswordBar.Visible = false;
+
+        _settings.CopyFrom(VeltoStorage.LoadSettings());
+        _shieldStats.CopyFrom(VeltoStorage.LoadShieldStats());
+
+        _bookmarks.Clear();
+        _bookmarks.AddRange(VeltoStorage.LoadBookmarks());
+
+        _history.Clear();
+        _history.AddRange(VeltoStorage.LoadHistory());
+
+        _downloads.Clear();
+        _downloads.AddRange(VeltoStorage.LoadDownloads());
+
+        _extensions.Clear();
+        _extensions.AddRange(VeltoStorage.LoadExtensions());
+
+        _passwords.Clear();
+        if (PasswordVaultManager.IsUnlocked)
+        {
+            _passwords.AddRange(PasswordVaultManager.LoadPasswords());
+        }
+
+        foreach (var t in _tabs)
+        {
+            t.TrackersBlocked = 0;
+        }
+
+        ApplyUiLayoutChrome();
+        ApplyThemePalette();
+        ApplyZoomAll();
+        RebuildBookmarksBar();
+        RefreshDevToolsSettingsView();
+        SyncToolbarFromActiveTab();
+    }
+
     private async Task SignInWithGoogleAndSyncAsync(BrowserTabSession? toastTab = null)
     {
         if (IsIncognitoWindow)
@@ -2562,6 +2618,7 @@ public sealed class MainBrowserForm : Form
             return;
         }
         _authSession = session;
+        ReloadActiveProfileState();
         _syncStatusText = $"Signed in as {session.Email}";
         SyncToolbarFromActiveTab();
         await PushStateToOpenInternalTabsAsync();
@@ -2574,6 +2631,7 @@ public sealed class MainBrowserForm : Form
         _authSession = null;
         _isCloudSyncing = false;
         _lastSyncLabel = "Not synced";
+        ReloadActiveProfileState();
         _syncStatusText = "Signed out — local mode active";
         SyncToolbarFromActiveTab();
         await PushStateToOpenInternalTabsAsync();
@@ -2624,6 +2682,46 @@ public sealed class MainBrowserForm : Form
         }
     }
 
+    private void ShowShieldStatisticsModal()
+    {
+        string rawUrl = _activeTab?.CurrentUrl ?? "";
+        string activeHost = rawUrl.StartsWith("velto://", StringComparison.OrdinalIgnoreCase)
+            ? ""
+            : PasswordVaultManager.NormalizeDomain(rawUrl);
+        int tabBlocked = _activeTab?.TrackersBlocked ?? 0;
+
+        using var dlg = new ShieldStatisticsModalDialog(
+            _palette,
+            _shieldStats,
+            _settings,
+            tabBlocked,
+            activeHost,
+            onTogglesChanged: (adEnabled, ytEnabled, httpsOnly) =>
+            {
+                _settings.AdBlockerEnabled = adEnabled;
+                _settings.YouTubeAdBlockEnabled = ytEnabled;
+                _settings.HttpsOnlyEnabled = httpsOnly;
+                SyncExtensionShieldFlag("ext_adblock", adEnabled);
+                SyncExtensionShieldFlag("ext_youtube_total_adblock", ytEnabled);
+                VeltoStorage.SaveSettings(_settings);
+                _cloudSync.QueueSettingsSync(_authSession, _settings, _shieldStats.TotalBlocked);
+                RefreshDevToolsSettingsView();
+                SyncToolbarFromActiveTab();
+                _ = PushStateToOpenInternalTabsAsync();
+            },
+            onResetStats: () =>
+            {
+                _shieldStats.Reset();
+                VeltoStorage.SaveShieldStats(_shieldStats);
+                _cloudSync.PushShieldStatsImmediate(_authSession, _settings, _shieldStats);
+                SyncToolbarFromActiveTab();
+                _ = PushStateToOpenInternalTabsAsync();
+            },
+            onOpenFullPage: () => { _ = OpenOrFocusInternalTabAsync("velto://shield"); }
+        );
+        dlg.ShowDialog(this);
+    }
+
     private void ShowAccountMenu()
     {
         var menu = new ContextMenuStrip
@@ -2637,14 +2735,16 @@ public sealed class MainBrowserForm : Form
             string label = string.IsNullOrWhiteSpace(_authSession.DisplayName) ? _authSession.Email : $"{_authSession.DisplayName} ({_authSession.Email})";
             menu.Items.Add(VeltoMenuFactory.Item(label, VeltoIconKind.UserAccount, _palette, async (_, _) => await OpenOrFocusInternalTabAsync("velto://settings")));
             menu.Items.Add(VeltoMenuFactory.Item($"Sync Now · {_lastSyncLabel}", VeltoIconKind.CloudSync, _palette, async (_, _) => await RunCloudSyncAsync(showToastTab: _activeTab)));
-            menu.Items.Add(VeltoMenuFactory.Item("Velto Shield Breakdown", VeltoIconKind.Shield, _palette, async (_, _) => await OpenOrFocusInternalTabAsync("velto://shield")));
+            menu.Items.Add(VeltoMenuFactory.Item("Velto Shield Statistics", VeltoIconKind.Shield, _palette, (_, _) => ShowShieldStatisticsModal()));
+            menu.Items.Add(VeltoMenuFactory.Item("Velto Shield Full Page", VeltoIconKind.Shield, _palette, async (_, _) => await OpenOrFocusInternalTabAsync("velto://shield")));
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(VeltoMenuFactory.Item("Sign Out", VeltoIconKind.Close, _palette, async (_, _) => await SignOutGoogleAsync(_activeTab)));
         }
         else
         {
             menu.Items.Add(VeltoMenuFactory.Item("Sign in with Google", VeltoIconKind.UserAccount, _palette, async (_, _) => await SignInWithGoogleAndSyncAsync(_activeTab)));
-            menu.Items.Add(VeltoMenuFactory.Item("Velto Shield Breakdown", VeltoIconKind.Shield, _palette, async (_, _) => await OpenOrFocusInternalTabAsync("velto://shield")));
+            menu.Items.Add(VeltoMenuFactory.Item("Velto Shield Statistics", VeltoIconKind.Shield, _palette, (_, _) => ShowShieldStatisticsModal()));
+            menu.Items.Add(VeltoMenuFactory.Item("Velto Shield Full Page", VeltoIconKind.Shield, _palette, async (_, _) => await OpenOrFocusInternalTabAsync("velto://shield")));
             menu.Items.Add(VeltoMenuFactory.Item("Sync Settings", VeltoIconKind.Settings, _palette, async (_, _) => await OpenOrFocusInternalTabAsync("velto://settings")));
         }
         menu.Show(_accountBtn, new Point(_accountBtn.Width - 230, _accountBtn.Height + 4));

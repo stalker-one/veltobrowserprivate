@@ -11,15 +11,51 @@ namespace VeltoBrowser.Windows;
 
 public static class PasswordVaultManager
 {
-    private static string VaultPath => Path.Combine(VeltoStorage.AppDataDirectory, "vault.dat");
-    private static string LockPath => Path.Combine(VeltoStorage.AppDataDirectory, "vault_lock.dat");
-    private static string MetaPath => Path.Combine(VeltoStorage.AppDataDirectory, "vault_meta.json");
+    private static string ProfileVaultDirectory()
+    {
+        string dir = VeltoStorage.ProfileDataDirectory;
+        if (VeltoStorage.ActiveProfileKey == "local_device")
+        {
+            MigrateLegacyVaultFilesToLocalProfile(dir);
+        }
+        return dir;
+    }
+
+    private static void MigrateLegacyVaultFilesToLocalProfile(string localProfileDir)
+    {
+        string[] files = { "vault.dat", "vault_lock.dat", "vault_meta.json" };
+        foreach (string name in files)
+        {
+            try
+            {
+                string src = Path.Combine(VeltoStorage.AppDataDirectory, name);
+                string dst = Path.Combine(localProfileDir, name);
+                if (File.Exists(src) && !File.Exists(dst))
+                {
+                    File.Move(src, dst);
+                }
+            }
+            catch
+            {
+                // Best-effort local migration
+            }
+        }
+    }
+
+    private static string VaultPath => Path.Combine(ProfileVaultDirectory(), "vault.dat");
+    private static string LockPath => Path.Combine(ProfileVaultDirectory(), "vault_lock.dat");
+    private static string MetaPath => Path.Combine(ProfileVaultDirectory(), "vault_meta.json");
 
     private static readonly byte[] V2Magic = Encoding.ASCII.GetBytes("VLT2");
     private static readonly byte[] VaultKeyPurpose = Encoding.UTF8.GetBytes("VeltoVaultKeyV2");
     private static readonly byte[] LockPurpose = Encoding.UTF8.GetBytes("VeltoVaultPinV1");
 
     private static bool _pinVerifiedThisSession;
+
+    public static void ResetSessionState()
+    {
+        _pinVerifiedThisSession = false;
+    }
 
     private sealed class VaultMeta
     {
@@ -87,8 +123,178 @@ public static class PasswordVaultManager
         ref bool save,
         int flags);
 
-    public static bool VerifySystemLock(IntPtr ownerHwnd, string caption = "Velto-Browser Password Vault", string message = "Verify with Windows Hello, PIN, or account password to access saved passwords.")
+    [DllImport("combase.dll", PreserveSig = true)]
+    private static extern int WindowsCreateString(
+        [MarshalAs(UnmanagedType.LPWStr)] string sourceString,
+        int length,
+        out IntPtr hstring);
+
+    [DllImport("combase.dll", PreserveSig = true)]
+    private static extern int WindowsDeleteString(IntPtr hstring);
+
+    [DllImport("combase.dll", PreserveSig = true)]
+    private static extern int RoGetActivationFactory(
+        IntPtr activatableClassId,
+        [In] ref Guid iid,
+        [MarshalAs(UnmanagedType.IUnknown)] out object factory);
+
+    [ComImport]
+    [Guid("39E050C3-4E74-441A-8DC0-B81104DF949C")]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IUserConsentVerifierInterop
     {
+        // IInspectable slots
+        int GetIids(out uint iidCount, out IntPtr iids);
+        int GetRuntimeClassName(out IntPtr className);
+        int GetTrustLevel(out int trustLevel);
+
+        [PreserveSig]
+        int RequestVerificationForWindowAsync(
+            IntPtr appWindow,
+            IntPtr message,
+            [In] ref Guid riid,
+            out IntPtr asyncOperation);
+    }
+
+    [ComImport]
+    [Guid("00000036-0000-0000-C000-000000000046")]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IAsyncInfoWinRt
+    {
+        int GetIids(out uint iidCount, out IntPtr iids);
+        int GetRuntimeClassName(out IntPtr className);
+        int GetTrustLevel(out int trustLevel);
+        int get_Id(out uint id);
+        int get_Status(out int status);
+        int get_ErrorCode(out int errorCode);
+        int Cancel();
+        int Close();
+    }
+
+    [ComImport]
+    [Guid("d391ed2c-8c48-5889-a568-417cb13618d1")]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IAsyncOperationUserConsentVerificationResult
+    {
+        int GetIids(out uint iidCount, out IntPtr iids);
+        int GetRuntimeClassName(out IntPtr className);
+        int GetTrustLevel(out int trustLevel);
+        int put_Completed(IntPtr handler);
+        int get_Completed(out IntPtr handler);
+        int GetResults(out int result);
+    }
+
+    private static (bool Handled, bool Verified, string Detail) TryVerifyWithWindowsHello(IntPtr ownerHwnd, string message)
+    {
+        IntPtr hClass = IntPtr.Zero;
+        IntPtr hMessage = IntPtr.Zero;
+        IntPtr asyncOpPtr = IntPtr.Zero;
+        object? factoryObj = null;
+        object? asyncObj = null;
+
+        try
+        {
+            const string className = "Windows.Security.Credentials.UI.UserConsentVerifier";
+            if (WindowsCreateString(className, className.Length, out hClass) != 0 || hClass == IntPtr.Zero)
+            {
+                return (false, false, "");
+            }
+
+            Guid interopIid = new("39E050C3-4E74-441A-8DC0-B81104DF949C");
+            if (RoGetActivationFactory(hClass, ref interopIid, out factoryObj) != 0 ||
+                factoryObj is not IUserConsentVerifierInterop interop)
+            {
+                return (false, false, "");
+            }
+
+            string msg = string.IsNullOrWhiteSpace(message)
+                ? "Verify your identity to unlock the Velto Password Vault"
+                : message;
+            if (WindowsCreateString(msg, msg.Length, out hMessage) != 0)
+            {
+                return (false, false, "");
+            }
+
+            Guid opIid = new("d391ed2c-8c48-5889-a568-417cb13618d1");
+            int hr = interop.RequestVerificationForWindowAsync(ownerHwnd, hMessage, ref opIid, out asyncOpPtr);
+            if (hr != 0 || asyncOpPtr == IntPtr.Zero)
+            {
+                return (false, false, "");
+            }
+
+            asyncObj = Marshal.GetObjectForIUnknown(asyncOpPtr);
+            if (asyncObj is not IAsyncInfoWinRt asyncInfo ||
+                asyncObj is not IAsyncOperationUserConsentVerificationResult typedOp)
+            {
+                return (false, false, "");
+            }
+
+            var deadline = Environment.TickCount64 + 60_000;
+            while (Environment.TickCount64 < deadline)
+            {
+                if (asyncInfo.get_Status(out int status) != 0) break;
+                if (status != 0) break; // 0 = Started
+                System.Windows.Forms.Application.DoEvents();
+                System.Threading.Thread.Sleep(25);
+            }
+
+            asyncInfo.get_Status(out int finalStatus);
+            if (finalStatus == 2)
+            {
+                return (true, false, "Windows Hello verification cancelled");
+            }
+            if (finalStatus != 1)
+            {
+                return (false, false, "");
+            }
+
+            if (typedOp.GetResults(out int result) != 0)
+            {
+                return (false, false, "");
+            }
+
+            return result switch
+            {
+                0 => (true, true, "Verified with Windows Hello"),
+                6 => (true, false, "Windows Hello verification cancelled"),
+                1 or 2 or 3 => (false, false, "Windows Hello unavailable — trying Windows credential prompt"),
+                4 => (true, false, "Windows Hello biometric device is busy"),
+                5 => (true, false, "Windows Hello verification retries exhausted"),
+                _ => (false, false, "")
+            };
+        }
+        catch
+        {
+            return (false, false, "");
+        }
+        finally
+        {
+            if (asyncOpPtr != IntPtr.Zero) Marshal.Release(asyncOpPtr);
+            if (asyncObj != null && Marshal.IsComObject(asyncObj)) Marshal.ReleaseComObject(asyncObj);
+            if (factoryObj != null && Marshal.IsComObject(factoryObj)) Marshal.ReleaseComObject(factoryObj);
+            if (hMessage != IntPtr.Zero) WindowsDeleteString(hMessage);
+            if (hClass != IntPtr.Zero) WindowsDeleteString(hClass);
+        }
+    }
+
+    public static (bool Verified, string StatusMessage) VerifySystemLockDetailed(
+        IntPtr ownerHwnd,
+        string caption = "Velto-Browser Password Vault",
+        string message = "Verify with Windows Hello, fingerprint, PIN, or Windows password to access saved passwords.")
+    {
+        if (ownerHwnd != IntPtr.Zero)
+        {
+            var hello = TryVerifyWithWindowsHello(ownerHwnd, message);
+            if (hello.Handled)
+            {
+                if (hello.Verified)
+                {
+                    _pinVerifiedThisSession = true;
+                }
+                return (hello.Verified, hello.Detail);
+            }
+        }
+
         try
         {
             var info = new CREDUI_INFO
@@ -99,46 +305,72 @@ public static class PasswordVaultManager
                 pszMessageText = message,
                 hbmBanner = IntPtr.Zero
             };
-            uint authPkg = 0;
-            bool save = false;
             const int CREDUIWIN_GENERIC = 0x1;
             const int CREDUIWIN_ENUMERATE_CURRENT_USER = 0x200;
-            int res = CredUIPromptForWindowsCredentialsW(
-                ref info,
-                0,
-                ref authPkg,
-                IntPtr.Zero,
-                0,
-                out IntPtr outBuf,
-                out uint _,
-                ref save,
-                CREDUIWIN_GENERIC | CREDUIWIN_ENUMERATE_CURRENT_USER);
-            if (outBuf != IntPtr.Zero)
+            const int ERROR_CANCELLED = 1223;
+
+            int PromptWithFlags(int flags)
             {
-                Marshal.FreeCoTaskMem(outBuf);
+                uint authPkg = 0;
+                bool save = false;
+                int r = CredUIPromptForWindowsCredentialsW(
+                    ref info,
+                    0,
+                    ref authPkg,
+                    IntPtr.Zero,
+                    0,
+                    out IntPtr outBuf,
+                    out uint _,
+                    ref save,
+                    flags);
+                if (outBuf != IntPtr.Zero)
+                {
+                    Marshal.FreeCoTaskMem(outBuf);
+                }
+                return r;
             }
+
+            int res = PromptWithFlags(CREDUIWIN_ENUMERATE_CURRENT_USER);
+            if (res != 0 && res != ERROR_CANCELLED)
+            {
+                res = PromptWithFlags(CREDUIWIN_GENERIC | CREDUIWIN_ENUMERATE_CURRENT_USER);
+            }
+
             if (res == 0)
             {
                 _pinVerifiedThisSession = true;
-                return true;
+                return (true, "Verified with Windows Security");
             }
-            return false;
+            if (res == ERROR_CANCELLED)
+            {
+                return (false, "Windows Lock verification cancelled");
+            }
+            return (false, $"Windows Lock unavailable (code {res})");
         }
-        catch
+        catch (Exception ex)
         {
-            return false;
+            return (false, $"Windows Lock error: {ex.Message}");
         }
     }
 
-    public static bool UnlockWithSystemLock(IntPtr ownerHwnd)
+    public static bool VerifySystemLock(
+        IntPtr ownerHwnd,
+        string caption = "Velto-Browser Password Vault",
+        string message = "Verify with Windows Hello, fingerprint, PIN, or Windows password to access saved passwords.")
+        => VerifySystemLockDetailed(ownerHwnd, caption, message).Verified;
+
+    public static (bool Verified, string StatusMessage) UnlockWithSystemLockDetailed(IntPtr ownerHwnd)
     {
         if (!UseSystemLock && !HasMasterPin)
         {
             _pinVerifiedThisSession = true;
-            return true;
+            return (true, "Vault unlocked");
         }
-        return VerifySystemLock(ownerHwnd);
+        return VerifySystemLockDetailed(ownerHwnd);
     }
+
+    public static bool UnlockWithSystemLock(IntPtr ownerHwnd) =>
+        UnlockWithSystemLockDetailed(ownerHwnd).Verified;
 
     public static bool SetMasterPin(string pin)
     {

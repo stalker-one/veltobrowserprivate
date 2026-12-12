@@ -412,4 +412,90 @@ class ExampleRobolectricTest {
       com.example.model.ThemeStyle.GLASS_GRADIENT.label
     )
   }
+
+  @Test
+  fun `app check error detector identifies invalid token and 403 errors cleanly`() {
+    assertTrue(com.example.firebase.isAppCheckErrorMessage("Firebase App Check token is invalid."))
+    assertTrue(com.example.firebase.isAppCheckErrorMessage("Unexpected HTTP 403 from Vertex AI"))
+    assertFalse(com.example.firebase.isAppCheckErrorMessage("Unable to resolve host"))
+    assertFalse(com.example.firebase.isAppCheckErrorMessage(null))
+  }
+
+  @Test
+  fun `multi account switching isolates passwords vault pin lock and shield counts per uid`() {
+    val app = ApplicationProvider.getApplicationContext<Application>()
+    val vm = com.example.viewmodel.BrowserViewModel(app)
+
+    // Account Alpha saves a password and enables a Master PIN
+    vm.attachCloudSession(
+      firestore = null,
+      userId = "uid_alpha_iso",
+      displayName = "Alpha User",
+      email = "alpha@example.com",
+      isSignedIn = true
+    )
+    vm.addOrUpdatePassword(
+      id = null,
+      siteName = "AlphaPortal",
+      siteUrl = "https://alpha.example.com",
+      username = "alpha@example.com",
+      password = "Alpha#Password99",
+      notes = "alpha"
+    )
+    assertTrue(vm.setVaultPin("112233"))
+    assertEquals(1, vm.uiState.value.savedPasswords.size)
+
+    // Switch to Account Beta: must NOT inherit Alpha's passwords or PIN lock
+    vm.attachCloudSession(
+      firestore = null,
+      userId = "uid_beta_iso",
+      displayName = "Beta User",
+      email = "beta@example.com",
+      isSignedIn = true
+    )
+    assertEquals("uid_beta_iso", vm.uiState.value.userId)
+    assertFalse(vm.uiState.value.isVaultPinEnabled)
+    assertTrue(vm.uiState.value.isVaultUnlocked)
+    assertEquals(0, vm.uiState.value.savedPasswords.size)
+    assertEquals(0, vm.uiState.value.vaultEntryCount)
+
+    vm.addOrUpdatePassword(
+      id = null,
+      siteName = "BetaPortal",
+      siteUrl = "https://beta.example.com",
+      username = "beta@example.com",
+      password = "Beta#Password77",
+      notes = "beta"
+    )
+    assertEquals(1, vm.uiState.value.savedPasswords.size)
+    assertEquals("beta@example.com", vm.uiState.value.savedPasswords.first().username)
+
+    // Switch to Local Device: must NOT inherit Alpha or Beta credentials
+    vm.attachCloudSession(
+      firestore = null,
+      userId = "local_device",
+      displayName = "Velto User",
+      email = "Local Mode (Sign in to sync)",
+      isSignedIn = false
+    )
+    assertEquals(0, vm.uiState.value.savedPasswords.size)
+    assertFalse(vm.uiState.value.isVaultPinEnabled)
+
+    // Switch back to Account Alpha: vault starts locked, unlock reveals only Alpha's password
+    vm.attachCloudSession(
+      firestore = null,
+      userId = "uid_alpha_iso",
+      displayName = "Alpha User",
+      email = "alpha@example.com",
+      isSignedIn = true
+    )
+    assertTrue(vm.uiState.value.isVaultPinEnabled)
+    assertFalse(vm.uiState.value.isVaultUnlocked)
+    assertEquals(0, vm.uiState.value.savedPasswords.size)
+
+    assertTrue(vm.unlockVault("112233"))
+    assertTrue(vm.uiState.value.isVaultUnlocked)
+    assertEquals(1, vm.uiState.value.savedPasswords.size)
+    assertEquals("alpha@example.com", vm.uiState.value.savedPasswords.first().username)
+  }
 }

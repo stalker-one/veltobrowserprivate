@@ -832,7 +832,10 @@ private fun AuthenticatedVeltoBrowser(
                 currentUrl = activeTab.url,
                 onDismiss = viewModel::dismissAiSheet,
                 onAskPrompt = viewModel::askVeltoAi,
-                onSummarizePage = onSummarizeActivePage
+                onSummarizePage = onSummarizeActivePage,
+                onAnalyzePageLocally = {
+                    viewModel.analyzePageLocally(activeTab.id, activeTab.title, activeTab.url)
+                }
             )
         }
 

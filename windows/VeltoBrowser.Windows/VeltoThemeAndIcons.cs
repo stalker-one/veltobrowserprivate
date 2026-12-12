@@ -477,14 +477,16 @@ public static class VeltoVectorIcons
 
             case VeltoIconKind.Reload:
             {
-                var arc = new RectangleF(b.X + w * 0.18f, b.Y + h * 0.18f, w * 0.64f, h * 0.64f);
-                g.DrawArc(pen, arc, -45, 290);
-                g.DrawLines(pen, new[]
+                var arc = new RectangleF(b.X + w * 0.17f, b.Y + h * 0.17f, w * 0.66f, h * 0.66f);
+                g.DrawArc(pen, arc, -35f, 305f);
+                var arrowPts = new[]
                 {
-                    new PointF(b.X + w * 0.66f, b.Y + h * 0.18f),
-                    new PointF(b.X + w * 0.80f, b.Y + h * 0.30f),
-                    new PointF(b.X + w * 0.64f, b.Y + h * 0.38f)
-                });
+                    new PointF(b.X + w * 0.88f, b.Y + h * 0.36f),
+                    new PointF(b.X + w * 0.64f, b.Y + h * 0.33f),
+                    new PointF(b.X + w * 0.79f, b.Y + h * 0.15f)
+                };
+                g.FillPolygon(brush, arrowPts);
+                g.DrawPolygon(pen, arrowPts);
                 break;
             }
 

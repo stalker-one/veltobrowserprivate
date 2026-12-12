@@ -31,6 +31,26 @@ public sealed class BrowserSettingsData
     public int ZoomPercent { get; set; } = 100;
     public SearchEngineKind SearchEngine { get; set; } = SearchEngineKind.Google;
     public string CustomProxyAddress { get; set; } = "";
+
+    public void CopyFrom(BrowserSettingsData src)
+    {
+        if (src == null) return;
+        DarkMode = src.DarkMode;
+        ThemeId = src.ThemeId;
+        UiLayoutId = src.UiLayoutId;
+        CustomWallpaperFile = src.CustomWallpaperFile;
+        WallpaperBlurPx = src.WallpaperBlurPx;
+        WallpaperDimPercent = src.WallpaperDimPercent;
+        AccentPreset = src.AccentPreset;
+        SidebarExpanded = src.SidebarExpanded;
+        ShowBookmarksBar = src.ShowBookmarksBar;
+        AdBlockerEnabled = src.AdBlockerEnabled;
+        YouTubeAdBlockEnabled = src.YouTubeAdBlockEnabled;
+        HttpsOnlyEnabled = src.HttpsOnlyEnabled;
+        ZoomPercent = src.ZoomPercent;
+        SearchEngine = src.SearchEngine;
+        CustomProxyAddress = src.CustomProxyAddress;
+    }
 }
 
 public sealed class BookmarkEntry
@@ -243,6 +263,20 @@ public sealed class ShieldStatsData
         }
     }
 
+    public void CopyFrom(ShieldStatsData src)
+    {
+        if (src == null) return;
+        var snap = src.CreateSnapshot();
+        lock (_gate)
+        {
+            AdsBlocked = snap.AdsBlocked;
+            YouTubeAdsBlocked = snap.YouTubeAdsBlocked;
+            TrackersBlocked = snap.TrackersBlocked;
+            SavedBytes = snap.SavedBytes;
+            TopDomains = snap.TopDomains;
+        }
+    }
+
     public static string FormatBytes(long bytes)
     {
         if (bytes < 1024) return $"{bytes} B";
@@ -266,6 +300,42 @@ public sealed class CloudAccountState
 public static class VeltoStorage
 {
     private static readonly JsonSerializerOptions JsonOpts = new() { WriteIndented = true };
+    private static readonly object ProfileGate = new();
+    private static string _activeProfileKey = "local_device";
+
+    public static string ActiveProfileKey
+    {
+        get { lock (ProfileGate) return _activeProfileKey; }
+    }
+
+    public static string SanitizeProfileKey(string? uid)
+    {
+        if (string.IsNullOrWhiteSpace(uid)) return "local_device";
+        var sb = new System.Text.StringBuilder();
+        foreach (char c in uid.Trim())
+        {
+            if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c is '_' or '-')
+            {
+                sb.Append(c);
+            }
+            else
+            {
+                sb.Append('_');
+            }
+            if (sb.Length >= 96) break;
+        }
+        string clean = sb.ToString();
+        return string.IsNullOrEmpty(clean) ? "local_device" : clean;
+    }
+
+    public static void SetActiveProfile(string? uid)
+    {
+        lock (ProfileGate)
+        {
+            _activeProfileKey = SanitizeProfileKey(uid);
+        }
+        _ = ProfileDataDirectory;
+    }
 
     public static string AppDataDirectory
     {
@@ -277,6 +347,54 @@ public static class VeltoStorage
             );
             Directory.CreateDirectory(dir);
             return dir;
+        }
+    }
+
+    public static string ProfileDataDirectory
+    {
+        get
+        {
+            string key;
+            lock (ProfileGate)
+            {
+                key = _activeProfileKey;
+            }
+            string dir = Path.Combine(AppDataDirectory, "Profiles", key);
+            Directory.CreateDirectory(dir);
+            if (key == "local_device")
+            {
+                MigrateLegacyRootFilesToLocalProfile(dir);
+            }
+            return dir;
+        }
+    }
+
+    private static void MigrateLegacyRootFilesToLocalProfile(string localProfileDir)
+    {
+        string[] files =
+        {
+            "settings.json",
+            "shield_stats.json",
+            "bookmarks.json",
+            "history.json",
+            "downloads.json",
+            "extensions.json"
+        };
+        foreach (string name in files)
+        {
+            try
+            {
+                string src = Path.Combine(AppDataDirectory, name);
+                string dst = Path.Combine(localProfileDir, name);
+                if (File.Exists(src) && !File.Exists(dst))
+                {
+                    File.Move(src, dst);
+                }
+            }
+            catch
+            {
+                // Best-effort migration
+            }
         }
     }
 
@@ -378,11 +496,12 @@ public static class VeltoStorage
     public static void SaveHistoryBackground(List<HistoryEntry> history)
     {
         var snapshot = history.Take(300).ToList();
+        string targetDir = ProfileDataDirectory;
         System.Threading.Tasks.Task.Run(() =>
         {
             lock (HistoryWriteLock)
             {
-                WriteJson("history.json", snapshot);
+                WriteJsonToDirectory(targetDir, "history.json", snapshot);
             }
         });
     }
@@ -521,7 +640,7 @@ public static class VeltoStorage
     {
         try
         {
-            string path = Path.Combine(AppDataDirectory, fileName);
+            string path = Path.Combine(ProfileDataDirectory, fileName);
             if (!File.Exists(path)) return default;
             string json = File.ReadAllText(path);
             return JsonSerializer.Deserialize<T>(json, JsonOpts);
@@ -532,11 +651,15 @@ public static class VeltoStorage
         }
     }
 
-    private static void WriteJson<T>(string fileName, T value)
+    private static void WriteJson<T>(string fileName, T value) =>
+        WriteJsonToDirectory(ProfileDataDirectory, fileName, value);
+
+    private static void WriteJsonToDirectory<T>(string directory, string fileName, T value)
     {
         try
         {
-            string path = Path.Combine(AppDataDirectory, fileName);
+            Directory.CreateDirectory(directory);
+            string path = Path.Combine(directory, fileName);
             string json = JsonSerializer.Serialize(value, JsonOpts);
             File.WriteAllText(path, json);
         }

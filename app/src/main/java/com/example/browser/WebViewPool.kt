@@ -43,6 +43,16 @@ data class WebExtensionFlags(
     val customExtensions: List<ExtensionItem> = emptyList()
 )
 
+data class PageSnapshot(
+    val title: String,
+    val url: String,
+    val description: String,
+    val wordCount: Int,
+    val linkCount: Int,
+    val headings: List<String>,
+    val excerpt: String
+)
+
 object WebViewPool {
 
     private data class AppliedConfig(
@@ -961,6 +971,71 @@ object WebViewPool {
 
     fun clearFindMatches(tabId: String) {
         pool[tabId]?.clearMatches()
+    }
+
+    fun extractPageSnapshot(tabId: String, onResult: (PageSnapshot?) -> Unit) {
+        val wv = pool[tabId]
+        if (wv == null) {
+            onResult(null)
+            return
+        }
+        val script = """
+            (function() {
+                try {
+                    var title = (document.title || '').trim();
+                    var url = location.href || '';
+                    var metaDesc = '';
+                    var descEl = document.querySelector('meta[name="description"], meta[property="og:description"]');
+                    if (descEl) metaDesc = (descEl.getAttribute('content') || '').trim();
+                    var headings = [];
+                    var hNodes = document.querySelectorAll('h1, h2');
+                    for (var i = 0; i < hNodes.length && headings.length < 5; i++) {
+                        var ht = (hNodes[i].innerText || hNodes[i].textContent || '').replace(/\s+/g, ' ').trim();
+                        if (ht && headings.indexOf(ht) === -1) headings.push(ht.slice(0, 110));
+                    }
+                    var bodyText = (document.body ? (document.body.innerText || '') : '').replace(/\s+/g, ' ').trim();
+                    var words = bodyText ? bodyText.split(' ').filter(function(w) { return w.length > 0; }).length : 0;
+                    var links = document.querySelectorAll('a[href]').length;
+                    var excerpt = bodyText.slice(0, 480);
+                    return JSON.stringify({
+                        title: title,
+                        url: url,
+                        description: metaDesc,
+                        wordCount: words,
+                        linkCount: links,
+                        headings: headings,
+                        excerpt: excerpt
+                    });
+                } catch (e) {
+                    return 'null';
+                }
+            })();
+        """.trimIndent()
+        wv.evaluateJavascript(script) { raw ->
+            val parsed = runCatching {
+                if (raw.isNullOrBlank() || raw == "null") return@runCatching null
+                val unquoted = org.json.JSONTokener(raw).nextValue()
+                val jsonStr = unquoted as? String ?: raw
+                if (jsonStr == "null") return@runCatching null
+                val obj = JSONObject(jsonStr)
+                val hArr = obj.optJSONArray("headings")
+                val hList = if (hArr != null) {
+                    (0 until hArr.length()).mapNotNull { i ->
+                        hArr.optString(i).trim().takeIf { it.isNotEmpty() }
+                    }
+                } else emptyList()
+                PageSnapshot(
+                    title = obj.optString("title"),
+                    url = obj.optString("url"),
+                    description = obj.optString("description"),
+                    wordCount = obj.optInt("wordCount", 0),
+                    linkCount = obj.optInt("linkCount", 0),
+                    headings = hList,
+                    excerpt = obj.optString("excerpt")
+                )
+            }.getOrNull()
+            onResult(parsed)
+        }
     }
 
     fun runFakeFill(tabId: String): Boolean {

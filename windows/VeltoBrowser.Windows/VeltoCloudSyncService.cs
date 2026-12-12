@@ -33,6 +33,19 @@ public sealed class VeltoCloudSyncService
         Http.DefaultRequestHeaders.UserAgent.ParseAdd("VeltoBrowser-Windows/1.1");
     }
 
+    public void ResetSessionCache()
+    {
+        try { _settingsDebounceCts?.Cancel(); } catch { }
+        try { _settingsDebounceCts?.Dispose(); } catch { }
+        _settingsDebounceCts = null;
+
+        try { _shieldDebounceCts?.Cancel(); } catch { }
+        try { _shieldDebounceCts?.Dispose(); } catch { }
+        _shieldDebounceCts = null;
+
+        _knownCreatedAt.Clear();
+    }
+
     // -------------------------------------------------------------------------
     // Cross-platform AES-256-GCM encryption (exact byte parity with Android)
     // -------------------------------------------------------------------------

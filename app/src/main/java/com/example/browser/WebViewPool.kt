@@ -77,8 +77,16 @@ object WebViewPool {
         warmedUp = true
         runCatching {
             val appContext = context.applicationContext
-            if (cachedDefaultUa == null) {
-                cachedDefaultUa = WebSettings.getDefaultUserAgent(appContext)
+            // Remove truncated zero-byte variations seed caches if present; defer Chromium native
+            // WebView initialization to the main thread when a web tab is actually created.
+            val webViewDir = java.io.File(appContext.dataDir, "app_webview")
+            if (webViewDir.isDirectory) {
+                listOf("variations_seed", "variations_seed_new", "variations_stamp").forEach { name ->
+                    val f = java.io.File(webViewDir, name)
+                    if (f.isFile && f.length() == 0L) {
+                        f.delete()
+                    }
+                }
             }
         }
     }

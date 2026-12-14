@@ -2128,7 +2128,7 @@ public sealed class MainBrowserForm : Form
                                     Domain = string.IsNullOrWhiteSpace(h.Domain) ? HistoryEntry.ExtractDomain(url) : h.Domain
                                 };
                                 _history.Add(entry);
-                                _cloudSync.PushHistoryUpsert(_authSession, entry);
+                                _cloudSync.PushHistoryCreate(_authSession, entry);
                                 addedHist++;
                             }
                         }

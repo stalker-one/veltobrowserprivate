@@ -1559,7 +1559,7 @@ public sealed class MainBrowserForm : Form
                 _isVerifyingSystemLock = true;
                 try
                 {
-                    var (ok, statusMsg) = PasswordVaultManager.UnlockWithSystemLockDetailed(Handle);
+                    var (ok, statusMsg) = await PasswordVaultManager.UnlockWithSystemLockDetailedAsync(Handle);
                     if (ok)
                     {
                         _passwords.Clear();
@@ -1579,6 +1579,7 @@ public sealed class MainBrowserForm : Form
                     }
                     else
                     {
+                        await PushStateToOpenInternalTabsAsync();
                         await ShowWebToastAsync(tab, statusMsg);
                     }
                 }
@@ -1616,7 +1617,7 @@ public sealed class MainBrowserForm : Form
                 {
                     if (enabled)
                     {
-                        var (ok, statusMsg) = PasswordVaultManager.VerifySystemLockDetailed(
+                        var (ok, statusMsg) = await PasswordVaultManager.VerifySystemLockDetailedAsync(
                             Handle,
                             "Velto-Browser System Lock",
                             "Verify Windows Hello, fingerprint, PIN, or Windows password to protect your Password Vault.");
@@ -1632,7 +1633,7 @@ public sealed class MainBrowserForm : Form
                     }
                     else
                     {
-                        var (ok, statusMsg) = PasswordVaultManager.VerifySystemLockDetailed(
+                        var (ok, statusMsg) = await PasswordVaultManager.VerifySystemLockDetailedAsync(
                             Handle,
                             "Velto-Browser System Lock",
                             "Verify Windows Hello, fingerprint, PIN, or Windows password to turn off system lock protection.");

@@ -2157,7 +2157,7 @@ public static class InternalPagesRenderer
             Verify with ${state.vaultUseSystemLock ? "Windows Hello / System Lock" : ""}${state.vaultUseSystemLock && state.vaultHasPin ? " or " : ""}${state.vaultHasPin ? "your Master Vault PIN" : ""} to view credentials, export CSV, or use 1-click autofill.
           </p>
           ${state.vaultUseSystemLock ? `
-            <button class="btn-primary" style="width:100%;justify-content:center;padding:11px 18px;margin-bottom:${state.vaultHasPin ? "12px" : "0"}" onclick="if(this.dataset.busy==='1')return;this.dataset.busy='1';setTimeout(()=>{this.dataset.busy='';},1800);send('velto_pw_unlock_system')">
+            <button class="btn-primary" style="width:100%;justify-content:center;padding:11px 18px;margin-bottom:${state.vaultHasPin ? "12px" : "0"}" onclick="if(window.__veltoUnlockPending)return;window.__veltoUnlockPending=true;this.disabled=true;this.style.opacity='0.72';send('velto_pw_unlock_system')">
               ${iconSvg("unlock", 15, "#fff")} Unlock with Windows Hello (Biometric / PIN)
             </button>
           ` : ""}
@@ -3560,6 +3560,7 @@ public static class InternalPagesRenderer
   };
 
   window.veltoUpdateState = (nextState) => {
+    window.__veltoUnlockPending = false;
     state = { ...state, ...nextState };
     render();
     const mr = document.getElementById("modal-root");
@@ -3602,7 +3603,10 @@ public static class InternalPagesRenderer
     }
   };
 
-  window.veltoToast = (msg) => toast(msg);
+  window.veltoToast = (msg) => {
+    window.__veltoUnlockPending = false;
+    toast(msg);
+  };
 
   window.veltoUpdateDownloads = (downloads) => {
     state.downloads = downloads || [];

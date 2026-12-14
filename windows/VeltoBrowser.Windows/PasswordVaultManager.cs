@@ -6,6 +6,7 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Threading.Tasks;
 
 namespace VeltoBrowser.Windows;
 
@@ -225,13 +226,14 @@ public static class PasswordVaultManager
         int GetResults(out int result);
     }
 
-    private static (bool Handled, bool Verified, string Detail) TryVerifyWithWindowsHello(IntPtr ownerHwnd, string message)
+    private static async Task<(bool Handled, bool Verified, string Detail)> TryVerifyWithWindowsHelloAsync(IntPtr ownerHwnd, string message)
     {
         IntPtr hClass = IntPtr.Zero;
         IntPtr hMessage = IntPtr.Zero;
         IntPtr asyncOpPtr = IntPtr.Zero;
         object? factoryObj = null;
         object? asyncObj = null;
+        IAsyncInfoWinRt? asyncInfo = null;
         bool helloPromptAttempted = false;
 
         try
@@ -266,24 +268,30 @@ public static class PasswordVaultManager
 
             helloPromptAttempted = true;
             asyncObj = Marshal.GetObjectForIUnknown(asyncOpPtr);
-            if (asyncObj is not IAsyncInfoWinRt asyncInfo ||
+            asyncInfo = asyncObj as IAsyncInfoWinRt;
+            if (asyncInfo == null ||
                 asyncObj is not IAsyncOperationUserConsentVerificationResult typedOp)
             {
                 return (true, false, "Windows Hello verification interface mismatch");
             }
 
             var deadline = Environment.TickCount64 + 60_000;
+            int lastStatus = 0;
             while (Environment.TickCount64 < deadline)
             {
-                if (asyncInfo.get_Status(out int status) != 0) break;
-                if (status != 0) break; // 0 = Started
-                System.Windows.Forms.Application.DoEvents();
-                System.Threading.Thread.Sleep(25);
+                if (asyncInfo.get_Status(out lastStatus) != 0) break;
+                if (lastStatus != 0) break; // 0 = Started
+                await Task.Delay(30);
             }
 
             if (asyncInfo.get_Status(out int finalStatus) != 0)
             {
                 return (true, false, "Windows Hello status unavailable");
+            }
+            if (finalStatus == 0)
+            {
+                try { asyncInfo.Cancel(); } catch { }
+                return (true, false, "Windows Hello verification timed out");
             }
             if (finalStatus == 2)
             {
@@ -317,7 +325,7 @@ public static class PasswordVaultManager
         }
         finally
         {
-            try { (asyncObj as IAsyncInfoWinRt)?.Close(); } catch { }
+            try { asyncInfo?.Close(); } catch { }
             if (asyncOpPtr != IntPtr.Zero) Marshal.Release(asyncOpPtr);
             if (asyncObj != null && Marshal.IsComObject(asyncObj)) Marshal.ReleaseComObject(asyncObj);
             if (factoryObj != null && Marshal.IsComObject(factoryObj)) Marshal.ReleaseComObject(factoryObj);
@@ -326,7 +334,7 @@ public static class PasswordVaultManager
         }
     }
 
-    public static (bool Verified, string StatusMessage) VerifySystemLockDetailed(
+    public static async Task<(bool Verified, string StatusMessage)> VerifySystemLockDetailedAsync(
         IntPtr ownerHwnd,
         string caption = "Velto-Browser Password Vault",
         string message = "Verify with Windows Hello, fingerprint, PIN, or Windows password to access saved passwords.")
@@ -335,7 +343,7 @@ public static class PasswordVaultManager
         {
             return (false, "Windows verification already in progress");
         }
-        if (Environment.TickCount64 - _lastSysVerifyCompletedTick < 2000)
+        if (Environment.TickCount64 - _lastSysVerifyCompletedTick < 2500)
         {
             bool verifiedRecently = HasVerifiedSystemLockThisSession;
             return (verifiedRecently, verifiedRecently ? "Verified with Windows Hello" : "Verification just completed");
@@ -346,7 +354,7 @@ public static class PasswordVaultManager
         {
             if (ownerHwnd != IntPtr.Zero)
             {
-                var hello = TryVerifyWithWindowsHello(ownerHwnd, message);
+                var hello = await TryVerifyWithWindowsHelloAsync(ownerHwnd, message);
                 if (hello.Handled)
                 {
                     if (hello.Verified)
@@ -424,13 +432,7 @@ public static class PasswordVaultManager
         }
     }
 
-    public static bool VerifySystemLock(
-        IntPtr ownerHwnd,
-        string caption = "Velto-Browser Password Vault",
-        string message = "Verify with Windows Hello, fingerprint, PIN, or Windows password to access saved passwords.")
-        => VerifySystemLockDetailed(ownerHwnd, caption, message).Verified;
-
-    public static (bool Verified, string StatusMessage) UnlockWithSystemLockDetailed(IntPtr ownerHwnd)
+    public static async Task<(bool Verified, string StatusMessage)> UnlockWithSystemLockDetailedAsync(IntPtr ownerHwnd)
     {
         if (IsUnlocked || HasVerifiedSystemLockThisSession)
         {
@@ -444,11 +446,8 @@ public static class PasswordVaultManager
             _unlockedProfileKey = VeltoStorage.ActiveProfileKey;
             return (true, "Vault unlocked");
         }
-        return VerifySystemLockDetailed(ownerHwnd);
+        return await VerifySystemLockDetailedAsync(ownerHwnd);
     }
-
-    public static bool UnlockWithSystemLock(IntPtr ownerHwnd) =>
-        UnlockWithSystemLockDetailed(ownerHwnd).Verified;
 
     public static bool SetMasterPin(string pin)
     {

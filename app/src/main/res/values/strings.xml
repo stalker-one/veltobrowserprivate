@@ -15,4 +15,8 @@
     <string name="qr_scanner_open_url">Open Link</string>
     <string name="qr_scanner_search_web">Search Web</string>
     <string name="qr_scanner_scan_image">Scan Image</string>
+    <string name="backup_section_title">Encrypted JSON Backup</string>
+    <string name="backup_section_subtitle">Export or restore bookmarks, history, and passwords with AES-256-GCM encryption</string>
+    <string name="backup_export_action">Export Backup</string>
+    <string name="backup_restore_action">Restore Backup</string>
 </resources>

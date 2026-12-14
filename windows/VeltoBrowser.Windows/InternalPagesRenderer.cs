@@ -357,13 +357,25 @@ public static class InternalPagesRenderer
   }
   .btn-danger:hover { background: rgba(225,29,72,0.18); border-color: rgba(225,29,72,0.48); }
 
-  /* UNIFIED PERSISTENT SIDEBAR + SHELL (NO WIDTH JUMP ACROSS ROUTES) */
+  /* UNIFIED PERSISTENT FIXED SIDEBAR + SHELL (NO WIDTH JUMP, STAYS PINNED ON SCROLL) */
   .velto-shell {
+    --sb-width: 64px;
     min-height: 100vh;
+    width: 100%;
+    padding-left: var(--sb-width);
     display: flex;
+    transition: padding-left .18s cubic-bezier(.22,1,.36,1);
+  }
+  .velto-shell.sb-expanded {
+    --sb-width: 232px;
   }
   .velto-sidebar {
+    position: fixed;
+    left: 0;
+    top: 0;
+    bottom: 0;
     width: 64px;
+    height: 100vh;
     flex-shrink: 0;
     background: var(--sidebar);
     backdrop-filter: blur(22px);
@@ -372,13 +384,10 @@ public static class InternalPagesRenderer
     flex-direction: column;
     padding: 14px 10px;
     gap: 6px;
-    position: sticky;
-    top: 0;
-    height: 100vh;
     overflow-y: auto;
     overflow-x: hidden;
     transition: width .18s cubic-bezier(.22,1,.36,1);
-    z-index: 20;
+    z-index: 30;
   }
   .velto-sidebar.expanded {
     width: 232px;
@@ -1203,8 +1212,17 @@ public static class InternalPagesRenderer
   .wf-box { flex: 1; height: 14px; border-radius: 4px; background: var(--border-strong); opacity: 0.52; }
 
   /* UI: ARC ZEN FOCUS */
+  body.ui-zen .velto-shell {
+    --sb-width: 76px;
+  }
+  body.ui-zen .velto-shell.sb-expanded {
+    --sb-width: 244px;
+  }
   body.ui-zen .velto-sidebar {
-    margin: 12px 0 12px 12px;
+    left: 12px;
+    top: 12px;
+    bottom: 12px;
+    margin: 0;
     height: calc(100vh - 24px);
     border-radius: 20px;
     border: 1px solid var(--border);
@@ -1354,6 +1372,10 @@ public static class InternalPagesRenderer
     .speed-hero { grid-template-columns: 1fr; }
   }
   @media (max-width: 720px) {
+    .velto-shell { --sb-width: 54px; }
+    .velto-shell.sb-expanded { --sb-width: 204px; }
+    body.ui-zen .velto-shell { --sb-width: 66px; }
+    body.ui-zen .velto-shell.sb-expanded { --sb-width: 216px; }
     .velto-sidebar { width: 54px; padding: 12px 6px; }
     .velto-sidebar.expanded { width: 204px; }
     .start-page { padding: 16px 18px 18px; }
@@ -2167,6 +2189,7 @@ public static class InternalPagesRenderer
           <button class="btn-soft" onclick="window.__openPwGenerator()">Generator</button>
           <button class="btn-soft" onclick="send('velto_pw_import_csv')">Import CSV</button>
           <button class="btn-soft" onclick="send('velto_pw_export_csv')">Export CSV</button>
+          <button class="btn-soft" onclick="window.__openBackupModal('export')">${iconSvg("lock", 14, "var(--accent)")} Encrypted Backup</button>
           ${isProtected ? `<button class="btn-soft" onclick="send('velto_pw_lock')">${iconSvg("lock", 14, "var(--accent)")} Lock Now</button>` : ""}
           ${state.vaultHasPin
             ? `<button class="btn-danger" onclick="window.__openRemovePinModal()">Remove PIN</button>`
@@ -2402,7 +2425,10 @@ public static class InternalPagesRenderer
         <h1 class="page-title">Bookmarks</h1>
         <p class="page-sub">Syncs automatically with your Speed Dial &amp; top Bookmarks Bar.</p>
       </div>
-      <button class="btn-primary" onclick="window.__openAddShortcut()">${iconSvg("plus", 15, "#fff")} Add Bookmark</button>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn-soft" onclick="window.__openBackupModal('export')">${iconSvg("lock", 14, "var(--accent)")} Encrypted Backup</button>
+        <button class="btn-primary" onclick="window.__openAddShortcut()">${iconSvg("plus", 15, "#fff")} Add Bookmark</button>
+      </div>
     </div>
     <div class="toolbar-row">
       <input class="input-field search-flex" placeholder="Search bookmarks..." value="${esc(bmFilter)}" oninput="window.__setBmFilter(this.value)" />
@@ -2507,6 +2533,7 @@ public static class InternalPagesRenderer
             ${iconSvg(acc.isSignedIn ? "cloud" : "hist", 13, "currentColor")}
             ${acc.isSignedIn ? "Cloud Synced · " + esc(acc.email || "") : "Local Only"}
           </span>
+          <button class="btn-soft" onclick="window.__openBackupModal('export')">${iconSvg("lock", 14, "var(--accent)")} Encrypted Backup</button>
           <button class="btn-danger" onclick="window.__openClearHistModal()">${iconSvg("trash", 14, "#fff")} Clear History</button>
         </div>
       </div>
@@ -2998,6 +3025,23 @@ public static class InternalPagesRenderer
 
         <div class="card">
           <div style="display:flex;align-items:center;gap:12px">
+            <div class="quick-icon" style="background:rgba(16,185,129,0.16)">${iconSvg("lock", 20, "var(--emerald)")}</div>
+            <div>
+              <div style="font-weight:800;font-size:16px">Encrypted JSON Backup</div>
+              <div style="font-size:12px;color:var(--muted)">AES-256-GCM + PBKDF2-SHA256 portable archive</div>
+            </div>
+          </div>
+          <div style="font-size:12.5px;color:var(--muted);line-height:1.55">
+            Export or restore your bookmarks, browsing history, and saved passwords as a passphrase-encrypted <strong style="color:var(--text)">.json</strong> file compatible with both Velto-Browser Android and Windows.
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:auto">
+            <button class="btn-primary" onclick="window.__openBackupModal('export')">${iconSvg("lock", 14, "#fff")} Export Encrypted JSON</button>
+            <button class="btn-soft" onclick="window.__openBackupModal('import')">Restore Backup</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div style="display:flex;align-items:center;gap:12px">
             ${veltoBrandSvg(44, true)}
             <div>
               <div style="font-weight:800;font-size:16px">Velto-Browser Desktop v${esc(state.currentVersion)}</div>
@@ -3110,7 +3154,7 @@ public static class InternalPagesRenderer
       else if (state.route === "settings") body = renderSettings();
       mainContent = `<main class="main-pane">${body}</main>`;
     }
-    const html = `<div class="velto-shell">${renderUnifiedSidebar()}${mainContent}</div>`;
+    const html = `<div class="velto-shell ${isSidebarExpanded() ? "sb-expanded" : ""}">${renderUnifiedSidebar()}${mainContent}</div>`;
     document.getElementById("app").innerHTML = html;
     renderUpdateModal();
     if (state.route === "speedtest") {
@@ -3135,6 +3179,8 @@ public static class InternalPagesRenderer
     state.sidebarExpanded = next;
     const sb = document.querySelector(".velto-sidebar");
     if (sb) sb.classList.toggle("expanded", next);
+    const sh = document.querySelector(".velto-shell");
+    if (sh) sh.classList.toggle("sb-expanded", next);
     send("velto_setting_update", { key: "sidebarExpanded", value: next, silent: true });
   };
 
@@ -3232,6 +3278,8 @@ public static class InternalPagesRenderer
     if (key === "sidebarExpanded") {
       const sb = document.querySelector(".velto-sidebar");
       if (sb) sb.classList.toggle("expanded", !!val);
+      const sh = document.querySelector(".velto-shell");
+      if (sh) sh.classList.toggle("sb-expanded", !!val);
     }
     if (key === "searchEngine" && (state.route === "start" || state.route === "incognito")) render();
     if (key === "darkMode" && state.route === "speedtest") drawSpeedGauge(state.speedTest.gaugeMbps || 0, document.body.classList.contains("dark"));
@@ -3419,6 +3467,95 @@ public static class InternalPagesRenderer
         <button class="btn-soft" onclick="document.getElementById('modal-root').classList.remove('open')">Cancel</button>
         <button class="btn-primary" onclick="send('velto_ext_upsert',{id:${JSON.stringify(id)},name:document.getElementById('m-ex-n').value,urlPattern:document.getElementById('m-ex-p').value,description:document.getElementById('m-ex-d').value,customJs:document.getElementById('m-ex-js').value,customCss:document.getElementById('m-ex-css').value}); document.getElementById('modal-root').classList.remove('open'); toast('Extension saved');">Save Extension</button>
       </div>
+    `);
+  };
+
+  window.__openBackupModal = (mode = "export") => {
+    const isExport = mode !== "import";
+    const vaultLocked = !!(state.vaultHasPin || state.vaultUseSystemLock) && !state.vaultUnlocked;
+    const bmCount = (state.bookmarks || []).length;
+    const histCount = (state.history || []).length;
+    const pwCount = (state.passwords || []).length;
+    openModal(`
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px">
+        <div style="display:flex;align-items:center;gap:10px">
+          <div class="quick-icon" style="width:36px;height:36px;border-radius:10px;background:rgba(16,185,129,0.16)">${iconSvg("lock", 18, "var(--emerald)")}</div>
+          <div>
+            <h3 style="margin:0;font-size:17px">Encrypted JSON Backup</h3>
+            <div style="font-size:11.5px;color:var(--muted)">AES-256-GCM · PBKDF2-HMAC-SHA256 (120,000 iterations)</div>
+          </div>
+        </div>
+      </div>
+
+      <div style="display:flex;gap:8px;margin-bottom:14px">
+        <button type="button" class="${isExport ? "btn-primary" : "btn-soft"}" style="flex:1;justify-content:center" onclick="window.__openBackupModal('export')">Export Backup</button>
+        <button type="button" class="${!isExport ? "btn-primary" : "btn-soft"}" style="flex:1;justify-content:center" onclick="window.__openBackupModal('import')">Restore Backup</button>
+      </div>
+
+      ${isExport ? `
+        <div style="display:flex;flex-direction:column;gap:8px;padding:12px;border-radius:12px;background:var(--card-soft);border:1px solid var(--border);margin-bottom:14px">
+          <div style="font-size:12px;font-weight:700;color:var(--muted)">INCLUDE IN ENCRYPTED FILE</div>
+          <label style="display:flex;align-items:center;justify-content:space-between;font-size:13px;cursor:pointer">
+            <span>Bookmarks (${bmCount})</span>
+            <input id="bk-inc-bm" type="checkbox" checked />
+          </label>
+          <label style="display:flex;align-items:center;justify-content:space-between;font-size:13px;cursor:pointer">
+            <span>Browsing History (${histCount})</span>
+            <input id="bk-inc-hist" type="checkbox" checked />
+          </label>
+          <label style="display:flex;align-items:center;justify-content:space-between;font-size:13px;cursor:${vaultLocked ? "not-allowed" : "pointer"};opacity:${vaultLocked ? "0.6" : "1"}">
+            <span>Saved Passwords (${vaultLocked ? "Unlock Vault first" : pwCount})</span>
+            <input id="bk-inc-pw" type="checkbox" ${vaultLocked ? "disabled" : "checked"} />
+          </label>
+        </div>
+        <div class="form-group">
+          <label>Encryption Passphrase (min. 6 characters)</label>
+          <div style="display:flex;gap:6px">
+            <input id="bk-pass-1" type="password" class="input-field" style="flex:1" placeholder="Enter strong backup passphrase" autofocus />
+            <button type="button" class="btn-soft" onclick="const i=document.getElementById('bk-pass-1');i.type=(i.type==='password'?'text':'password');">${iconSvg("eye", 14)}</button>
+          </div>
+        </div>
+        <div class="form-group">
+          <label>Confirm Passphrase</label>
+          <input id="bk-pass-2" type="password" class="input-field" placeholder="Repeat passphrase" />
+        </div>
+        <div style="display:flex;justify-content:flex-end;gap:8px">
+          <button type="button" class="btn-soft" onclick="document.getElementById('modal-root').classList.remove('open')">Cancel</button>
+          <button type="button" class="btn-primary" onclick="
+            const p1=document.getElementById('bk-pass-1').value;
+            const p2=document.getElementById('bk-pass-2').value;
+            const b=document.getElementById('bk-inc-bm').checked;
+            const h=document.getElementById('bk-inc-hist').checked;
+            const pw=document.getElementById('bk-inc-pw').checked;
+            if(!b&&!h&&!pw){toast('Select at least one category');return;}
+            if(p1.length<6){toast('Passphrase must be at least 6 characters');return;}
+            if(p1!==p2){toast('Passphrases do not match');return;}
+            send('velto_backup_export',{passphrase:p1,includeBookmarks:b,includeHistory:h,includePasswords:pw});
+            document.getElementById('modal-root').classList.remove('open');
+          ">Save Encrypted JSON</button>
+        </div>
+      ` : `
+        <p style="margin:0 0 12px;font-size:12.5px;color:var(--muted);line-height:1.5">
+          Select a Velto encrypted backup <strong style="color:var(--text)">.json</strong> file created on Windows or Android and enter the passphrase used to encrypt it.
+          ${vaultLocked ? "<br/><strong style=\"color:var(--amber)\">Note: Password Vault is locked — unlock it first if your backup includes passwords.</strong>" : ""}
+        </p>
+        <div class="form-group">
+          <label>Decryption Passphrase</label>
+          <div style="display:flex;gap:6px">
+            <input id="bk-imp-pass" type="password" class="input-field" style="flex:1" placeholder="Enter backup passphrase" autofocus />
+            <button type="button" class="btn-soft" onclick="const i=document.getElementById('bk-imp-pass');i.type=(i.type==='password'?'text':'password');">${iconSvg("eye", 14)}</button>
+          </div>
+        </div>
+        <div style="display:flex;justify-content:flex-end;gap:8px">
+          <button type="button" class="btn-soft" onclick="document.getElementById('modal-root').classList.remove('open')">Cancel</button>
+          <button type="button" class="btn-primary" onclick="
+            const p=document.getElementById('bk-imp-pass').value;
+            if(!p){toast('Enter decryption passphrase');return;}
+            send('velto_backup_import',{passphrase:p});
+            document.getElementById('modal-root').classList.remove('open');
+          ">Choose JSON &amp; Restore</button>
+        </div>
+      `}
     `);
   };
 

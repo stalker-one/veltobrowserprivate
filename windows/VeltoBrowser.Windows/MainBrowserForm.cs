@@ -1542,15 +1542,20 @@ public sealed class MainBrowserForm : Form
             }
             case "velto_pw_unlock_system":
             {
-                if (_isVerifyingSystemLock) break;
                 if (PasswordVaultManager.IsUnlocked)
                 {
                     _passwords.Clear();
                     _passwords.AddRange(PasswordVaultManager.LoadPasswords());
+                    if (tab.WebView.CoreWebView2 != null)
+                    {
+                        _ = tab.WebView.CoreWebView2.ExecuteScriptAsync(
+                            "var b=document.getElementById('velto-inline-autofill-bar');if(b)b.remove();");
+                    }
                     SyncToolbarFromActiveTab();
                     await PushStateToOpenInternalTabsAsync();
                     break;
                 }
+                if (_isVerifyingSystemLock || PasswordVaultManager.IsVerificationInProgress) break;
                 _isVerifyingSystemLock = true;
                 try
                 {
@@ -1559,6 +1564,11 @@ public sealed class MainBrowserForm : Form
                     {
                         _passwords.Clear();
                         _passwords.AddRange(PasswordVaultManager.LoadPasswords());
+                        if (tab.WebView.CoreWebView2 != null)
+                        {
+                            _ = tab.WebView.CoreWebView2.ExecuteScriptAsync(
+                                "var b=document.getElementById('velto-inline-autofill-bar');if(b)b.remove();");
+                        }
                         SyncToolbarFromActiveTab();
                         await PushStateToOpenInternalTabsAsync();
                         await ShowWebToastAsync(tab, statusMsg);
@@ -1581,9 +1591,24 @@ public sealed class MainBrowserForm : Form
             case "velto_pw_toggle_system_lock":
             {
                 bool enabled = root.TryGetProperty("enabled", out var enEl) && enEl.ValueKind == JsonValueKind.True;
-                if (_isVerifyingSystemLock || PasswordVaultManager.UseSystemLock == enabled)
+                if (_isVerifyingSystemLock || PasswordVaultManager.IsVerificationInProgress || PasswordVaultManager.UseSystemLock == enabled)
                 {
                     await PushStateToOpenInternalTabsAsync();
+                    break;
+                }
+                if (PasswordVaultManager.HasVerifiedSystemLockThisSession)
+                {
+                    PasswordVaultManager.SetUseSystemLock(enabled);
+                    if (!enabled && !PasswordVaultManager.HasMasterPin)
+                    {
+                        _passwords.Clear();
+                        _passwords.AddRange(PasswordVaultManager.LoadPasswords());
+                    }
+                    SyncToolbarFromActiveTab();
+                    await PushStateToOpenInternalTabsAsync();
+                    await ShowWebToastAsync(tab, enabled
+                        ? "Windows Lock protection enabled"
+                        : "Windows Lock protection disabled");
                     break;
                 }
                 _isVerifyingSystemLock = true;
@@ -1978,6 +2003,193 @@ public sealed class MainBrowserForm : Form
                 {
                     File.WriteAllText(sfd.FileName, PasswordVaultManager.ExportChromeCsv(_passwords));
                     await ShowWebToastAsync(tab, "Exported passwords CSV");
+                }
+                break;
+            }
+            case "velto_backup_export":
+            {
+                string passphrase = GetStr(root, "passphrase");
+                bool incBm = !root.TryGetProperty("includeBookmarks", out var bmEl) || bmEl.ValueKind != JsonValueKind.False;
+                bool incHist = !root.TryGetProperty("includeHistory", out var histEl) || histEl.ValueKind != JsonValueKind.False;
+                bool incPw = !root.TryGetProperty("includePasswords", out var pwEl) || pwEl.ValueKind != JsonValueKind.False;
+
+                if (passphrase.Length < 6)
+                {
+                    await ShowWebToastAsync(tab, "Passphrase must be at least 6 characters");
+                    break;
+                }
+                if (incPw && !PasswordVaultManager.IsUnlocked)
+                {
+                    await ShowWebToastAsync(tab, "Unlock Password Vault first to include passwords in backup");
+                    break;
+                }
+                if (!incBm && !incHist && !incPw)
+                {
+                    await ShowWebToastAsync(tab, "Select at least one category to back up");
+                    break;
+                }
+
+                string defaultName = $"velto-backup-{DateTime.Now:yyyy-MM-dd}.json";
+                using var sfd = new SaveFileDialog
+                {
+                    Filter = "Velto Encrypted Backup (*.json)|*.json|All Files (*.*)|*.*",
+                    FileName = defaultName,
+                    Title = "Save Encrypted Velto Backup"
+                };
+                if (sfd.ShowDialog(this) == DialogResult.OK)
+                {
+                    try
+                    {
+                        string encryptedJson = VeltoBackupService.ExportEncryptedJson(
+                            passphrase,
+                            _authSession?.Email ?? "",
+                            _bookmarks,
+                            _history,
+                            _passwords,
+                            includeBookmarks: incBm,
+                            includeHistory: incHist,
+                            includePasswords: incPw);
+                        File.WriteAllText(sfd.FileName, encryptedJson, System.Text.Encoding.UTF8);
+                        int bmCnt = incBm ? _bookmarks.Count : 0;
+                        int hCnt = incHist ? _history.Count : 0;
+                        int pCnt = incPw ? _passwords.Count : 0;
+                        await ShowWebToastAsync(tab, $"Saved AES-256 encrypted backup ({bmCnt} bookmarks, {hCnt} history, {pCnt} passwords)");
+                    }
+                    catch (Exception ex)
+                    {
+                        await ShowWebToastAsync(tab, $"Backup export failed: {ex.Message}");
+                    }
+                }
+                break;
+            }
+            case "velto_backup_import":
+            {
+                string passphrase = GetStr(root, "passphrase");
+                if (string.IsNullOrEmpty(passphrase))
+                {
+                    await ShowWebToastAsync(tab, "Enter your backup passphrase first");
+                    break;
+                }
+                using var ofd = new OpenFileDialog
+                {
+                    Filter = "Velto Encrypted Backup (*.json)|*.json|All Files (*.*)|*.*",
+                    Title = "Restore Encrypted Velto Backup"
+                };
+                if (ofd.ShowDialog(this) == DialogResult.OK)
+                {
+                    try
+                    {
+                        string rawJson = File.ReadAllText(ofd.FileName, System.Text.Encoding.UTF8);
+                        var payload = VeltoBackupService.DecryptEncryptedJson(rawJson, passphrase);
+
+                        int addedBm = 0;
+                        var bmUrls = _bookmarks.Select(b => b.Url.Trim().ToLowerInvariant()).ToHashSet();
+                        foreach (var b in payload.Bookmarks)
+                        {
+                            if (string.IsNullOrWhiteSpace(b.Url)) continue;
+                            string norm = b.Url.Trim();
+                            if (bmUrls.Add(norm.ToLowerInvariant()))
+                            {
+                                var entry = new BookmarkEntry
+                                {
+                                    Id = string.IsNullOrWhiteSpace(b.Id) ? Guid.NewGuid().ToString("N")[..8] : b.Id,
+                                    Title = string.IsNullOrWhiteSpace(b.Title) ? PasswordVaultManager.NormalizeDomain(norm) : b.Title.Trim(),
+                                    Url = norm,
+                                    CreatedAt = string.IsNullOrWhiteSpace(b.CreatedAt) ? DateTime.Now.ToString("MMM d, yyyy") : b.CreatedAt
+                                };
+                                _bookmarks.Add(entry);
+                                _cloudSync.PushBookmarkUpsert(_authSession, entry);
+                                addedBm++;
+                            }
+                        }
+                        if (addedBm > 0)
+                        {
+                            VeltoStorage.SaveBookmarks(_bookmarks);
+                            RebuildBookmarksBar();
+                        }
+
+                        int addedHist = 0;
+                        var histKeys = _history.Select(h => $"{h.Url.Trim().ToLowerInvariant()}|{h.VisitedAtMs}").ToHashSet();
+                        foreach (var h in payload.History)
+                        {
+                            if (string.IsNullOrWhiteSpace(h.Url)) continue;
+                            long ms = h.VisitedAtMs > 0 ? h.VisitedAtMs : DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                            string url = h.Url.Trim();
+                            if (histKeys.Add($"{url.ToLowerInvariant()}|{ms}"))
+                            {
+                                var entry = new HistoryEntry
+                                {
+                                    Id = string.IsNullOrWhiteSpace(h.Id) ? Guid.NewGuid().ToString("N")[..8] : h.Id,
+                                    Title = string.IsNullOrWhiteSpace(h.Title) ? url : h.Title.Trim(),
+                                    Url = url,
+                                    VisitedAt = !string.IsNullOrWhiteSpace(h.VisitedAt) ? h.VisitedAt : (!string.IsNullOrWhiteSpace(h.TimeLabel) ? h.TimeLabel : DateTime.Now.ToString("MMM d, h:mm tt")),
+                                    VisitedAtMs = ms,
+                                    GroupName = HistoryEntry.NormalizeGroupName(h.Group, ms),
+                                    Domain = string.IsNullOrWhiteSpace(h.Domain) ? HistoryEntry.ExtractDomain(url) : h.Domain
+                                };
+                                _history.Add(entry);
+                                _cloudSync.PushHistoryUpsert(_authSession, entry);
+                                addedHist++;
+                            }
+                        }
+                        if (addedHist > 0)
+                        {
+                            _history.Sort((a, b) => b.VisitedAtMs.CompareTo(a.VisitedAtMs));
+                            if (_history.Count > 300) _history.RemoveRange(300, _history.Count - 300);
+                            VeltoStorage.SaveHistory(_history);
+                        }
+
+                        int addedPw = 0;
+                        bool skippedLockedPw = false;
+                        if (payload.Passwords.Count > 0)
+                        {
+                            if (!PasswordVaultManager.IsUnlocked)
+                            {
+                                skippedLockedPw = true;
+                            }
+                            else
+                            {
+                                var pwKeys = _passwords.Select(x => $"{PasswordVaultManager.NormalizeDomain(x.SiteUrl)}|{x.Username.ToLowerInvariant()}").ToHashSet();
+                                foreach (var p in payload.Passwords)
+                                {
+                                    if (string.IsNullOrWhiteSpace(p.Password) && string.IsNullOrWhiteSpace(p.Username)) continue;
+                                    string siteUrl = string.IsNullOrWhiteSpace(p.SiteUrl) ? $"https://{p.SiteName}" : p.SiteUrl.Trim();
+                                    string key = $"{PasswordVaultManager.NormalizeDomain(siteUrl)}|{p.Username.Trim().ToLowerInvariant()}";
+                                    if (pwKeys.Add(key))
+                                    {
+                                        var entry = new SavedPasswordEntry
+                                        {
+                                            Id = string.IsNullOrWhiteSpace(p.Id) ? "pw_" + Guid.NewGuid().ToString("N")[..8] : p.Id,
+                                            SiteName = string.IsNullOrWhiteSpace(p.SiteName) ? PasswordVaultManager.NormalizeDomain(siteUrl) : p.SiteName.Trim(),
+                                            SiteUrl = siteUrl,
+                                            Username = p.Username.Trim(),
+                                            Password = p.Password,
+                                            Notes = p.Notes?.Trim() ?? "",
+                                            UpdatedAt = string.IsNullOrWhiteSpace(p.UpdatedAt) ? DateTime.Now.ToString("MMM d, yyyy") : p.UpdatedAt
+                                        };
+                                        _passwords.Insert(0, entry);
+                                        _cloudSync.PushPasswordUpsert(_authSession, entry);
+                                        addedPw++;
+                                    }
+                                }
+                                if (addedPw > 0)
+                                {
+                                    PasswordVaultManager.SavePasswords(_passwords);
+                                }
+                            }
+                        }
+
+                        SyncToolbarFromActiveTab();
+                        await PushStateToOpenInternalTabsAsync();
+                        string msg = skippedLockedPw
+                            ? $"Restored {addedBm} bookmarks, {addedHist} history (unlock Vault to import {payload.Passwords.Count} passwords)"
+                            : $"Restored {addedBm} bookmarks, {addedHist} history, {addedPw} passwords";
+                        await ShowWebToastAsync(tab, msg);
+                    }
+                    catch (Exception ex)
+                    {
+                        await ShowWebToastAsync(tab, ex.Message);
+                    }
                 }
                 break;
             }
@@ -2596,7 +2808,8 @@ public sealed class MainBrowserForm : Form
     private void ReloadActiveProfileState()
     {
         _cloudSync.ResetSessionCache();
-        PasswordVaultManager.ResetSessionState();
+        string nextProfileKey = VeltoStorage.SanitizeProfileKey(_authSession?.LocalId);
+        PasswordVaultManager.ResetSessionState(nextProfileKey);
         VeltoStorage.SetActiveProfile(_authSession?.LocalId);
 
         _pendingPassword = null;

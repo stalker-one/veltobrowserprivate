@@ -531,4 +531,144 @@ class ExampleRobolectricTest {
     assertFalse(code128.isNavigableUrl)
     assertEquals("Code 128 Barcode", code128.formatLabel)
   }
+
+  @Test
+  fun `encrypted json backup round-trip preserves bookmarks history and passwords and rejects wrong passphrase`() {
+    val bookmarks = listOf(
+      com.example.model.BookmarkItem(
+        id = "bm_1",
+        title = "Android Developers",
+        url = "https://developer.android.com",
+        folder = "Development",
+        createdAt = "Dec 13"
+      )
+    )
+    val history = listOf(
+      com.example.model.HistoryItem(
+        id = "h_1",
+        title = "Kotlin Docs",
+        url = "https://kotlinlang.org/docs/home.html",
+        timeLabel = "10:15 AM",
+        group = com.example.model.HistoryGroup.TODAY,
+        visitedAtMs = 1_765_600_000_000L,
+        domain = "kotlinlang.org"
+      )
+    )
+    val passwords = listOf(
+      com.example.model.SavedPasswordItem(
+        id = "pw_1",
+        siteName = "GitHub",
+        siteUrl = "https://github.com/login",
+        username = "dev@velto.app",
+        password = "Velto#SuperSecret99",
+        notes = "2FA enabled",
+        updatedAtLabel = "Dec 13, 2026"
+      )
+    )
+
+    val encryptedJson = com.example.data.VeltoBackupManager.exportEncryptedBackupJson(
+      passphrase = "VeltoBackup#Pass2026",
+      accountEmail = "dev@velto.app",
+      bookmarks = bookmarks,
+      history = history,
+      passwords = passwords
+    )
+
+    val envelope = org.json.JSONObject(encryptedJson)
+    assertEquals("velto-encrypted-backup", envelope.getString("format"))
+    assertEquals(1, envelope.getInt("version"))
+    assertEquals("PBKDF2WithHmacSHA256", envelope.getString("kdf"))
+    assertEquals(120_000, envelope.getInt("iterations"))
+    assertEquals("AES-256-GCM", envelope.getString("cipher"))
+    assertFalse(encryptedJson.contains("Velto#SuperSecret99"))
+    assertFalse(encryptedJson.contains("developer.android.com"))
+
+    val decrypted = com.example.data.VeltoBackupManager.decryptEncryptedBackupJson(
+      encryptedJson,
+      "VeltoBackup#Pass2026"
+    )
+    assertEquals("dev@velto.app", decrypted.accountEmail)
+    assertEquals(1, decrypted.bookmarks.size)
+    assertEquals("https://developer.android.com", decrypted.bookmarks.first().url)
+    assertEquals(1, decrypted.history.size)
+    assertEquals("kotlinlang.org", decrypted.history.first().domain)
+    assertEquals(1, decrypted.passwords.size)
+    assertEquals("Velto#SuperSecret99", decrypted.passwords.first().password)
+
+    val partialJson = com.example.data.VeltoBackupManager.exportEncryptedBackupJson(
+      passphrase = "VeltoBackup#Pass2026",
+      accountEmail = "dev@velto.app",
+      bookmarks = bookmarks,
+      history = history,
+      passwords = passwords,
+      includeBookmarks = true,
+      includeHistory = false,
+      includePasswords = false
+    )
+    val partialDecrypted = com.example.data.VeltoBackupManager.decryptEncryptedBackupJson(
+      partialJson,
+      "VeltoBackup#Pass2026"
+    )
+    assertEquals(1, partialDecrypted.bookmarks.size)
+    assertEquals(0, partialDecrypted.history.size)
+    assertEquals(0, partialDecrypted.passwords.size)
+
+    var wrongPassFailed = false
+    try {
+      com.example.data.VeltoBackupManager.decryptEncryptedBackupJson(
+        encryptedJson,
+        "WrongPassphrase123"
+      )
+    } catch (_: Exception) {
+      wrongPassFailed = true
+    }
+    assertTrue(wrongPassFailed)
+  }
+
+  @Test
+  fun `viewmodel backup export gates locked passwords while allowing bookmarks and history`() {
+    val app = ApplicationProvider.getApplicationContext<Application>()
+    val vm = com.example.viewmodel.BrowserViewModel(app)
+    vm.attachCloudSession(
+      firestore = null,
+      userId = "uid_backup_test",
+      displayName = "Backup Tester",
+      email = "backup@example.com",
+      isSignedIn = true
+    )
+    vm.addBookmark("Velto Docs", "https://velto.dev/docs", "Bookmarks Bar")
+    vm.addOrUpdatePassword(
+      id = null,
+      siteName = "Velto Cloud",
+      siteUrl = "https://velto.dev",
+      username = "backup@example.com",
+      password = "Cloud#Password42",
+      notes = ""
+    )
+    assertTrue(vm.setVaultPin("2468"))
+    vm.lockVault()
+    assertFalse(vm.uiState.value.isVaultUnlocked)
+
+    val blockedResult = vm.buildEncryptedBackupJson(
+      passphrase = "MyBackupKey!2026",
+      includeBookmarks = true,
+      includeHistory = true,
+      includePasswords = true
+    )
+    assertTrue(blockedResult.isFailure)
+
+    val bmOnlyResult = vm.buildEncryptedBackupJson(
+      passphrase = "MyBackupKey!2026",
+      includeBookmarks = true,
+      includeHistory = true,
+      includePasswords = false
+    )
+    assertTrue(bmOnlyResult.isSuccess)
+    val decrypted = com.example.data.VeltoBackupManager.decryptEncryptedBackupJson(
+      bmOnlyResult.getOrThrow(),
+      "MyBackupKey!2026"
+    )
+    assertTrue(decrypted.bookmarks.any { it.url == "https://velto.dev/docs" })
+    assertEquals(0, decrypted.passwords.size)
+  }
 }

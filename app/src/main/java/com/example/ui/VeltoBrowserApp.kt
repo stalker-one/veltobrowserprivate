@@ -1149,7 +1149,9 @@ private fun VeltoPageViewport(
                     onOpenDeviceDownloads = viewModel::openDeviceDownloadsToInstallApk,
                     onOpenAuth = { navigateUrl("velto://auth", "Account Sign In") },
                     onSignOut = onSignOut,
-                    onOpenShieldDashboard = viewModel::openShieldDashboard
+                    onOpenShieldDashboard = viewModel::openShieldDashboard,
+                    onExportEncryptedBackup = viewModel::exportEncryptedBackupToUri,
+                    onImportEncryptedBackup = viewModel::importEncryptedBackupFromUri
                 )
             }
             is VeltoPage.Auth -> {

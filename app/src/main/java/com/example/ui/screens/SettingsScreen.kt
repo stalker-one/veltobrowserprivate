@@ -24,8 +24,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AccountCircle
@@ -35,16 +37,23 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.FileDownload
+import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -52,10 +61,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -69,9 +80,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
+import com.example.R
 import com.example.model.AppUpdateState
 import com.example.model.FontStyle
 import com.example.model.SearchEngine
@@ -84,6 +99,8 @@ import com.example.ui.theme.ShieldEmerald
 import com.example.ui.theme.WarningAmber
 import com.example.ui.theme.fontFamilyFor
 import com.example.viewmodel.BrowserUiState
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -111,7 +128,9 @@ fun SettingsScreen(
     onOpenDeviceDownloads: () -> Unit,
     onOpenAuth: () -> Unit,
     onSignOut: () -> Unit,
-    onOpenShieldDashboard: () -> Unit = {}
+    onOpenShieldDashboard: () -> Unit = {},
+    onExportEncryptedBackup: (Uri, String, Boolean, Boolean, Boolean) -> Unit = { _, _, _, _, _ -> },
+    onImportEncryptedBackup: (Uri, String) -> Unit = { _, _ -> }
 ) {
     val settings = uiState.settings
     val isCheckingUpdates by remember(uiState.appUpdateState) {
@@ -122,6 +141,39 @@ fun SettingsScreen(
     ) { uri ->
         if (uri != null) {
             onInspectLocalApk(uri)
+        }
+    }
+
+    var backupDialogMode by rememberSaveable { mutableStateOf<String?>(null) } // "export" | "import" | null
+    var pendingExportPassphrase by remember { mutableStateOf("") }
+    var pendingIncludeBm by rememberSaveable { mutableStateOf(true) }
+    var pendingIncludeHist by rememberSaveable { mutableStateOf(true) }
+    var pendingIncludePw by rememberSaveable { mutableStateOf(true) }
+    var pendingImportPassphrase by remember { mutableStateOf("") }
+
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        val pass = pendingExportPassphrase
+        pendingExportPassphrase = ""
+        if (uri != null && pass.length >= 6) {
+            onExportEncryptedBackup(
+                uri,
+                pass,
+                pendingIncludeBm,
+                pendingIncludeHist,
+                pendingIncludePw
+            )
+        }
+    }
+
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        val pass = pendingImportPassphrase
+        pendingImportPassphrase = ""
+        if (uri != null && pass.isNotEmpty()) {
+            onImportEncryptedBackup(uri, pass)
         }
     }
 
@@ -138,7 +190,10 @@ fun SettingsScreen(
             ) {
                 Column(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.padding(14.dp)
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .verticalScroll(rememberScrollState())
+                        .padding(14.dp)
                 ) {
                     Text(
                         text = "Settings",
@@ -421,6 +476,77 @@ fun SettingsScreen(
                                     Spacer(Modifier.width(6.dp))
                                     Text("Open Live Shield Dashboard")
                                 }
+                            }
+                        }
+                    }
+                }
+
+                item(key = "settings_encrypted_backup") {
+                    val vaultLocked = uiState.isVaultProtected && !uiState.isVaultUnlocked
+                    SettingsGroupCard(
+                        title = stringResource(R.string.backup_section_title),
+                        modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth()
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(ShieldEmerald.copy(alpha = 0.14f))
+                            ) {
+                                Icon(
+                                    Icons.Filled.Lock,
+                                    contentDescription = null,
+                                    tint = ShieldEmerald,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(R.string.backup_section_subtitle),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = "${uiState.bookmarks.size} bookmarks · ${uiState.history.size} history · ${if (vaultLocked) "Vault locked" else "${uiState.savedPasswords.size} passwords"}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(top = 4.dp)
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(14.dp))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Button(
+                                onClick = { backupDialogMode = "export" },
+                                shape = MaterialTheme.shapes.small,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("settings_backup_export_button")
+                            ) {
+                                Icon(Icons.Filled.FileUpload, contentDescription = null, modifier = Modifier.size(17.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(stringResource(R.string.backup_export_action))
+                            }
+                            OutlinedButton(
+                                onClick = { backupDialogMode = "import" },
+                                shape = MaterialTheme.shapes.small,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("settings_backup_restore_button")
+                            ) {
+                                Icon(Icons.Filled.FileDownload, contentDescription = null, modifier = Modifier.size(17.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(stringResource(R.string.backup_restore_action))
                             }
                         }
                     }
@@ -845,6 +971,213 @@ fun SettingsScreen(
             }
         }
         }
+    }
+
+    backupDialogMode?.let { mode ->
+        EncryptedBackupPassphraseDialog(
+            isExport = mode == "export",
+            bookmarkCount = uiState.bookmarks.size,
+            historyCount = uiState.history.size,
+            passwordCount = uiState.savedPasswords.size,
+            isVaultLocked = uiState.isVaultProtected && !uiState.isVaultUnlocked,
+            onDismiss = { backupDialogMode = null },
+            onConfirmExport = { passphrase, incBm, incHist, incPw ->
+                pendingExportPassphrase = passphrase
+                pendingIncludeBm = incBm
+                pendingIncludeHist = incHist
+                pendingIncludePw = incPw
+                backupDialogMode = null
+                val dateTag = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+                exportBackupLauncher.launch("velto-backup-$dateTag.json")
+            },
+            onConfirmImport = { passphrase ->
+                pendingImportPassphrase = passphrase
+                backupDialogMode = null
+                importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+            }
+        )
+    }
+}
+
+@Composable
+private fun EncryptedBackupPassphraseDialog(
+    isExport: Boolean,
+    bookmarkCount: Int,
+    historyCount: Int,
+    passwordCount: Int,
+    isVaultLocked: Boolean,
+    onDismiss: () -> Unit,
+    onConfirmExport: (String, Boolean, Boolean, Boolean) -> Unit,
+    onConfirmImport: (String) -> Unit
+) {
+    var passphrase by rememberSaveable { mutableStateOf("") }
+    var confirmPassphrase by rememberSaveable { mutableStateOf("") }
+    var showPassphrase by rememberSaveable { mutableStateOf(false) }
+    var includeBookmarks by rememberSaveable { mutableStateOf(true) }
+    var includeHistory by rememberSaveable { mutableStateOf(true) }
+    var includePasswords by rememberSaveable { mutableStateOf(!isVaultLocked) }
+    var errorText by rememberSaveable { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = if (isExport) "Export Encrypted JSON Backup" else "Restore Encrypted JSON Backup",
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = if (isExport) {
+                        "Your backup is encrypted with PBKDF2-SHA256 + AES-256-GCM and works on both Android and Windows."
+                    } else {
+                        "Choose a Velto encrypted .json backup file and enter its passphrase."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                if (isExport) {
+                    BackupToggleCheckRow(
+                        label = "Bookmarks ($bookmarkCount)",
+                        checked = includeBookmarks,
+                        enabled = true,
+                        onCheckedChange = { includeBookmarks = it },
+                        testTag = "backup_include_bookmarks"
+                    )
+                    BackupToggleCheckRow(
+                        label = "Browsing History ($historyCount)",
+                        checked = includeHistory,
+                        enabled = true,
+                        onCheckedChange = { includeHistory = it },
+                        testTag = "backup_include_history"
+                    )
+                    BackupToggleCheckRow(
+                        label = if (isVaultLocked) "Saved Passwords (Unlock Vault first)" else "Saved Passwords ($passwordCount)",
+                        checked = includePasswords && !isVaultLocked,
+                        enabled = !isVaultLocked,
+                        onCheckedChange = { includePasswords = it },
+                        testTag = "backup_include_passwords"
+                    )
+                } else if (isVaultLocked) {
+                    Text(
+                        text = "Tip: Unlock Password Vault first if the backup contains saved passwords.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = WarningAmber
+                    )
+                }
+
+                OutlinedTextField(
+                    value = passphrase,
+                    onValueChange = {
+                        passphrase = it
+                        errorText = null
+                    },
+                    label = { Text(if (isExport) "Encryption Passphrase (6+ chars)" else "Decryption Passphrase") },
+                    singleLine = true,
+                    visualTransformation = if (showPassphrase) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = { showPassphrase = !showPassphrase }) {
+                            Icon(
+                                imageVector = if (showPassphrase) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                contentDescription = if (showPassphrase) "Hide passphrase" else "Show passphrase"
+                            )
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("backup_passphrase_input")
+                )
+
+                if (isExport) {
+                    OutlinedTextField(
+                        value = confirmPassphrase,
+                        onValueChange = {
+                            confirmPassphrase = it
+                            errorText = null
+                        },
+                        label = { Text("Confirm Passphrase") },
+                        singleLine = true,
+                        visualTransformation = if (showPassphrase) VisualTransformation.None else PasswordVisualTransformation(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("backup_passphrase_confirm_input")
+                    )
+                }
+
+                if (errorText != null) {
+                    Text(
+                        text = errorText.orEmpty(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = DangerRose
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (isExport) {
+                        val effectivePw = includePasswords && !isVaultLocked
+                        when {
+                            !includeBookmarks && !includeHistory && !effectivePw ->
+                                errorText = "Select at least one category."
+                            passphrase.length < 6 ->
+                                errorText = "Passphrase must be at least 6 characters."
+                            passphrase != confirmPassphrase ->
+                                errorText = "Passphrases do not match."
+                            else -> onConfirmExport(passphrase, includeBookmarks, includeHistory, effectivePw)
+                        }
+                    } else {
+                        if (passphrase.isEmpty()) {
+                            errorText = "Enter your backup passphrase."
+                        } else {
+                            onConfirmImport(passphrase)
+                        }
+                    }
+                },
+                modifier = Modifier.testTag("backup_dialog_confirm_button")
+            ) {
+                Text(if (isExport) "Choose Save Location" else "Choose Backup JSON")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
+    )
+}
+
+@Composable
+private fun BackupToggleCheckRow(
+    label: String,
+    checked: Boolean,
+    enabled: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    testTag: String
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(MaterialTheme.shapes.small)
+            .clickable(enabled = enabled) { onCheckedChange(!checked) }
+            .padding(vertical = 2.dp)
+            .testTag(testTag)
+    ) {
+        Checkbox(
+            checked = checked,
+            onCheckedChange = if (enabled) onCheckedChange else null,
+            enabled = enabled
+        )
+        Spacer(Modifier.width(6.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 

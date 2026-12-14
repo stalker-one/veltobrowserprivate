@@ -21,6 +21,7 @@ import com.example.data.BrowserRepository
 import com.example.data.FirestorePassword
 import com.example.data.OnlineExtensionCatalog
 import com.example.data.PasswordVaultStore
+import com.example.data.VeltoBackupManager
 import com.example.firebase.ensureFirebaseAndAppCheckInitialized
 import com.example.firebase.signOutGoogle
 import com.example.model.AiUiState
@@ -1550,6 +1551,163 @@ class BrowserViewModel(
             }
             withContext(Dispatchers.Main) {
                 showToast("Imported $addedCount passwords from CSV")
+            }
+        }
+    }
+
+    fun buildEncryptedBackupJson(
+        passphrase: String,
+        includeBookmarks: Boolean = true,
+        includeHistory: Boolean = true,
+        includePasswords: Boolean = true
+    ): Result<String> = runCatching {
+        val state = _uiState.value
+        val vaultLocked = state.isVaultProtected && !state.isVaultUnlocked
+        require(!(includePasswords && vaultLocked)) {
+            "Unlock Password Vault first to include saved passwords in backup."
+        }
+        VeltoBackupManager.exportEncryptedBackupJson(
+            passphrase = passphrase,
+            accountEmail = if (state.isSignedIn) state.userEmail else "",
+            bookmarks = state.bookmarks,
+            history = state.history,
+            passwords = state.savedPasswords,
+            includeBookmarks = includeBookmarks,
+            includeHistory = includeHistory,
+            includePasswords = includePasswords
+        )
+    }
+
+    fun exportEncryptedBackupToUri(
+        uri: Uri,
+        passphrase: String,
+        includeBookmarks: Boolean = true,
+        includeHistory: Boolean = true,
+        includePasswords: Boolean = true
+    ) {
+        val state = _uiState.value
+        val vaultLocked = state.isVaultProtected && !state.isVaultUnlocked
+        if (includePasswords && vaultLocked) {
+            showToast("Unlock Password Vault first to export passwords")
+            return
+        }
+        val bmCount = if (includeBookmarks) state.bookmarks.size else 0
+        val histCount = if (includeHistory) state.history.size else 0
+        val pwCount = if (includePasswords) state.savedPasswords.size else 0
+        val snapshotBookmarks = state.bookmarks
+        val snapshotHistory = state.history
+        val snapshotPasswords = state.savedPasswords
+        val email = if (state.isSignedIn) state.userEmail else ""
+
+        viewModelScope.launch(Dispatchers.IO) {
+            val result = runCatching {
+                val json = VeltoBackupManager.exportEncryptedBackupJson(
+                    passphrase = passphrase,
+                    accountEmail = email,
+                    bookmarks = snapshotBookmarks,
+                    history = snapshotHistory,
+                    passwords = snapshotPasswords,
+                    includeBookmarks = includeBookmarks,
+                    includeHistory = includeHistory,
+                    includePasswords = includePasswords
+                )
+                getApplication<Application>().contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(json.toByteArray(Charsets.UTF_8))
+                    out.flush()
+                } ?: error("Unable to write to the selected backup file.")
+            }
+            withContext(Dispatchers.Main) {
+                result.onSuccess {
+                    showToast("Exported encrypted JSON ($bmCount bookmarks, $histCount history, $pwCount passwords)")
+                }.onFailure { err ->
+                    showToast(err.message ?: "Backup export failed")
+                }
+            }
+        }
+    }
+
+    fun importEncryptedBackupFromUri(uri: Uri, passphrase: String) {
+        if (passphrase.isEmpty()) {
+            showToast("Enter your backup decryption passphrase")
+            return
+        }
+        val activeRepo = repository
+        viewModelScope.launch(Dispatchers.IO) {
+            val result = runCatching {
+                val rawJson = getApplication<Application>().contentResolver.openInputStream(uri)?.use { input ->
+                    input.bufferedReader(Charsets.UTF_8).readText()
+                } ?: error("Unable to open the selected backup file.")
+                VeltoBackupManager.decryptEncryptedBackupJson(rawJson, passphrase)
+            }
+            result.onFailure { err ->
+                withContext(Dispatchers.Main) {
+                    showToast(err.message ?: "Failed to decrypt backup")
+                }
+                return@launch
+            }
+            val payload = result.getOrThrow()
+
+            var addedBm = emptyList<BookmarkItem>()
+            var addedHist = emptyList<HistoryItem>()
+            var addedPw = emptyList<SavedPasswordItem>()
+            var skippedLockedPw = false
+            var activeUid = ""
+            var activeSignedIn = false
+
+            _uiState.update { state ->
+                activeUid = state.userId
+                activeSignedIn = state.isSignedIn
+
+                val existingBmUrls = state.bookmarks.mapTo(hashSetOf()) { it.url.trim().lowercase() }
+                val newBm = payload.bookmarks.filter { existingBmUrls.add(it.url.trim().lowercase()) }
+                addedBm = newBm
+
+                val existingHistKeys = state.history.mapTo(hashSetOf()) { "${it.url.trim().lowercase()}|${it.visitedAtMs}" }
+                val newHist = payload.history.filter { existingHistKeys.add("${it.url.trim().lowercase()}|${it.visitedAtMs}") }
+                addedHist = newHist
+
+                var mergedPw = state.savedPasswords
+                var nextVaultCount = state.vaultEntryCount
+                if (payload.passwords.isNotEmpty()) {
+                    if (state.isVaultProtected && !state.isVaultUnlocked) {
+                        skippedLockedPw = true
+                    } else {
+                        val existingPwKeys = state.savedPasswords.mapTo(hashSetOf()) {
+                            "${PasswordVaultStore.normalizeDomain(it.siteUrl)}|${it.username.lowercase()}"
+                        }
+                        val newPw = payload.passwords.filter {
+                            existingPwKeys.add("${PasswordVaultStore.normalizeDomain(it.siteUrl)}|${it.username.lowercase()}")
+                        }
+                        addedPw = newPw
+                        if (newPw.isNotEmpty()) {
+                            mergedPw = newPw + state.savedPasswords
+                            PasswordVaultStore.savePasswords(getApplication(), state.userId, mergedPw)
+                            nextVaultCount = mergedPw.size
+                        }
+                    }
+                }
+
+                state.copy(
+                    bookmarks = newBm + state.bookmarks,
+                    history = (newHist + state.history).sortedByDescending { it.visitedAtMs }.take(300),
+                    savedPasswords = mergedPw,
+                    vaultEntryCount = nextVaultCount
+                )
+            }
+
+            addedBm.forEach { activeRepo.addBookmark(it) }
+            addedHist.forEach { activeRepo.addHistory(it) }
+            if (activeSignedIn && activeUid != "local_device") {
+                addedPw.forEach { activeRepo.upsertCloudPassword(activeUid, it) }
+            }
+
+            withContext(Dispatchers.Main) {
+                val msg = if (skippedLockedPw) {
+                    "Restored ${addedBm.size} bookmarks, ${addedHist.size} history (unlock Vault to import ${payload.passwords.size} passwords)"
+                } else {
+                    "Restored ${addedBm.size} bookmarks, ${addedHist.size} history, ${addedPw.size} passwords"
+                }
+                showToast(msg)
             }
         }
     }

@@ -51,10 +51,28 @@ public static class PasswordVaultManager
     private static readonly byte[] LockPurpose = Encoding.UTF8.GetBytes("VeltoVaultPinV1");
 
     private static bool _pinVerifiedThisSession;
+    private static bool _helloVerifiedThisSession;
+    private static string _unlockedProfileKey = "";
+    private static bool _sysVerifyInFlight;
+    private static long _lastSysVerifyCompletedTick;
 
-    public static void ResetSessionState()
+    public static bool IsVerificationInProgress => _sysVerifyInFlight;
+
+    public static bool HasVerifiedSystemLockThisSession =>
+        _helloVerifiedThisSession &&
+        string.Equals(_unlockedProfileKey, VeltoStorage.ActiveProfileKey, StringComparison.OrdinalIgnoreCase);
+
+    public static void ResetSessionState(string? nextProfileKey = null)
     {
+        if (!string.IsNullOrWhiteSpace(nextProfileKey) &&
+            !string.IsNullOrWhiteSpace(_unlockedProfileKey) &&
+            string.Equals(_unlockedProfileKey, VeltoStorage.SanitizeProfileKey(nextProfileKey), StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
         _pinVerifiedThisSession = false;
+        _helloVerifiedThisSession = false;
+        _unlockedProfileKey = "";
     }
 
     private sealed class VaultMeta
@@ -93,6 +111,13 @@ public static class PasswordVaultManager
             if (enabled)
             {
                 _pinVerifiedThisSession = true;
+                _unlockedProfileKey = VeltoStorage.ActiveProfileKey;
+            }
+            else if (!HasMasterPin)
+            {
+                _pinVerifiedThisSession = false;
+                _helloVerifiedThisSession = false;
+                _unlockedProfileKey = "";
             }
         }
         catch
@@ -306,21 +331,34 @@ public static class PasswordVaultManager
         string caption = "Velto-Browser Password Vault",
         string message = "Verify with Windows Hello, fingerprint, PIN, or Windows password to access saved passwords.")
     {
-        if (ownerHwnd != IntPtr.Zero)
+        if (_sysVerifyInFlight)
         {
-            var hello = TryVerifyWithWindowsHello(ownerHwnd, message);
-            if (hello.Handled)
-            {
-                if (hello.Verified)
-                {
-                    _pinVerifiedThisSession = true;
-                }
-                return (hello.Verified, hello.Detail);
-            }
+            return (false, "Windows verification already in progress");
+        }
+        if (Environment.TickCount64 - _lastSysVerifyCompletedTick < 2000)
+        {
+            bool verifiedRecently = HasVerifiedSystemLockThisSession;
+            return (verifiedRecently, verifiedRecently ? "Verified with Windows Hello" : "Verification just completed");
         }
 
+        _sysVerifyInFlight = true;
         try
         {
+            if (ownerHwnd != IntPtr.Zero)
+            {
+                var hello = TryVerifyWithWindowsHello(ownerHwnd, message);
+                if (hello.Handled)
+                {
+                    if (hello.Verified)
+                    {
+                        _pinVerifiedThisSession = true;
+                        _helloVerifiedThisSession = true;
+                        _unlockedProfileKey = VeltoStorage.ActiveProfileKey;
+                    }
+                    return (hello.Verified, hello.Detail);
+                }
+            }
+
             var info = new CREDUI_INFO
             {
                 cbSize = Marshal.SizeOf<CREDUI_INFO>(),
@@ -332,6 +370,8 @@ public static class PasswordVaultManager
             const int CREDUIWIN_GENERIC = 0x1;
             const int CREDUIWIN_ENUMERATE_CURRENT_USER = 0x200;
             const int ERROR_CANCELLED = 1223;
+            const int ERROR_INVALID_PARAMETER = 87;
+            const int ERROR_NOT_FOUND = 1168;
 
             int PromptWithFlags(int flags)
             {
@@ -355,7 +395,7 @@ public static class PasswordVaultManager
             }
 
             int res = PromptWithFlags(CREDUIWIN_ENUMERATE_CURRENT_USER);
-            if (res != 0 && res != ERROR_CANCELLED)
+            if (res == ERROR_INVALID_PARAMETER || res == ERROR_NOT_FOUND)
             {
                 res = PromptWithFlags(CREDUIWIN_GENERIC | CREDUIWIN_ENUMERATE_CURRENT_USER);
             }
@@ -363,6 +403,8 @@ public static class PasswordVaultManager
             if (res == 0)
             {
                 _pinVerifiedThisSession = true;
+                _helloVerifiedThisSession = true;
+                _unlockedProfileKey = VeltoStorage.ActiveProfileKey;
                 return (true, "Verified with Windows Security");
             }
             if (res == ERROR_CANCELLED)
@@ -375,6 +417,11 @@ public static class PasswordVaultManager
         {
             return (false, $"Windows Lock error: {ex.Message}");
         }
+        finally
+        {
+            _sysVerifyInFlight = false;
+            _lastSysVerifyCompletedTick = Environment.TickCount64;
+        }
     }
 
     public static bool VerifySystemLock(
@@ -385,9 +432,16 @@ public static class PasswordVaultManager
 
     public static (bool Verified, string StatusMessage) UnlockWithSystemLockDetailed(IntPtr ownerHwnd)
     {
+        if (IsUnlocked || HasVerifiedSystemLockThisSession)
+        {
+            _pinVerifiedThisSession = true;
+            _unlockedProfileKey = VeltoStorage.ActiveProfileKey;
+            return (true, "Vault already unlocked");
+        }
         if (!UseSystemLock && !HasMasterPin)
         {
             _pinVerifiedThisSession = true;
+            _unlockedProfileKey = VeltoStorage.ActiveProfileKey;
             return (true, "Vault unlocked");
         }
         return VerifySystemLockDetailed(ownerHwnd);
@@ -410,6 +464,7 @@ public static class PasswordVaultManager
             byte[] protectedBlob = ProtectedData.Protect(blob, LockPurpose, DataProtectionScope.CurrentUser);
             File.WriteAllBytes(LockPath, protectedBlob);
             _pinVerifiedThisSession = true;
+            _unlockedProfileKey = VeltoStorage.ActiveProfileKey;
             return true;
         }
         catch
@@ -429,6 +484,7 @@ public static class PasswordVaultManager
         if (!HasMasterPin)
         {
             _pinVerifiedThisSession = true;
+            _unlockedProfileKey = VeltoStorage.ActiveProfileKey;
             return true;
         }
         if (string.IsNullOrWhiteSpace(pin)) return false;
@@ -451,7 +507,11 @@ public static class PasswordVaultManager
             Array.Clear(expectedHash);
             Array.Clear(actualHash);
 
-            if (ok) _pinVerifiedThisSession = true;
+            if (ok)
+            {
+                _pinVerifiedThisSession = true;
+                _unlockedProfileKey = VeltoStorage.ActiveProfileKey;
+            }
             return ok;
         }
         catch
@@ -465,6 +525,8 @@ public static class PasswordVaultManager
         if (IsProtected)
         {
             _pinVerifiedThisSession = false;
+            _helloVerifiedThisSession = false;
+            _unlockedProfileKey = "";
         }
     }
 
@@ -476,6 +538,7 @@ public static class PasswordVaultManager
         {
             if (File.Exists(LockPath)) File.Delete(LockPath);
             _pinVerifiedThisSession = true;
+            _unlockedProfileKey = VeltoStorage.ActiveProfileKey;
             return true;
         }
         catch
@@ -935,6 +998,9 @@ public static class PasswordVaultManager
                     sb.textContent = 'Unlock with Windows Lock';
                     sb.style.cssText = 'width:100%;border:none;border-radius:9px;padding:8px 10px;background:linear-gradient(135deg,#2563eb,#06b6d4);color:#fff;font-weight:700;font-size:12px;cursor:pointer;margin-bottom:6px;';
                     sb.onclick = function() {{
+                        if (window.__veltoUnlockBusy) return;
+                        window.__veltoUnlockBusy = true;
+                        setTimeout(function() {{ window.__veltoUnlockBusy = false; }}, 2500);
                         window.chrome && window.chrome.webview && window.chrome.webview.postMessage(JSON.stringify({{ type: 'velto_pw_unlock_system' }}));
                         host.remove();
                     }};

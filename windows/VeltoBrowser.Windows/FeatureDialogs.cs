@@ -2734,7 +2734,7 @@ public sealed class VeltoOmniboxSuggestPopup : Form
             };
 
             var iconRect = new Rectangle(rowRect.Left + ScaleDpi(10), rowRect.Top + (rowRect.Height - ScaleDpi(15)) / 2, ScaleDpi(15), ScaleDpi(15));
-            VeltoIcons.Draw(g, kindIcon, iconRect, iconColor);
+            VeltoVectorIcons.Draw(g, kindIcon, iconRect, iconColor, 1.55f);
 
             int textX = iconRect.Right + ScaleDpi(10);
             int rightPad = ScaleDpi(12);

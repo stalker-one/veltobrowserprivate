@@ -31,6 +31,7 @@ public sealed class BrowserSettingsData
     public int ZoomPercent { get; set; } = 100;
     public SearchEngineKind SearchEngine { get; set; } = SearchEngineKind.Google;
     public string CustomProxyAddress { get; set; } = "";
+    public bool ExtensionDeveloperMode { get; set; } = true;
 
     public void CopyFrom(BrowserSettingsData src)
     {
@@ -50,6 +51,7 @@ public sealed class BrowserSettingsData
         ZoomPercent = src.ZoomPercent;
         SearchEngine = src.SearchEngine;
         CustomProxyAddress = src.CustomProxyAddress;
+        ExtensionDeveloperMode = src.ExtensionDeveloperMode;
     }
 }
 
@@ -145,6 +147,12 @@ public sealed class BrowserExtensionEntry
     public string CustomJs { get; set; } = "";
     public string CustomCss { get; set; } = "";
     public string SourceLabel { get; set; } = "Velto Built-in";
+    public bool IsUnpacked { get; set; } = false;
+    public string LocalFolderPath { get; set; } = "";
+    public string RuntimeExtensionId { get; set; } = "";
+    public int ManifestVersion { get; set; } = 0;
+    public string PopupPath { get; set; } = "";
+    public string OptionsPath { get; set; } = "";
 }
 
 public sealed class DownloadRecord

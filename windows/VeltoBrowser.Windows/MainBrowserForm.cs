@@ -108,6 +108,7 @@ public sealed class MainBrowserForm : Form
     private WebView2? _warmSpareWebView;
     private bool _warmSpareReady;
     private bool _prewarmingSpare;
+    private bool _nativeExtensionsSynced;
     private long _lastShieldSyncMs;
     private long _lastShieldDiskSaveMs;
     private VeltoThemePalette _palette;
@@ -1077,7 +1078,10 @@ public sealed class MainBrowserForm : Form
     {
         if (_sharedEnv != null) return _sharedEnv;
         string userDataFolder = Path.Combine(VeltoStorage.AppDataDirectory, "WebView2Profile");
-        var envOpts = new CoreWebView2EnvironmentOptions();
+        var envOpts = new CoreWebView2EnvironmentOptions
+        {
+            AreBrowserExtensionsEnabled = true
+        };
         var args = new List<string>
         {
             "--enable-gpu-rasterization",
@@ -1207,6 +1211,11 @@ public sealed class MainBrowserForm : Form
         );
         tab.WebView.ZoomFactor = _settings.ZoomPercent / 100.0;
         await core.AddScriptToExecuteOnDocumentCreatedAsync(DevToolsDocumentHookScript);
+        if (!incognito && !_nativeExtensionsSynced)
+        {
+            _nativeExtensionsSynced = true;
+            _ = SyncNativeUnpackedExtensionsAsync(core);
+        }
 
         core.ContextMenuRequested += (_, e) =>
         {
@@ -2203,6 +2212,7 @@ public sealed class MainBrowserForm : Form
                 if (ext != null)
                 {
                     ext.Enabled = enabled;
+                    await SetNativeBrowserExtensionEnabledAsync(tab.WebView.CoreWebView2, ext.RuntimeExtensionId, enabled);
                     VeltoStorage.SaveExtensions(_extensions);
                     _cloudSync.PushExtensionUpsert(_authSession, ext);
                     if (string.Equals(ext.Id, "ext_adblock", StringComparison.OrdinalIgnoreCase))
@@ -2218,6 +2228,229 @@ public sealed class MainBrowserForm : Form
                         _cloudSync.QueueSettingsSync(_authSession, _settings, _shieldStats.TotalBlocked);
                     }
                     await PushStateToOpenInternalTabsAsync();
+                }
+                break;
+            }
+            case "velto_ext_dev_mode":
+            {
+                bool enabled = root.TryGetProperty("enabled", out var en) && en.GetBoolean();
+                _settings.ExtensionDeveloperMode = enabled;
+                VeltoStorage.SaveSettings(_settings);
+                _cloudSync.QueueSettingsSync(_authSession, _settings, _shieldStats.TotalBlocked);
+                await PushStateToOpenInternalTabsAsync();
+                break;
+            }
+            case "velto_ext_load_unpacked":
+            {
+                string requestedPath = GetStr(root, "folderPath");
+                string? chosenPath = string.IsNullOrWhiteSpace(requestedPath) ? null : requestedPath;
+                if (chosenPath == null)
+                {
+                    using var fbd = new FolderBrowserDialog
+                    {
+                        Description = "Select unpacked Chrome extension folder (containing manifest.json)",
+                        UseDescriptionForTitle = true,
+                        ShowNewFolderButton = false
+                    };
+                    if (fbd.ShowDialog(this) != DialogResult.OK) break;
+                    chosenPath = fbd.SelectedPath;
+                }
+
+                var (ok, ext, err) = ExtensionsEngine.ParseUnpackedFolder(chosenPath);
+                if (!ok || ext == null)
+                {
+                    await ShowWebToastAsync(tab, string.IsNullOrWhiteSpace(err) ? "Could not load unpacked extension" : err);
+                    break;
+                }
+
+                string runtimeNote = "";
+                if (tab.WebView.CoreWebView2 != null)
+                {
+                    try
+                    {
+                        var existingPrev = _extensions.FirstOrDefault(x =>
+                            x.IsUnpacked &&
+                            string.Equals(x.LocalFolderPath, ext.LocalFolderPath, StringComparison.OrdinalIgnoreCase));
+                        if (existingPrev != null && !string.IsNullOrWhiteSpace(existingPrev.RuntimeExtensionId))
+                        {
+                            await RemoveNativeBrowserExtensionAsync(tab.WebView.CoreWebView2, existingPrev.RuntimeExtensionId);
+                        }
+
+                        var nativeExt = await tab.WebView.CoreWebView2.Profile.AddBrowserExtensionAsync(ext.LocalFolderPath);
+                        ext.RuntimeExtensionId = nativeExt.Id;
+                        ext.SourceLabel = "Unpacked (Chromium Runtime)";
+                        if (string.IsNullOrWhiteSpace(ext.Name) && !string.IsNullOrWhiteSpace(nativeExt.Name))
+                        {
+                            ext.Name = nativeExt.Name;
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        runtimeNote = $" (Script fallback: {ex.Message})";
+                    }
+                }
+
+                _extensions.RemoveAll(e =>
+                    e.Id == ext.Id ||
+                    (e.IsUnpacked && string.Equals(e.LocalFolderPath, ext.LocalFolderPath, StringComparison.OrdinalIgnoreCase)));
+                _extensions.Add(ext);
+                VeltoStorage.SaveExtensions(_extensions);
+                _cloudSync.PushExtensionUpsert(_authSession, ext);
+                await PushStateToOpenInternalTabsAsync();
+                await ShowWebToastAsync(tab, $"Loaded unpacked: {ext.Name} v{ext.Version}{runtimeNote}");
+                break;
+            }
+            case "velto_ext_reload_unpacked":
+            {
+                string id = GetStr(root, "id");
+                var ext = _extensions.FirstOrDefault(e => e.Id == id && e.IsUnpacked);
+                if (ext == null || string.IsNullOrWhiteSpace(ext.LocalFolderPath)) break;
+                var (ok, refreshed, err) = await ReloadUnpackedExtensionCoreAsync(tab.WebView.CoreWebView2, ext);
+                if (ok && refreshed != null)
+                {
+                    VeltoStorage.SaveExtensions(_extensions);
+                    _cloudSync.PushExtensionUpsert(_authSession, refreshed);
+                    await PushStateToOpenInternalTabsAsync();
+                    await ShowWebToastAsync(tab, $"Reloaded {refreshed.Name} v{refreshed.Version}");
+                }
+                else
+                {
+                    await ShowWebToastAsync(tab, string.IsNullOrWhiteSpace(err) ? "Reload failed" : err);
+                }
+                break;
+            }
+            case "velto_ext_reload_all_unpacked":
+            {
+                var unpackedList = _extensions.Where(e => e.IsUnpacked && !string.IsNullOrWhiteSpace(e.LocalFolderPath)).ToList();
+                if (unpackedList.Count == 0)
+                {
+                    await ShowWebToastAsync(tab, "No unpacked extensions loaded yet");
+                    break;
+                }
+                int okCount = 0;
+                foreach (var ext in unpackedList)
+                {
+                    var (ok, _, _) = await ReloadUnpackedExtensionCoreAsync(tab.WebView.CoreWebView2, ext);
+                    if (ok) okCount++;
+                }
+                VeltoStorage.SaveExtensions(_extensions);
+                await PushStateToOpenInternalTabsAsync();
+                await ShowWebToastAsync(tab, $"Reloaded {okCount} unpacked extension(s)");
+                break;
+            }
+            case "velto_ext_open_page":
+            {
+                string runtimeId = GetStr(root, "runtimeId");
+                string relPath = GetStr(root, "relPath").TrimStart('/', '\\');
+                if (string.IsNullOrWhiteSpace(runtimeId) || string.IsNullOrWhiteSpace(relPath))
+                {
+                    await ShowWebToastAsync(tab, "Extension page unavailable — load extension into Chromium Runtime first");
+                    break;
+                }
+                await CreateTabAsync($"chrome-extension://{runtimeId}/{relPath}", incognito: tab.IsIncognito);
+                break;
+            }
+            case "velto_ext_browse_pack_dir":
+            {
+                using var fbd = new FolderBrowserDialog
+                {
+                    Description = "Select extension root directory to pack (containing manifest.json)",
+                    UseDescriptionForTitle = true,
+                    ShowNewFolderButton = false
+                };
+                if (fbd.ShowDialog(this) == DialogResult.OK && tab.WebView.CoreWebView2 != null)
+                {
+                    string pathJson = InternalPagesRenderer.SerializeForScript(fbd.SelectedPath);
+                    await tab.WebView.CoreWebView2.ExecuteScriptAsync($"if(window.veltoSetPackField) window.veltoSetPackField('dir', {pathJson});");
+                }
+                break;
+            }
+            case "velto_ext_browse_pack_pem":
+            {
+                using var ofd = new OpenFileDialog
+                {
+                    Title = "Select Existing Private Key (.pem) — Optional",
+                    Filter = "PEM Private Key (*.pem)|*.pem|All Files (*.*)|*.*"
+                };
+                if (ofd.ShowDialog(this) == DialogResult.OK && tab.WebView.CoreWebView2 != null)
+                {
+                    string pathJson = InternalPagesRenderer.SerializeForScript(ofd.FileName);
+                    await tab.WebView.CoreWebView2.ExecuteScriptAsync($"if(window.veltoSetPackField) window.veltoSetPackField('pem', {pathJson});");
+                }
+                break;
+            }
+            case "velto_ext_pack":
+            {
+                string rootDir = GetStr(root, "rootDir");
+                string pemPath = GetStr(root, "pemPath");
+                bool alsoZip = !root.TryGetProperty("alsoZip", out var zipEl) || zipEl.ValueKind != JsonValueKind.False;
+                var packRes = await ExtensionsEngine.PackExtensionAsync(rootDir, pemPath, alsoZip);
+                if (tab.WebView.CoreWebView2 != null)
+                {
+                    string resJson = InternalPagesRenderer.SerializeForScript(packRes);
+                    await tab.WebView.CoreWebView2.ExecuteScriptAsync($"if(window.veltoShowPackResult) window.veltoShowPackResult({resJson});");
+                }
+                if (packRes.Success)
+                {
+                    await ShowWebToastAsync(tab, $"Packed {packRes.ExtensionName} (.crx + .pem)");
+                }
+                else
+                {
+                    await ShowWebToastAsync(tab, packRes.Error);
+                }
+                break;
+            }
+            case "velto_ext_import_crx_path":
+            {
+                string filePath = GetStr(root, "filePath");
+                if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))
+                {
+                    await ShowWebToastAsync(tab, "Packed file not found on disk");
+                    break;
+                }
+                var (ok, ext, err) = await ExtensionsEngine.ImportFromLocalFileAsync(filePath);
+                if (ok && ext != null)
+                {
+                    _extensions.RemoveAll(e => e.Id == ext.Id);
+                    _extensions.Add(ext);
+                    VeltoStorage.SaveExtensions(_extensions);
+                    _cloudSync.PushExtensionUpsert(_authSession, ext);
+                    await PushStateToOpenInternalTabsAsync();
+                    await ShowWebToastAsync(tab, $"Installed packed package: {ext.Name}");
+                }
+                else
+                {
+                    await ShowWebToastAsync(tab, string.IsNullOrWhiteSpace(err) ? "Could not install package" : err);
+                }
+                break;
+            }
+            case "velto_ext_open_folder":
+            {
+                string targetPath = GetStr(root, "path");
+                try
+                {
+                    if (File.Exists(targetPath))
+                    {
+                        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                        {
+                            FileName = "explorer.exe",
+                            Arguments = $"/select,\"{targetPath}\"",
+                            UseShellExecute = true
+                        });
+                    }
+                    else if (Directory.Exists(targetPath))
+                    {
+                        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                        {
+                            FileName = "explorer.exe",
+                            Arguments = $"\"{targetPath}\"",
+                            UseShellExecute = true
+                        });
+                    }
+                }
+                catch
+                {
+                    await ShowWebToastAsync(tab, "Could not open folder in Explorer");
                 }
                 break;
             }
@@ -2307,6 +2540,11 @@ public sealed class MainBrowserForm : Form
             case "velto_ext_remove":
             {
                 string id = GetStr(root, "id");
+                var targetExt = _extensions.FirstOrDefault(e => e.Id == id && !e.BuiltIn);
+                if (targetExt != null && !string.IsNullOrWhiteSpace(targetExt.RuntimeExtensionId))
+                {
+                    await RemoveNativeBrowserExtensionAsync(tab.WebView.CoreWebView2, targetExt.RuntimeExtensionId);
+                }
                 _extensions.RemoveAll(e => e.Id == id && !e.BuiltIn);
                 VeltoStorage.SaveExtensions(_extensions);
                 _cloudSync.DeleteSubDocument(_authSession, "extensions", id);
@@ -2759,6 +2997,7 @@ public sealed class MainBrowserForm : Form
         HttpsOnlyEnabled = _settings.HttpsOnlyEnabled,
         ZoomPercent = _settings.ZoomPercent,
         CustomProxyAddress = _settings.CustomProxyAddress,
+        ExtensionDeveloperMode = _settings.ExtensionDeveloperMode,
         CurrentVersion = VeltoUpdaterService.GetCurrentVersionLabel(),
         PcInstalled = VeltoPcInstaller.IsInstalled(),
         RunningFromInstallDir = VeltoPcInstaller.IsRunningFromInstallDir(),
@@ -2780,6 +3019,134 @@ public sealed class MainBrowserForm : Form
         Account = BuildAccountState(),
         ShieldStats = _shieldStats.CreateSnapshot()
         };
+    }
+
+    private async Task SyncNativeUnpackedExtensionsAsync(CoreWebView2 core)
+    {
+        try
+        {
+            var installed = await core.Profile.GetBrowserExtensionsAsync();
+            bool changed = false;
+            foreach (var ext in _extensions.Where(e => e.IsUnpacked).ToList())
+            {
+                var matched = !string.IsNullOrWhiteSpace(ext.RuntimeExtensionId)
+                    ? installed.FirstOrDefault(n => string.Equals(n.Id, ext.RuntimeExtensionId, StringComparison.OrdinalIgnoreCase))
+                    : null;
+
+                if (matched == null && !string.IsNullOrWhiteSpace(ext.LocalFolderPath) && Directory.Exists(ext.LocalFolderPath))
+                {
+                    try
+                    {
+                        var added = await core.Profile.AddBrowserExtensionAsync(ext.LocalFolderPath);
+                        ext.RuntimeExtensionId = added.Id;
+                        ext.SourceLabel = "Unpacked (Chromium Runtime)";
+                        if (!ext.Enabled)
+                        {
+                            await added.EnableAsync(false);
+                        }
+                        changed = true;
+                    }
+                    catch
+                    {
+                        // Keep content-script fallback if runtime rejects manifest
+                    }
+                }
+                else if (matched != null && matched.IsEnabled != ext.Enabled)
+                {
+                    try { await matched.EnableAsync(ext.Enabled); } catch { }
+                }
+            }
+            if (changed)
+            {
+                VeltoStorage.SaveExtensions(_extensions);
+                await PushStateToOpenInternalTabsAsync();
+            }
+        }
+        catch
+        {
+            // Ignore when WebView2 runtime extensions are unavailable
+        }
+    }
+
+    private static async Task SetNativeBrowserExtensionEnabledAsync(CoreWebView2? core, string runtimeExtId, bool enabled)
+    {
+        if (core == null || string.IsNullOrWhiteSpace(runtimeExtId)) return;
+        try
+        {
+            var list = await core.Profile.GetBrowserExtensionsAsync();
+            var match = list.FirstOrDefault(x => string.Equals(x.Id, runtimeExtId, StringComparison.OrdinalIgnoreCase));
+            if (match != null)
+            {
+                await match.EnableAsync(enabled);
+            }
+        }
+        catch
+        {
+            // Best-effort runtime sync
+        }
+    }
+
+    private static async Task RemoveNativeBrowserExtensionAsync(CoreWebView2? core, string runtimeExtId)
+    {
+        if (core == null || string.IsNullOrWhiteSpace(runtimeExtId)) return;
+        try
+        {
+            var list = await core.Profile.GetBrowserExtensionsAsync();
+            var match = list.FirstOrDefault(x => string.Equals(x.Id, runtimeExtId, StringComparison.OrdinalIgnoreCase));
+            if (match != null)
+            {
+                await match.RemoveAsync();
+            }
+        }
+        catch
+        {
+            // Best-effort runtime removal
+        }
+    }
+
+    private async Task<(bool Ok, BrowserExtensionEntry? Entry, string Error)> ReloadUnpackedExtensionCoreAsync(
+        CoreWebView2? core,
+        BrowserExtensionEntry existing)
+    {
+        var (ok, refreshed, err) = ExtensionsEngine.ParseUnpackedFolder(existing.LocalFolderPath, existing.RuntimeExtensionId);
+        if (!ok || refreshed == null) return (false, null, err);
+
+        if (core != null)
+        {
+            try
+            {
+                if (!string.IsNullOrWhiteSpace(existing.RuntimeExtensionId))
+                {
+                    await RemoveNativeBrowserExtensionAsync(core, existing.RuntimeExtensionId);
+                }
+                var added = await core.Profile.AddBrowserExtensionAsync(existing.LocalFolderPath);
+                refreshed.RuntimeExtensionId = added.Id;
+                refreshed.SourceLabel = "Unpacked (Chromium Runtime)";
+                if (!existing.Enabled)
+                {
+                    await added.EnableAsync(false);
+                }
+            }
+            catch
+            {
+                refreshed.RuntimeExtensionId = "";
+                refreshed.SourceLabel = "Unpacked Folder";
+            }
+        }
+
+        existing.Name = refreshed.Name;
+        existing.Version = refreshed.Version;
+        existing.Description = refreshed.Description;
+        existing.Category = refreshed.Category;
+        existing.UrlPattern = refreshed.UrlPattern;
+        existing.CustomJs = refreshed.CustomJs;
+        existing.CustomCss = refreshed.CustomCss;
+        existing.SourceLabel = refreshed.SourceLabel;
+        existing.RuntimeExtensionId = refreshed.RuntimeExtensionId;
+        existing.ManifestVersion = refreshed.ManifestVersion;
+        existing.PopupPath = refreshed.PopupPath;
+        existing.OptionsPath = refreshed.OptionsPath;
+        return (true, existing, "");
     }
 
     private CloudAccountState BuildAccountState() => new()

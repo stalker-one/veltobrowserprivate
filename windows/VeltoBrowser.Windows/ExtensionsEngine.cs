@@ -1,9 +1,11 @@
 using System;
+using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Net.Http;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -173,7 +175,7 @@ public static class ExtensionsEngine
                     break;
             }
 
-            if (!ext.BuiltIn && MatchesUrlPattern(pageUrl, ext.UrlPattern))
+            if (!ext.BuiltIn && !(ext.IsUnpacked && !string.IsNullOrWhiteSpace(ext.RuntimeExtensionId)) && MatchesUrlPattern(pageUrl, ext.UrlPattern))
             {
                 if (!string.IsNullOrWhiteSpace(ext.CustomCss))
                 {
@@ -419,12 +421,415 @@ public static class ExtensionsEngine
 
     private static int FindZipHeaderOffset(byte[] bytes)
     {
-        for (int i = 0; i <= Math.Min(bytes.Length - 4, 65536); i++)
+        for (int i = 0; i <= Math.Min(bytes.Length - 4, 262144); i++)
         {
             if (bytes[i] == 0x50 && bytes[i + 1] == 0x4B && bytes[i + 2] == 0x03 && bytes[i + 3] == 0x04)
                 return i;
         }
         return -1;
+    }
+
+    public sealed class PackExtensionResult
+    {
+        public bool Success { get; init; }
+        public string Error { get; init; } = "";
+        public string ExtensionName { get; init; } = "";
+        public string Version { get; init; } = "";
+        public string ExtensionId { get; init; } = "";
+        public string CrxPath { get; init; } = "";
+        public string PemPath { get; init; } = "";
+        public string ZipPath { get; init; } = "";
+        public int FileCount { get; init; }
+        public bool ReusedPem { get; init; }
+    }
+
+    public static (bool Ok, BrowserExtensionEntry? Extension, string Error) ParseUnpackedFolder(
+        string folderPath,
+        string? runtimeExtensionId = null,
+        string? runtimeName = null)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(folderPath))
+                return (false, null, "Select an extension folder containing manifest.json.");
+
+            string fullDir = Path.GetFullPath(folderPath.Trim().TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+            if (!Directory.Exists(fullDir))
+                return (false, null, "Selected folder does not exist.");
+
+            string manifestPath = Path.Combine(fullDir, "manifest.json");
+            if (!File.Exists(manifestPath))
+                return (false, null, "Manifest file missing or unreadable (manifest.json not found in selected folder).");
+
+            string manifestText = File.ReadAllText(manifestPath, Encoding.UTF8);
+            using var doc = JsonDocument.Parse(manifestText);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+                return (false, null, "manifest.json must be a JSON object.");
+
+            var localeMessages = LoadUnpackedLocaleMessages(fullDir, root);
+            string dirName = new DirectoryInfo(fullDir).Name;
+            string rawName = root.TryGetProperty("name", out var nEl) && nEl.ValueKind == JsonValueKind.String ? nEl.GetString() ?? "" : "";
+            string name = ResolveManifestMsg(rawName, localeMessages);
+            if (string.IsNullOrWhiteSpace(name))
+                name = !string.IsNullOrWhiteSpace(runtimeName) ? runtimeName : dirName;
+
+            string version = root.TryGetProperty("version", out var vEl) && vEl.ValueKind == JsonValueKind.String
+                ? (vEl.GetString() ?? "1.0.0")
+                : "1.0.0";
+
+            string rawDesc = root.TryGetProperty("description", out var dEl) && dEl.ValueKind == JsonValueKind.String ? dEl.GetString() ?? "" : "";
+            string description = ResolveManifestMsg(rawDesc, localeMessages);
+            if (string.IsNullOrWhiteSpace(description))
+                description = "Unpacked Chrome extension loaded from local folder.";
+
+            int manifestVersion = root.TryGetProperty("manifest_version", out var mvEl) && mvEl.TryGetInt32(out int mvVal) ? mvVal : 3;
+
+            string popupPath = "";
+            if (root.TryGetProperty("action", out var actionEl) && actionEl.ValueKind == JsonValueKind.Object &&
+                actionEl.TryGetProperty("default_popup", out var dpEl) && dpEl.ValueKind == JsonValueKind.String)
+            {
+                popupPath = (dpEl.GetString() ?? "").TrimStart('/', '\\');
+            }
+            else if (root.TryGetProperty("browser_action", out var baEl) && baEl.ValueKind == JsonValueKind.Object &&
+                baEl.TryGetProperty("default_popup", out var bdpEl) && bdpEl.ValueKind == JsonValueKind.String)
+            {
+                popupPath = (bdpEl.GetString() ?? "").TrimStart('/', '\\');
+            }
+
+            string optionsPath = "";
+            if (root.TryGetProperty("options_ui", out var optUiEl) && optUiEl.ValueKind == JsonValueKind.Object &&
+                optUiEl.TryGetProperty("page", out var optPageEl) && optPageEl.ValueKind == JsonValueKind.String)
+            {
+                optionsPath = (optPageEl.GetString() ?? "").TrimStart('/', '\\');
+            }
+            else if (root.TryGetProperty("options_page", out var optPgEl) && optPgEl.ValueKind == JsonValueKind.String)
+            {
+                optionsPath = (optPgEl.GetString() ?? "").TrimStart('/', '\\');
+            }
+
+            var matches = new List<string>();
+            var jsBundle = new StringBuilder();
+            var cssBundle = new StringBuilder();
+            if (root.TryGetProperty("content_scripts", out var csArr) && csArr.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var cs in csArr.EnumerateArray())
+                {
+                    if (cs.TryGetProperty("matches", out var mArr) && mArr.ValueKind == JsonValueKind.Array)
+                    {
+                        foreach (var m in mArr.EnumerateArray())
+                        {
+                            string? pat = m.GetString();
+                            if (!string.IsNullOrWhiteSpace(pat)) matches.Add(pat);
+                        }
+                    }
+                    if (cs.TryGetProperty("js", out var jsArr) && jsArr.ValueKind == JsonValueKind.Array)
+                    {
+                        foreach (var j in jsArr.EnumerateArray())
+                        {
+                            string rel = (j.GetString() ?? "").TrimStart('.', '/', '\\').Replace('/', Path.DirectorySeparatorChar);
+                            string fullFile = Path.Combine(fullDir, rel);
+                            if (File.Exists(fullFile) && new FileInfo(fullFile).Length <= 512_000)
+                            {
+                                jsBundle.AppendLine(File.ReadAllText(fullFile, Encoding.UTF8));
+                            }
+                        }
+                    }
+                    if (cs.TryGetProperty("css", out var cssArr) && cssArr.ValueKind == JsonValueKind.Array)
+                    {
+                        foreach (var c in cssArr.EnumerateArray())
+                        {
+                            string rel = (c.GetString() ?? "").TrimStart('.', '/', '\\').Replace('/', Path.DirectorySeparatorChar);
+                            string fullFile = Path.Combine(fullDir, rel);
+                            if (File.Exists(fullFile) && new FileInfo(fullFile).Length <= 512_000)
+                            {
+                                cssBundle.AppendLine(File.ReadAllText(fullFile, Encoding.UTF8));
+                            }
+                        }
+                    }
+                }
+            }
+
+            string folderHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(fullDir.ToLowerInvariant())))[..10].ToLowerInvariant();
+            string cleanRuntimeId = (runtimeExtensionId ?? "").Trim();
+
+            return (true, new BrowserExtensionEntry
+            {
+                Id = "ext_unpacked_" + folderHash,
+                Name = name,
+                Version = version,
+                Description = description,
+                Category = $"Chrome MV{manifestVersion}",
+                Enabled = true,
+                BuiltIn = false,
+                ScriptKey = "custom_inline",
+                UrlPattern = matches.Count > 0 ? string.Join(", ", matches.Distinct()) : "*",
+                CustomJs = jsBundle.ToString(),
+                CustomCss = cssBundle.ToString(),
+                SourceLabel = !string.IsNullOrEmpty(cleanRuntimeId) ? "Unpacked (Chromium Runtime)" : "Unpacked Folder",
+                IsUnpacked = true,
+                LocalFolderPath = fullDir,
+                RuntimeExtensionId = cleanRuntimeId,
+                ManifestVersion = manifestVersion,
+                PopupPath = popupPath,
+                OptionsPath = optionsPath
+            }, "");
+        }
+        catch (Exception ex)
+        {
+            return (false, null, $"Failed to load unpacked extension: {ex.Message}");
+        }
+    }
+
+    public static async Task<PackExtensionResult> PackExtensionAsync(
+        string extensionDir,
+        string? privateKeyPemPath = null,
+        bool alsoCreateZip = true)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(extensionDir))
+                return new PackExtensionResult { Success = false, Error = "Select the extension root directory to pack." };
+
+            string fullDir = Path.GetFullPath(extensionDir.Trim().TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+            if (!Directory.Exists(fullDir))
+                return new PackExtensionResult { Success = false, Error = "Extension root directory does not exist." };
+
+            string manifestPath = Path.Combine(fullDir, "manifest.json");
+            if (!File.Exists(manifestPath))
+                return new PackExtensionResult { Success = false, Error = "manifest.json was not found inside the extension root directory." };
+
+            string manifestText = await File.ReadAllTextAsync(manifestPath, Encoding.UTF8);
+            string extName = new DirectoryInfo(fullDir).Name;
+            string extVersion = "1.0.0";
+            using (var doc = JsonDocument.Parse(manifestText))
+            {
+                var root = doc.RootElement;
+                var locales = LoadUnpackedLocaleMessages(fullDir, root);
+                if (root.TryGetProperty("name", out var nEl) && nEl.ValueKind == JsonValueKind.String)
+                {
+                    string resolved = ResolveManifestMsg(nEl.GetString() ?? "", locales);
+                    if (!string.IsNullOrWhiteSpace(resolved)) extName = resolved;
+                }
+                if (root.TryGetProperty("version", out var vEl) && vEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(vEl.GetString()))
+                {
+                    extVersion = vEl.GetString()!;
+                }
+            }
+
+            string dirName = new DirectoryInfo(fullDir).Name;
+            string parentDir = Directory.GetParent(fullDir)?.FullName ?? fullDir;
+            string baseOut = Path.Combine(parentDir, dirName);
+            string crxPath = baseOut + ".crx";
+            string zipPath = alsoCreateZip ? (baseOut + ".zip") : "";
+            string pemPath = string.IsNullOrWhiteSpace(privateKeyPemPath)
+                ? (baseOut + ".pem")
+                : Path.GetFullPath(privateKeyPemPath.Trim());
+
+            using RSA rsa = RSA.Create(2048);
+            bool reusedPem = false;
+            if (!string.IsNullOrWhiteSpace(privateKeyPemPath))
+            {
+                if (!File.Exists(pemPath))
+                    return new PackExtensionResult { Success = false, Error = "Specified private key (.pem) file was not found." };
+                string pemContent = await File.ReadAllTextAsync(pemPath, Encoding.UTF8);
+                rsa.ImportFromPem(pemContent);
+                reusedPem = true;
+            }
+            else if (File.Exists(pemPath))
+            {
+                string existingPem = await File.ReadAllTextAsync(pemPath, Encoding.UTF8);
+                rsa.ImportFromPem(existingPem);
+                reusedPem = true;
+            }
+            else
+            {
+                string generatedPem = rsa.ExportPkcs8PrivateKeyPem();
+                await File.WriteAllTextAsync(pemPath, generatedPem, Encoding.ASCII);
+            }
+
+            byte[] zipBytes;
+            int fileCount = 0;
+            using (var zipMs = new MemoryStream())
+            {
+                using (var archive = new ZipArchive(zipMs, ZipArchiveMode.Create, leaveOpen: true))
+                {
+                    foreach (string file in Directory.EnumerateFiles(fullDir, "*", SearchOption.AllDirectories))
+                    {
+                        string fileFull = Path.GetFullPath(file);
+                        if (string.Equals(fileFull, crxPath, StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(fileFull, pemPath, StringComparison.OrdinalIgnoreCase) ||
+                            (!string.IsNullOrEmpty(zipPath) && string.Equals(fileFull, zipPath, StringComparison.OrdinalIgnoreCase)))
+                        {
+                            continue;
+                        }
+                        string rel = Path.GetRelativePath(fullDir, fileFull).Replace('\\', '/');
+                        if (rel.StartsWith(".git/", StringComparison.OrdinalIgnoreCase) ||
+                            rel.StartsWith(".vs/", StringComparison.OrdinalIgnoreCase) ||
+                            rel.StartsWith(".vscode/", StringComparison.OrdinalIgnoreCase) ||
+                            rel.Equals(".DS_Store", StringComparison.OrdinalIgnoreCase) ||
+                            rel.EndsWith("/.DS_Store", StringComparison.OrdinalIgnoreCase) ||
+                            rel.Equals("Thumbs.db", StringComparison.OrdinalIgnoreCase) ||
+                            rel.EndsWith("/Thumbs.db", StringComparison.OrdinalIgnoreCase))
+                        {
+                            continue;
+                        }
+                        archive.CreateEntryFromFile(fileFull, rel, CompressionLevel.Optimal);
+                        fileCount++;
+                    }
+                }
+                zipBytes = zipMs.ToArray();
+            }
+
+            if (fileCount == 0)
+                return new PackExtensionResult { Success = false, Error = "No extension files found to pack." };
+
+            byte[] spkiBytes = rsa.ExportSubjectPublicKeyInfo();
+            byte[] crxIdBytes = SHA256.HashData(spkiBytes)[..16];
+            string extensionId = FormatChromeExtensionId(crxIdBytes);
+
+            byte[] signedDataBytes = EncodeProtoBytesField(1, crxIdBytes);
+            byte[] prefix = Encoding.ASCII.GetBytes("CRX3 SignedData\0");
+            byte[] signedDataLenLe = new byte[4];
+            BinaryPrimitives.WriteUInt32LittleEndian(signedDataLenLe, (uint)signedDataBytes.Length);
+
+            byte[] toSign = new byte[prefix.Length + signedDataLenLe.Length + signedDataBytes.Length + zipBytes.Length];
+            int offset = 0;
+            Buffer.BlockCopy(prefix, 0, toSign, offset, prefix.Length); offset += prefix.Length;
+            Buffer.BlockCopy(signedDataLenLe, 0, toSign, offset, signedDataLenLe.Length); offset += signedDataLenLe.Length;
+            Buffer.BlockCopy(signedDataBytes, 0, toSign, offset, signedDataBytes.Length); offset += signedDataBytes.Length;
+            Buffer.BlockCopy(zipBytes, 0, toSign, offset, zipBytes.Length);
+
+            byte[] signature = rsa.SignData(toSign, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+            byte[] proofBytes = ConcatBytes(
+                EncodeProtoBytesField(1, spkiBytes),
+                EncodeProtoBytesField(2, signature));
+            byte[] headerBytes = ConcatBytes(
+                EncodeProtoBytesField(2, proofBytes),
+                EncodeProtoBytesField(10000, signedDataBytes));
+
+            using (var fs = new FileStream(crxPath, FileMode.Create, FileAccess.Write, FileShare.None))
+            {
+                await fs.WriteAsync(Encoding.ASCII.GetBytes("Cr24"));
+                byte[] meta = new byte[8];
+                BinaryPrimitives.WriteUInt32LittleEndian(meta.AsSpan(0, 4), 3u);
+                BinaryPrimitives.WriteUInt32LittleEndian(meta.AsSpan(4, 4), (uint)headerBytes.Length);
+                await fs.WriteAsync(meta);
+                await fs.WriteAsync(headerBytes);
+                await fs.WriteAsync(zipBytes);
+            }
+
+            if (alsoCreateZip && !string.IsNullOrEmpty(zipPath))
+            {
+                await File.WriteAllBytesAsync(zipPath, zipBytes);
+            }
+
+            return new PackExtensionResult
+            {
+                Success = true,
+                ExtensionName = extName,
+                Version = extVersion,
+                ExtensionId = extensionId,
+                CrxPath = crxPath,
+                PemPath = pemPath,
+                ZipPath = zipPath,
+                FileCount = fileCount,
+                ReusedPem = reusedPem
+            };
+        }
+        catch (Exception ex)
+        {
+            return new PackExtensionResult { Success = false, Error = $"Pack failed: {ex.Message}" };
+        }
+    }
+
+    private static Dictionary<string, string> LoadUnpackedLocaleMessages(string folderPath, JsonElement manifestRoot)
+    {
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            string defaultLocale = manifestRoot.TryGetProperty("default_locale", out var dlEl) && dlEl.ValueKind == JsonValueKind.String
+                ? (dlEl.GetString() ?? "en")
+                : "en";
+            string[] candidates =
+            {
+                Path.Combine(folderPath, "_locales", defaultLocale, "messages.json"),
+                Path.Combine(folderPath, "_locales", "en", "messages.json"),
+                Path.Combine(folderPath, "_locales", "en_US", "messages.json")
+            };
+            string? msgPath = candidates.FirstOrDefault(File.Exists);
+            if (msgPath == null) return map;
+            using var doc = JsonDocument.Parse(File.ReadAllText(msgPath, Encoding.UTF8));
+            if (doc.RootElement.ValueKind != JsonValueKind.Object) return map;
+            foreach (var prop in doc.RootElement.EnumerateObject())
+            {
+                if (prop.Value.ValueKind == JsonValueKind.Object &&
+                    prop.Value.TryGetProperty("message", out var mEl) &&
+                    mEl.ValueKind == JsonValueKind.String)
+                {
+                    map[prop.Name] = mEl.GetString() ?? "";
+                }
+            }
+        }
+        catch
+        {
+            // Ignore malformed locale messages cleanly
+        }
+        return map;
+    }
+
+    private static string ResolveManifestMsg(string value, Dictionary<string, string> messages)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return "";
+        if (value.StartsWith("__MSG_", StringComparison.Ordinal) && value.EndsWith("__", StringComparison.Ordinal) && value.Length > 8)
+        {
+            string key = value[6..^2];
+            if (messages.TryGetValue(key, out string? localized) && !string.IsNullOrWhiteSpace(localized))
+            {
+                return localized;
+            }
+            return "";
+        }
+        return value;
+    }
+
+    private static string FormatChromeExtensionId(byte[] crxId16)
+    {
+        Span<char> chars = stackalloc char[32];
+        for (int i = 0; i < 16; i++)
+        {
+            byte b = crxId16[i];
+            chars[i * 2] = (char)('a' + ((b >> 4) & 0x0F));
+            chars[i * 2 + 1] = (char)('a' + (b & 0x0F));
+        }
+        return new string(chars);
+    }
+
+    private static byte[] EncodeProtoBytesField(int fieldNumber, byte[] payload)
+    {
+        using var ms = new MemoryStream();
+        WriteProtoVarint(ms, ((ulong)fieldNumber << 3) | 2UL);
+        WriteProtoVarint(ms, (ulong)payload.Length);
+        ms.Write(payload, 0, payload.Length);
+        return ms.ToArray();
+    }
+
+    private static void WriteProtoVarint(Stream stream, ulong value)
+    {
+        while (value >= 0x80)
+        {
+            stream.WriteByte((byte)((value & 0x7F) | 0x80));
+            value >>= 7;
+        }
+        stream.WriteByte((byte)value);
+    }
+
+    private static byte[] ConcatBytes(byte[] first, byte[] second)
+    {
+        byte[] result = new byte[first.Length + second.Length];
+        Buffer.BlockCopy(first, 0, result, 0, first.Length);
+        Buffer.BlockCopy(second, 0, result, first.Length, second.Length);
+        return result;
     }
 
     private const string YouTubeAdSkipScript = @"(function(){

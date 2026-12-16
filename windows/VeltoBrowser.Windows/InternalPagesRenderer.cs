@@ -28,6 +28,7 @@ public sealed class VeltoInternalStatePayload
     public bool HttpsOnlyEnabled { get; init; }
     public int ZoomPercent { get; init; } = 100;
     public string CustomProxyAddress { get; init; } = "";
+    public bool ExtensionDeveloperMode { get; init; } = true;
     public string CurrentVersion { get; init; } = VeltoUpdaterService.GetCurrentVersionLabel();
     public bool PcInstalled { get; init; }
     public bool RunningFromInstallDir { get; init; }
@@ -1473,7 +1474,9 @@ public static class InternalPagesRenderer
       unlock: `<rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/>`,
       sidebar: `<rect x="3" y="3" width="18" height="18" rx="3"/><line x1="9" y1="3" x2="9" y2="21"/>`,
       user: `<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>`,
-      cloud: `<path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/>`
+      cloud: `<path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/>`,
+      folder: `<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>`,
+      refresh: `<path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/>`
     };
     return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${map[name] || ""}</svg>`;
   };
@@ -2235,7 +2238,7 @@ public static class InternalPagesRenderer
   const renderExtItems = () => {
     const q = extFilter.trim().toLowerCase();
     const list = state.extensions.filter(e =>
-      !q || (e.name + " " + e.description + " " + e.sourceLabel).toLowerCase().includes(q));
+      !q || (e.name + " " + e.description + " " + e.sourceLabel + " " + (e.runtimeExtensionId || "") + " " + (e.localFolderPath || "")).toLowerCase().includes(q));
     if (list.length === 0) {
       return `<div class="card" style="grid-column:1/-1"><div style="color:var(--muted)">No extensions match your filter.</div></div>`;
     }
@@ -2245,7 +2248,10 @@ public static class InternalPagesRenderer
           <div style="display:flex;gap:12px;align-items:center;min-width:0">
             <div class="quick-icon" style="background:${ext.enabled ? "rgba(59,130,246,0.14)" : "var(--card-soft)"}">${iconSvg(ext.builtIn ? "shield" : "ext", 18, ext.enabled ? "var(--accent)" : "var(--muted)")}</div>
             <div style="min-width:0">
-              <div style="font-weight:700;font-size:14.5px">${esc(ext.name)}</div>
+              <div style="font-weight:700;font-size:14.5px;display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                <span>${esc(ext.name)}</span>
+                ${ext.isUnpacked && ext.manifestVersion ? `<span class="pill accent" style="font-size:10px;padding:2px 7px">MV${ext.manifestVersion}</span>` : ""}
+              </div>
               <div style="font-size:11.5px;color:var(--muted)">v${esc(ext.version)} · ${esc(ext.sourceLabel)}</div>
             </div>
           </div>
@@ -2255,10 +2261,20 @@ public static class InternalPagesRenderer
           </label>
         </div>
         <div style="font-size:13px;color:var(--muted);line-height:1.48">${esc(ext.description)}</div>
+        ${state.extensionDeveloperMode && ext.isUnpacked ? `
+          <div style="padding:8px 10px;border-radius:10px;background:var(--card-soft);border:1px solid var(--border);font-size:11.5px;line-height:1.45;color:var(--muted);display:flex;flex-direction:column;gap:3px">
+            ${ext.runtimeExtensionId ? `<div><strong style="color:var(--text)">ID:</strong> <span style="font-family:Consolas,monospace;user-select:all">${esc(ext.runtimeExtensionId)}</span></div>` : ""}
+            ${ext.localFolderPath ? `<div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(ext.localFolderPath)}"><strong style="color:var(--text)">Folder:</strong> ${esc(ext.localFolderPath)}</div>` : ""}
+          </div>
+        ` : ""}
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:auto;padding-top:6px;flex-wrap:wrap">
           <span class="pill accent">Match: ${esc(ext.urlPattern)}</span>
           <div style="display:flex;gap:6px;flex-wrap:wrap">
             ${ext.scriptKey === "fake_fill" ? `<button class="btn-primary" style="padding:5px 12px;font-size:12px" onclick="send('velto_fake_fill_run')" title="Populate all form inputs on your active web tab (Alt+Shift+F)">⚡ Fill Active Tab</button>` : ""}
+            ${ext.isUnpacked && ext.runtimeExtensionId && ext.popupPath ? `<button class="btn-soft" style="padding:5px 10px;font-size:12px" data-rid="${esc(ext.runtimeExtensionId)}" data-rel="${esc(ext.popupPath)}" onclick="send('velto_ext_open_page', { runtimeId: this.dataset.rid, relPath: this.dataset.rel })">Popup</button>` : ""}
+            ${ext.isUnpacked && ext.runtimeExtensionId && ext.optionsPath ? `<button class="btn-soft" style="padding:5px 10px;font-size:12px" data-rid="${esc(ext.runtimeExtensionId)}" data-rel="${esc(ext.optionsPath)}" onclick="send('velto_ext_open_page', { runtimeId: this.dataset.rid, relPath: this.dataset.rel })">Options</button>` : ""}
+            ${ext.isUnpacked && ext.localFolderPath ? `<button class="btn-soft" style="padding:5px 10px;font-size:12px" data-id="${esc(ext.id)}" onclick="send('velto_ext_reload_unpacked', { id: this.dataset.id })" title="Reload manifest and files from disk">${iconSvg("refresh", 12, "currentColor")} Reload</button>` : ""}
+            ${ext.isUnpacked && ext.localFolderPath ? `<button class="btn-soft" style="padding:5px 10px;font-size:12px" data-dir="${esc(ext.localFolderPath)}" onclick="window.__openPackExtModal(this.dataset.dir)">Pack</button>` : ""}
             ${!ext.builtIn ? `<button class="btn-soft" style="padding:5px 10px;font-size:12px" data-id="${esc(ext.id)}" onclick="window.__openExtEditor(this.dataset.id)">Edit Code</button>` : ""}
             ${!ext.builtIn ? `<button class="btn-danger" style="padding:5px 10px;font-size:12px" data-id="${esc(ext.id)}" onclick="send('velto_ext_remove', { id: this.dataset.id })">Remove</button>` : ""}
           </div>
@@ -2270,18 +2286,39 @@ public static class InternalPagesRenderer
   const renderExtensions = () => {
     const activeCount = state.extensions.filter(e => e.enabled).length;
     const customCount = state.extensions.filter(e => !e.builtIn).length;
+    const unpackedCount = state.extensions.filter(e => e.isUnpacked).length;
     return `
       <div class="page-header">
         <div>
           <h1 class="page-title">Extensions</h1>
-          <p class="page-sub">Manage built-in shields, Chrome Web Store packages (.crx / .zip), Userscripts &amp; custom JS/CSS.</p>
+          <p class="page-sub">Load unpacked Chrome folders, pack signed .crx + .pem packages, or install Chrome Web Store &amp; Userscripts.</p>
         </div>
-        <div style="display:flex;flex-wrap:wrap;gap:8px">
+        <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center">
+          <div class="btn-soft" style="gap:8px;padding:6px 12px" title="Show Chrome Developer Mode tools for loading and packing local extensions">
+            <span style="font-size:12.5px;font-weight:700">Developer mode</span>
+            <label class="switch" style="transform:scale(0.86);margin:-2px 0">
+              <input type="checkbox" ${state.extensionDeveloperMode ? "checked" : ""} onchange="send('velto_ext_dev_mode', { enabled: this.checked })" />
+              <span class="slider"></span>
+            </label>
+          </div>
           <button class="btn-soft" onclick="send('velto_ext_import_file')">Import .zip / .crx / .user.js</button>
           <button class="btn-soft" onclick="window.__openExtEditor(null)">New Custom JS / CSS</button>
           <button class="btn-primary" onclick="window.__nav('https://chromewebstore.google.com')">Chrome Web Store</button>
         </div>
       </div>
+
+      ${state.extensionDeveloperMode ? `
+        <div class="row-card" style="justify-content:space-between;flex-wrap:wrap;gap:12px;margin-bottom:16px;background:linear-gradient(135deg, rgba(59,130,246,0.12), rgba(6,182,212,0.08));border-color:rgba(59,130,246,0.34)">
+          <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
+            <button class="btn-primary" onclick="send('velto_ext_load_unpacked')">${iconSvg("folder", 14, "#fff")} Load unpacked</button>
+            <button class="btn-soft" onclick="window.__openPackExtModal('')">${iconSvg("lock", 14, "var(--accent)")} Pack extension</button>
+            ${unpackedCount > 0 ? `<button class="btn-soft" onclick="send('velto_ext_reload_all_unpacked')">${iconSvg("refresh", 14, "var(--emerald)")} Update (${unpackedCount})</button>` : ""}
+          </div>
+          <div style="font-size:12px;color:var(--muted)">
+            Chromium Extension Runtime enabled · Select any folder with <strong style="color:var(--text)">manifest.json</strong> or pack to signed <strong style="color:var(--text)">.crx + .pem</strong>.
+          </div>
+        </div>
+      ` : ""}
 
       <div class="kpi-strip">
         <div class="kpi-card">
@@ -2294,7 +2331,7 @@ public static class InternalPagesRenderer
         </div>
         <div class="kpi-card">
           <div class="quick-icon" style="background:rgba(6,182,212,0.14)">${iconSvg("plus", 18, "var(--cyan)")}</div>
-          <div><div class="kpi-val">${customCount}</div><div class="kpi-lbl">Imported &amp; Custom</div></div>
+          <div><div class="kpi-val">${customCount}</div><div class="kpi-lbl">Unpacked &amp; Custom (${unpackedCount} local)</div></div>
         </div>
       </div>
 
@@ -3468,6 +3505,86 @@ public static class InternalPagesRenderer
         <button class="btn-primary" onclick="send('velto_ext_upsert',{id:${JSON.stringify(id)},name:document.getElementById('m-ex-n').value,urlPattern:document.getElementById('m-ex-p').value,description:document.getElementById('m-ex-d').value,customJs:document.getElementById('m-ex-js').value,customCss:document.getElementById('m-ex-css').value}); document.getElementById('modal-root').classList.remove('open'); toast('Extension saved');">Save Extension</button>
       </div>
     `);
+  };
+
+  window.__openPackExtModal = (prefillDir = "") => {
+    openModal(`
+      <div style="display:flex;align-items:center;gap:10px;margin-bottom:12px">
+        <div class="quick-icon" style="width:36px;height:36px;border-radius:10px;background:rgba(59,130,246,0.16)">${iconSvg("ext", 18, "var(--accent)")}</div>
+        <div>
+          <h3 style="margin:0;font-size:17px">Pack Chrome Extension</h3>
+          <div style="font-size:11.5px;color:var(--muted)">Creates a CRX3 signed <strong style="color:var(--text)">.crx</strong> package + RSA-2048 <strong style="color:var(--text)">.pem</strong> private key</div>
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label>Extension root directory</label>
+        <div style="display:flex;gap:6px">
+          <input id="pack-root-dir" class="input-field" style="flex:1" value="${esc(prefillDir || "")}" placeholder="C:\\path\\to\\extension-folder (containing manifest.json)" />
+          <button type="button" class="btn-soft" onclick="send('velto_ext_browse_pack_dir')">Browse</button>
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label>Private key file (.pem, optional)</label>
+        <div style="display:flex;gap:6px">
+          <input id="pack-pem-file" class="input-field" style="flex:1" placeholder="Leave blank to generate/reuse <folder>.pem automatically" />
+          <button type="button" class="btn-soft" onclick="send('velto_ext_browse_pack_pem')">Browse</button>
+        </div>
+      </div>
+
+      <label style="display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--muted);margin-bottom:14px;cursor:pointer">
+        <input id="pack-also-zip" type="checkbox" checked />
+        <span>Also export portable <strong style="color:var(--text)">.zip</strong> archive alongside <strong style="color:var(--text)">.crx</strong> and <strong style="color:var(--text)">.pem</strong></span>
+      </label>
+
+      <div id="pack-result-box" style="display:none;padding:12px;border-radius:12px;background:var(--card-soft);border:1px solid var(--border);margin-bottom:14px;font-size:12px;line-height:1.5"></div>
+
+      <div style="display:flex;justify-content:flex-end;gap:8px">
+        <button type="button" class="btn-soft" onclick="document.getElementById('modal-root').classList.remove('open')">Close</button>
+        <button id="pack-submit-btn" type="button" class="btn-primary" onclick="
+          const rootDir=document.getElementById('pack-root-dir').value.trim();
+          const pemPath=document.getElementById('pack-pem-file').value.trim();
+          const alsoZip=document.getElementById('pack-also-zip').checked;
+          if(!rootDir){toast('Select the extension root directory');return;}
+          this.disabled=true; this.textContent='Packing...';
+          send('velto_ext_pack',{rootDir,pemPath,alsoZip});
+        ">Pack extension</button>
+      </div>
+    `);
+  };
+
+  window.veltoSetPackField = (kind, value) => {
+    const el = document.getElementById(kind === "pem" ? "pack-pem-file" : "pack-root-dir");
+    if (el) el.value = value || "";
+  };
+
+  window.veltoShowPackResult = (res) => {
+    const btn = document.getElementById("pack-submit-btn");
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "Pack extension";
+    }
+    const box = document.getElementById("pack-result-box");
+    if (!box || !res) return;
+    box.style.display = "block";
+    if (!res.success) {
+      box.style.borderColor = "rgba(239,68,68,0.45)";
+      box.innerHTML = `<div style="color:var(--rose);font-weight:700">${esc(res.error || "Pack failed")}</div>`;
+      return;
+    }
+    box.style.borderColor = "rgba(16,185,129,0.45)";
+    box.innerHTML = `
+      <div style="color:var(--emerald);font-weight:800;margin-bottom:6px">Packed ${esc(res.extensionName)} v${esc(res.version)} (${res.fileCount} files)</div>
+      <div style="color:var(--muted);margin-bottom:4px"><strong style="color:var(--text)">Extension ID:</strong> <span style="font-family:Consolas,monospace;user-select:all">${esc(res.extensionId)}</span></div>
+      <div style="color:var(--muted);word-break:break-all;margin-bottom:3px"><strong style="color:var(--text)">CRX Package:</strong> ${esc(res.crxPath)}</div>
+      <div style="color:var(--muted);word-break:break-all;margin-bottom:3px"><strong style="color:var(--text)">Private Key${res.reusedPem ? " (Reused)" : " (New)"}:</strong> ${esc(res.pemPath)}</div>
+      ${res.zipPath ? `<div style="color:var(--muted);word-break:break-all;margin-bottom:8px"><strong style="color:var(--text)">ZIP Archive:</strong> ${esc(res.zipPath)}</div>` : ""}
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+        <button type="button" class="btn-soft" style="padding:5px 10px;font-size:11.5px" data-path="${esc(res.crxPath)}" onclick="send('velto_ext_open_folder',{path:this.dataset.path})">Show in Folder</button>
+        <button type="button" class="btn-primary" style="padding:5px 10px;font-size:11.5px" data-path="${esc(res.crxPath)}" onclick="send('velto_ext_import_crx_path',{filePath:this.dataset.path})">Install Packed .crx</button>
+      </div>
+    `;
   };
 
   window.__openBackupModal = (mode = "export") => {

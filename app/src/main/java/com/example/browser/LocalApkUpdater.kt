@@ -51,6 +51,13 @@ object LocalApkUpdater {
     const val RELEASES_PAGE_URL =
         "https://github.com/$DEFAULT_GITHUB_OWNER/$DEFAULT_GITHUB_REPO/releases/latest"
 
+    @Volatile
+    private var cachedReleaseState: AppUpdateState.Ready? = null
+    @Volatile
+    private var cachedEtag: String? = null
+    @Volatile
+    private var cachedAtMs: Long = 0L
+
     suspend fun checkGitHubReleaseUpdate(
         owner: String = DEFAULT_GITHUB_OWNER,
         repo: String = DEFAULT_GITHUB_REPO
@@ -59,6 +66,11 @@ object LocalApkUpdater {
         val cleanRepo = repo.trim().ifBlank { DEFAULT_GITHUB_REPO }
         val releasesFallbackUrl = "https://github.com/$cleanOwner/$cleanRepo/releases/latest"
         val apiUrl = "https://api.github.com/repos/$cleanOwner/$cleanRepo/releases/latest"
+        val now = System.currentTimeMillis()
+        val prevReady = cachedReleaseState
+        if (prevReady != null && (now - cachedAtMs) < 90_000L) {
+            return@withContext prevReady
+        }
         var connection: HttpURLConnection? = null
         try {
             connection = (URL(apiUrl).openConnection() as HttpURLConnection).apply {
@@ -67,22 +79,43 @@ object LocalApkUpdater {
                 readTimeout = 12_000
                 setRequestProperty("Accept", "application/vnd.github+json")
                 setRequestProperty("User-Agent", "Velto-Browser/${BuildConfig.VERSION_NAME}")
+                cachedEtag?.takeIf { prevReady != null && it.isNotBlank() }?.let { etag ->
+                    setRequestProperty("If-None-Match", etag)
+                }
             }
 
             val code = connection.responseCode
-            if (code == HttpURLConnection.HTTP_NOT_FOUND || code == HttpURLConnection.HTTP_UNAUTHORIZED || code == HttpURLConnection.HTTP_FORBIDDEN) {
-                return@withContext AppUpdateState.Error(
-                    message = "Repository releases require GitHub sign-in or no public release is published yet. Open the release page inside Velto-Browser to download your APK.",
-                    fallbackReleasesUrl = releasesFallbackUrl
-                )
+            if (code == HttpURLConnection.HTTP_NOT_MODIFIED && prevReady != null) {
+                cachedAtMs = System.currentTimeMillis()
+                return@withContext prevReady
             }
-            if (code !in 200..299) {
+            if (code == HttpURLConnection.HTTP_FORBIDDEN || code == 429 || code !in 200..299) {
+                val webFallback = checkViaGitHubWebFallback(cleanOwner, cleanRepo, releasesFallbackUrl)
+                if (webFallback != null) {
+                    cachedReleaseState = webFallback
+                    cachedAtMs = System.currentTimeMillis()
+                    return@withContext webFallback
+                }
+                if (prevReady != null) {
+                    return@withContext prevReady
+                }
+                if (code == HttpURLConnection.HTTP_NOT_FOUND || code == HttpURLConnection.HTTP_UNAUTHORIZED || code == HttpURLConnection.HTTP_FORBIDDEN) {
+                    return@withContext AppUpdateState.Error(
+                        message = if (code == HttpURLConnection.HTTP_FORBIDDEN) {
+                            "GitHub API rate limit reached and release page fallback could not connect. Open the release page inside Velto-Browser to download your APK."
+                        } else {
+                            "Repository releases require GitHub sign-in or no public release is published yet. Open the release page inside Velto-Browser to download your APK."
+                        },
+                        fallbackReleasesUrl = releasesFallbackUrl
+                    )
+                }
                 return@withContext AppUpdateState.Error(
                     message = "GitHub release check returned HTTP $code.",
                     fallbackReleasesUrl = releasesFallbackUrl
                 )
             }
 
+            val nextEtag = connection.getHeaderField("ETag")
             val rawJson = connection.inputStream.bufferedReader().use { it.readText() }
             val json = JSONObject(rawJson)
             val tagName = json.optString("tag_name", "").ifBlank { "v${BuildConfig.VERSION_NAME}" }
@@ -128,7 +161,7 @@ object LocalApkUpdater {
                 currentVersionCode = BuildConfig.VERSION_CODE
             )
 
-            AppUpdateState.Ready(
+            val ready = AppUpdateState.Ready(
                 AppUpdateInfo(
                     tagName = tagName,
                     releaseTitle = releaseTitle,
@@ -144,13 +177,171 @@ object LocalApkUpdater {
                     windowsExeSizeMb = exeSizeMb
                 )
             )
+            cachedReleaseState = ready
+            if (!nextEtag.isNullOrBlank()) cachedEtag = nextEtag
+            cachedAtMs = System.currentTimeMillis()
+            ready
         } catch (e: Exception) {
-            AppUpdateState.Error(
+            val webFallback = checkViaGitHubWebFallback(cleanOwner, cleanRepo, releasesFallbackUrl)
+            if (webFallback != null) {
+                cachedReleaseState = webFallback
+                cachedAtMs = System.currentTimeMillis()
+                return@withContext webFallback
+            }
+            prevReady ?: AppUpdateState.Error(
                 message = e.localizedMessage ?: "Unable to connect to GitHub Releases.",
                 fallbackReleasesUrl = releasesFallbackUrl
             )
         } finally {
             connection?.disconnect()
+        }
+    }
+
+    private fun checkViaGitHubWebFallback(
+        owner: String,
+        repo: String,
+        releasesFallbackUrl: String
+    ): AppUpdateState.Ready? {
+        var pageConn: HttpURLConnection? = null
+        return try {
+            pageConn = (URL(releasesFallbackUrl).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                instanceFollowRedirects = true
+                connectTimeout = 10_000
+                readTimeout = 12_000
+                setRequestProperty("Accept", "text/html,application/xhtml+xml")
+                setRequestProperty("User-Agent", "Mozilla/5.0 (Android) Velto-Browser/${BuildConfig.VERSION_NAME}")
+            }
+            if (pageConn.responseCode !in 200..299) return null
+            val finalUrl = pageConn.url?.toString().orEmpty()
+            val html = pageConn.inputStream.bufferedReader().use { it.readText() }
+
+            val urlTagMatch = Regex("/releases/tag/([^/?#\\s]+)", RegexOption.IGNORE_CASE).find(finalUrl)
+            val htmlTagMatch = Regex("/$owner/$repo/releases/tag/([^\"'?#\\s<>]+)", RegexOption.IGNORE_CASE).find(html)
+            val tagName = (urlTagMatch?.groupValues?.get(1)
+                ?: htmlTagMatch?.groupValues?.get(1)
+                ?: fetchLatestTagFromAtom(owner, repo))
+                ?.let { Uri.decode(it.trim()) }
+                ?.takeIf { it.isNotBlank() }
+                ?: return null
+
+            var apkUrl: String? = null
+            var apkName = "Velto-Browser-$tagName.apk"
+            var exeUrl: String? = null
+            var exeName = "Velto-Browser-Windows.exe"
+
+            val expandedUrl = "https://github.com/$owner/$repo/releases/expanded_assets/${Uri.encode(tagName)}"
+            val expandedHtml = fetchSmallText(expandedUrl, extraHeader = "X-Requested-With" to "XMLHttpRequest")
+            val linkSources = listOfNotNull(expandedHtml, html)
+            val hrefRegex = Regex("href=[\"']([^\"']*?/releases/download/[^\"']+)[\"']", RegexOption.IGNORE_CASE)
+            for (src in linkSources) {
+                hrefRegex.findAll(src).forEach { match ->
+                    val raw = match.groupValues[1].replace("&amp;", "&")
+                    val full = if (raw.startsWith("http", ignoreCase = true)) raw else "https://github.com$raw"
+                    val clean = full.substringBefore('?')
+                    val fileName = clean.substringAfterLast('/')
+                    if (apkUrl == null && clean.endsWith(".apk", ignoreCase = true)) {
+                        apkUrl = full
+                        if (fileName.isNotBlank()) apkName = fileName
+                    } else if (exeUrl == null && clean.endsWith(".exe", ignoreCase = true)) {
+                        exeUrl = full
+                        if (fileName.isNotBlank()) exeName = fileName
+                    }
+                }
+            }
+
+            if (apkUrl == null) {
+                val candidate = "https://github.com/$owner/$repo/releases/download/${Uri.encode(tagName)}/Velto-Browser.apk"
+                if (probeUrlExists(candidate)) apkUrl = candidate
+            }
+            if (exeUrl == null) {
+                val candidate = "https://github.com/$owner/$repo/releases/download/${Uri.encode(tagName)}/Velto-Browser-Windows.exe"
+                if (probeUrlExists(candidate)) exeUrl = candidate
+            }
+
+            val bodyMatch = Regex("<div[^>]*class=[\"'][^\"']*markdown-body[^\"']*[\"'][^>]*>([\\s\\S]*?)</div>", RegexOption.IGNORE_CASE)
+                .find(html)
+            val rawNotes = bodyMatch?.groupValues?.get(1)
+                ?.replace(Regex("<(br|/p|/li|/h\\d)\\b[^>]*>", RegexOption.IGNORE_CASE), "\n")
+                ?.replace(Regex("<[^>]+>"), " ")
+                ?.replace("&amp;", "&")
+                ?.replace("&lt;", "<")
+                ?.replace("&gt;", ">")
+                ?.replace("&quot;", "\"")
+                .orEmpty()
+
+            val isNewer = isRemoteVersionNewer(
+                remoteTag = tagName,
+                currentVersionName = BuildConfig.VERSION_NAME,
+                currentVersionCode = BuildConfig.VERSION_CODE
+            )
+
+            AppUpdateState.Ready(
+                AppUpdateInfo(
+                    tagName = tagName,
+                    releaseTitle = "Velto-Browser $tagName",
+                    releaseNotes = cleanWhatsNewNotes(rawNotes),
+                    publishedDate = "",
+                    releaseHtmlUrl = "https://github.com/$owner/$repo/releases/tag/${Uri.encode(tagName)}",
+                    apkDownloadUrl = apkUrl,
+                    apkFileName = apkName,
+                    apkSizeMb = null,
+                    isUpdateAvailable = isNewer,
+                    windowsExeDownloadUrl = exeUrl,
+                    windowsExeFileName = exeName,
+                    windowsExeSizeMb = null
+                )
+            )
+        } catch (_: Exception) {
+            null
+        } finally {
+            pageConn?.disconnect()
+        }
+    }
+
+    private fun fetchLatestTagFromAtom(owner: String, repo: String): String? {
+        val xml = fetchSmallText("https://github.com/$owner/$repo/releases.atom") ?: return null
+        return Regex("/releases/tag/([^\"'<\\s]+)", RegexOption.IGNORE_CASE)
+            .find(xml)
+            ?.groupValues
+            ?.get(1)
+    }
+
+    private fun fetchSmallText(url: String, extraHeader: Pair<String, String>? = null): String? {
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                instanceFollowRedirects = true
+                connectTimeout = 8_000
+                readTimeout = 10_000
+                setRequestProperty("User-Agent", "Mozilla/5.0 (Android) Velto-Browser/${BuildConfig.VERSION_NAME}")
+                if (extraHeader != null) setRequestProperty(extraHeader.first, extraHeader.second)
+            }
+            if (conn.responseCode !in 200..299) null
+            else conn.inputStream.bufferedReader().use { it.readText() }
+        } catch (_: Exception) {
+            null
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    private fun probeUrlExists(url: String): Boolean {
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                requestMethod = "HEAD"
+                instanceFollowRedirects = true
+                connectTimeout = 6_000
+                readTimeout = 6_000
+                setRequestProperty("User-Agent", "Velto-Browser/${BuildConfig.VERSION_NAME}")
+            }
+            conn.responseCode in 200..299
+        } catch (_: Exception) {
+            false
+        } finally {
+            conn?.disconnect()
         }
     }
 

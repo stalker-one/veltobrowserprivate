@@ -380,6 +380,7 @@ public sealed class VeltoCloudSyncService
                 TryGetStr(f, "sourceLabel", out string eSrc);
                 TryGetBool(f, "enabled", out bool eEnabled);
                 TryGetBool(f, "builtIn", out bool eBuiltIn);
+                bool hasPinned = TryGetBool(f, "pinnedToToolbar", out bool ePinned);
 
                 extUpdates.Add((id, new BrowserExtensionEntry
                 {
@@ -394,7 +395,8 @@ public sealed class VeltoCloudSyncService
                     UrlPattern = string.IsNullOrWhiteSpace(ePat) ? "*" : ePat,
                     CustomJs = eJs ?? "",
                     CustomCss = eCss ?? "",
-                    SourceLabel = string.IsNullOrWhiteSpace(eSrc) ? "Velto Cloud" : eSrc
+                    SourceLabel = string.IsNullOrWhiteSpace(eSrc) ? "Velto Cloud" : eSrc,
+                    PinnedToToolbar = hasPinned && ePinned
                 }));
             }
             if (extUpdates.Count > 0)
@@ -407,6 +409,7 @@ public sealed class VeltoCloudSyncService
                         if (local != null)
                         {
                             local.Enabled = ce.Enabled;
+                            if (ce.PinnedToToolbar) local.PinnedToToolbar = true;
                             if (!local.BuiltIn)
                             {
                                 local.CustomJs = string.IsNullOrEmpty(ce.CustomJs) ? local.CustomJs : ce.CustomJs;
@@ -805,7 +808,8 @@ public sealed class VeltoCloudSyncService
             ["urlPattern"] = StrVal(Truncate(ext.UrlPattern, 500)),
             ["customJs"] = StrVal(Truncate(ext.CustomJs, 20000)),
             ["customCss"] = StrVal(Truncate(ext.CustomCss, 10000)),
-            ["sourceLabel"] = StrVal(Truncate(ext.SourceLabel, 120))
+            ["sourceLabel"] = StrVal(Truncate(ext.SourceLabel, 120)),
+            ["pinnedToToolbar"] = BoolVal(ext.PinnedToToolbar)
         };
         await CommitUpsertAsync(session.IdToken, path, fields);
     }

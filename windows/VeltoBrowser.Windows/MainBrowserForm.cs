@@ -122,6 +122,9 @@ public sealed class MainBrowserForm : Form
     private bool _isCheckingUpdate;
     private bool _pendingThemeStudioModal;
     private bool _pendingClearHistoryModal;
+    private bool _pendingPackExtensionModal;
+    private string? _pendingPackPrefillDir;
+    private string? _pendingEditExtensionId;
     private UpdateDownloadSnapshot _updateDownload = new("Idle", 0, 0, 0, null, null);
     private CancellationTokenSource? _updateDownloadCts;
 
@@ -172,6 +175,9 @@ public sealed class MainBrowserForm : Form
     private readonly VeltoIconButton _passwordsBtn = new() { IconKind = VeltoIconKind.Key, Size = new Size(32, 32), IconSize = 15 };
     private readonly VeltoIconButton _downloadsBtn = new() { IconKind = VeltoIconKind.Download, Size = new Size(32, 32), IconSize = 15 };
     private readonly VeltoIconButton _extBtn = new() { IconKind = VeltoIconKind.Extension, Size = new Size(32, 32), IconSize = 15 };
+    private readonly List<VeltoPinnedExtButton> _pinnedExtButtons = new();
+    private VeltoExtensionsPopover? _extensionsPopover;
+    private ExtensionPopupHostDialog? _extPopupDialog;
     private readonly VeltoIconButton _speedTestBtn = new() { IconKind = VeltoIconKind.SpeedTest, Size = new Size(32, 32), IconSize = 15 };
     private readonly VeltoIconButton _accountBtn = new() { IconKind = VeltoIconKind.UserAccount, Size = new Size(32, 32), IconSize = 15 };
     private readonly VeltoIconButton _menuBtn = new() { IconKind = VeltoIconKind.MoreDots, Size = new Size(32, 32), IconSize = 15 };
@@ -446,6 +452,7 @@ public sealed class MainBrowserForm : Form
         ApplyUiLayoutChrome();
         ApplyThemePalette();
         RebuildBookmarksBar();
+        RebuildPinnedExtensionsToolbar();
 
         _telemetryTimer.Tick += async (_, _) => await PushTelemetryToStartTabsAsync();
         _telemetryTimer.Start();
@@ -557,8 +564,43 @@ public sealed class MainBrowserForm : Form
             }
 
             int rx = w - marginX;
-            var rightBtns = new[] { _menuBtn, _accountBtn, _speedTestBtn, _extBtn, _downloadsBtn, _passwordsBtn, _shieldBtn };
-            foreach (var rBtn in rightBtns)
+            var fixedRightBtns = new[] { _menuBtn, _accountBtn, _speedTestBtn, _extBtn };
+            foreach (var rBtn in fixedRightBtns)
+            {
+                if (!rBtn.Visible) continue;
+                rx -= btnSize;
+                rBtn.SetBounds(rx, navY, btnSize, btnSize);
+                rx -= rightGap;
+            }
+
+            // Reserve space for _downloadsBtn, _passwordsBtn, _shieldBtn + minimum omnibox width before placing pinned extensions
+            int leftClusterReserve = Dpi(160) + (pillGap * 2);
+            if (_downloadsBtn.Visible) leftClusterReserve += btnSize + rightGap;
+            if (_passwordsBtn.Visible) leftClusterReserve += btnSize + rightGap;
+            if (_shieldBtn.Visible) leftClusterReserve += _shieldBtn.AutoMeasurePillWidth(52) + shieldGap;
+
+            for (int i = _pinnedExtButtons.Count - 1; i >= 0; i--)
+            {
+                var pBtn = _pinnedExtButtons[i];
+                if (rx - btnSize - rightGap - leftClusterReserve >= lx)
+                {
+                    rx -= btnSize;
+                    pBtn.Visible = true;
+                    pBtn.SetBounds(rx, navY, btnSize, btnSize);
+                    rx -= rightGap;
+                }
+                else
+                {
+                    pBtn.Visible = false;
+                }
+            }
+
+            if (_pinnedExtButtons.Any(b => b.Visible))
+            {
+                rx -= Dpi(2);
+            }
+
+            foreach (var rBtn in new[] { _downloadsBtn, _passwordsBtn, _shieldBtn })
             {
                 if (!rBtn.Visible) continue;
                 if (rBtn == _shieldBtn)
@@ -902,7 +944,14 @@ public sealed class MainBrowserForm : Form
         _autofillBtn.Click += (_, _) => ShowAutofillPopup();
         _passwordsBtn.Click += async (_, _) => await OpenOrFocusInternalTabAsync("velto://passwords");
         _downloadsBtn.Click += async (_, _) => await OpenOrFocusInternalTabAsync("velto://downloads");
-        _extBtn.Click += async (_, _) => await OpenOrFocusInternalTabAsync("velto://extensions");
+        _extBtn.Click += (_, _) => ToggleExtensionsPopover();
+        _extBtn.MouseUp += (_, e) =>
+        {
+            if (e.Button == MouseButtons.Right)
+            {
+                ShowExtensionsButtonQuickMenu();
+            }
+        };
         _speedTestBtn.Click += async (_, _) => await OpenOrFocusInternalTabAsync("velto://speedtest");
         _accountBtn.Click += (_, _) => ShowAccountMenu();
         _menuBtn.Click += (_, _) => ShowMainMenu();
@@ -1009,7 +1058,7 @@ public sealed class MainBrowserForm : Form
     {
         bool wide = Width >= Dpi(880);
         _passwordsBtn.Visible = wide;
-        _extBtn.Visible = wide;
+        _extBtn.Visible = true;
         _speedTestBtn.Visible = Width >= Dpi(980);
         _downloadsBtn.Visible = Width >= Dpi(760);
         LayoutToolbar();
@@ -1454,6 +1503,19 @@ public sealed class MainBrowserForm : Form
                 {
                     _pendingClearHistoryModal = false;
                     await core.ExecuteScriptAsync("if(window.__openClearHistModal) window.__openClearHistModal();");
+                }
+                if (_pendingPackExtensionModal && ReferenceEquals(_activeTab, tab) && r == "extensions")
+                {
+                    _pendingPackExtensionModal = false;
+                    string dirJson = InternalPagesRenderer.SerializeForScript(_pendingPackPrefillDir ?? "");
+                    _pendingPackPrefillDir = null;
+                    await core.ExecuteScriptAsync($"if(window.__openPackExtModal) window.__openPackExtModal({dirJson});");
+                }
+                if (!string.IsNullOrEmpty(_pendingEditExtensionId) && ReferenceEquals(_activeTab, tab) && r == "extensions")
+                {
+                    string idJson = InternalPagesRenderer.SerializeForScript(_pendingEditExtensionId);
+                    _pendingEditExtensionId = null;
+                    await core.ExecuteScriptAsync($"if(window.__openExtEditor) window.__openExtEditor({idJson});");
                 }
             }
 
@@ -2227,6 +2289,24 @@ public sealed class MainBrowserForm : Form
                         VeltoStorage.SaveSettings(_settings);
                         _cloudSync.QueueSettingsSync(_authSession, _settings, _shieldStats.TotalBlocked);
                     }
+                    RebuildPinnedExtensionsToolbar();
+                    _extensionsPopover?.RefreshList();
+                    await PushStateToOpenInternalTabsAsync();
+                }
+                break;
+            }
+            case "velto_ext_pin":
+            {
+                string id = GetStr(root, "id");
+                bool pinned = root.TryGetProperty("pinned", out var pEl) && pEl.ValueKind == JsonValueKind.True;
+                var ext = _extensions.FirstOrDefault(x => x.Id == id);
+                if (ext != null)
+                {
+                    ext.PinnedToToolbar = pinned;
+                    VeltoStorage.SaveExtensions(_extensions);
+                    _cloudSync.PushExtensionUpsert(_authSession, ext);
+                    RebuildPinnedExtensionsToolbar();
+                    _extensionsPopover?.RefreshList();
                     await PushStateToOpenInternalTabsAsync();
                 }
                 break;
@@ -2263,14 +2343,16 @@ public sealed class MainBrowserForm : Form
                     break;
                 }
 
+                var existingPrev = _extensions.FirstOrDefault(x =>
+                    x.IsUnpacked &&
+                    string.Equals(x.LocalFolderPath, ext.LocalFolderPath, StringComparison.OrdinalIgnoreCase));
+                ext.PinnedToToolbar = existingPrev?.PinnedToToolbar ?? true;
+
                 string runtimeNote = "";
                 if (tab.WebView.CoreWebView2 != null)
                 {
                     try
                     {
-                        var existingPrev = _extensions.FirstOrDefault(x =>
-                            x.IsUnpacked &&
-                            string.Equals(x.LocalFolderPath, ext.LocalFolderPath, StringComparison.OrdinalIgnoreCase));
                         if (existingPrev != null && !string.IsNullOrWhiteSpace(existingPrev.RuntimeExtensionId))
                         {
                             await RemoveNativeBrowserExtensionAsync(tab.WebView.CoreWebView2, existingPrev.RuntimeExtensionId);
@@ -2296,6 +2378,8 @@ public sealed class MainBrowserForm : Form
                 _extensions.Add(ext);
                 VeltoStorage.SaveExtensions(_extensions);
                 _cloudSync.PushExtensionUpsert(_authSession, ext);
+                RebuildPinnedExtensionsToolbar();
+                _extensionsPopover?.RefreshList();
                 await PushStateToOpenInternalTabsAsync();
                 await ShowWebToastAsync(tab, $"Loaded unpacked: {ext.Name} v{ext.Version}{runtimeNote}");
                 break;
@@ -2310,6 +2394,8 @@ public sealed class MainBrowserForm : Form
                 {
                     VeltoStorage.SaveExtensions(_extensions);
                     _cloudSync.PushExtensionUpsert(_authSession, refreshed);
+                    RebuildPinnedExtensionsToolbar();
+                    _extensionsPopover?.RefreshList();
                     await PushStateToOpenInternalTabsAsync();
                     await ShowWebToastAsync(tab, $"Reloaded {refreshed.Name} v{refreshed.Version}");
                 }
@@ -2334,6 +2420,8 @@ public sealed class MainBrowserForm : Form
                     if (ok) okCount++;
                 }
                 VeltoStorage.SaveExtensions(_extensions);
+                RebuildPinnedExtensionsToolbar();
+                _extensionsPopover?.RefreshList();
                 await PushStateToOpenInternalTabsAsync();
                 await ShowWebToastAsync(tab, $"Reloaded {okCount} unpacked extension(s)");
                 break;
@@ -2415,6 +2503,8 @@ public sealed class MainBrowserForm : Form
                     _extensions.Add(ext);
                     VeltoStorage.SaveExtensions(_extensions);
                     _cloudSync.PushExtensionUpsert(_authSession, ext);
+                    RebuildPinnedExtensionsToolbar();
+                    _extensionsPopover?.RefreshList();
                     await PushStateToOpenInternalTabsAsync();
                     await ShowWebToastAsync(tab, $"Installed packed package: {ext.Name}");
                 }
@@ -2464,6 +2554,8 @@ public sealed class MainBrowserForm : Form
                     _extensions.Add(ext);
                     VeltoStorage.SaveExtensions(_extensions);
                     _cloudSync.PushExtensionUpsert(_authSession, ext);
+                    RebuildPinnedExtensionsToolbar();
+                    _extensionsPopover?.RefreshList();
                     await PushStateToOpenInternalTabsAsync();
                     await ShowWebToastAsync(tab, $"Installed {ext.Name}");
                 }
@@ -2484,6 +2576,8 @@ public sealed class MainBrowserForm : Form
                         _extensions.Add(ext);
                         VeltoStorage.SaveExtensions(_extensions);
                         _cloudSync.PushExtensionUpsert(_authSession, ext);
+                        RebuildPinnedExtensionsToolbar();
+                        _extensionsPopover?.RefreshList();
                         await PushStateToOpenInternalTabsAsync();
                         await ShowWebToastAsync(tab, $"Imported {ext.Name}");
                     }
@@ -2534,6 +2628,8 @@ public sealed class MainBrowserForm : Form
                 }
                 VeltoStorage.SaveExtensions(_extensions);
                 _cloudSync.PushExtensionUpsert(_authSession, savedExt);
+                RebuildPinnedExtensionsToolbar();
+                _extensionsPopover?.RefreshList();
                 await PushStateToOpenInternalTabsAsync();
                 break;
             }
@@ -2548,6 +2644,8 @@ public sealed class MainBrowserForm : Form
                 _extensions.RemoveAll(e => e.Id == id && !e.BuiltIn);
                 VeltoStorage.SaveExtensions(_extensions);
                 _cloudSync.DeleteSubDocument(_authSession, "extensions", id);
+                RebuildPinnedExtensionsToolbar();
+                _extensionsPopover?.RefreshList();
                 await PushStateToOpenInternalTabsAsync();
                 break;
             }
@@ -2877,6 +2975,8 @@ public sealed class MainBrowserForm : Form
         {
             ext.Enabled = enabled;
             VeltoStorage.SaveExtensions(_extensions);
+            RebuildPinnedExtensionsToolbar();
+            _extensionsPopover?.RefreshList();
         }
     }
 
@@ -3059,6 +3159,7 @@ public sealed class MainBrowserForm : Form
             if (changed)
             {
                 VeltoStorage.SaveExtensions(_extensions);
+                RebuildPinnedExtensionsToolbar();
                 await PushStateToOpenInternalTabsAsync();
             }
         }
@@ -3146,6 +3247,7 @@ public sealed class MainBrowserForm : Form
         existing.ManifestVersion = refreshed.ManifestVersion;
         existing.PopupPath = refreshed.PopupPath;
         existing.OptionsPath = refreshed.OptionsPath;
+        existing.IconPath = refreshed.IconPath;
         return (true, existing, "");
     }
 
@@ -3213,6 +3315,7 @@ public sealed class MainBrowserForm : Form
         ApplyThemePalette();
         ApplyZoomAll();
         RebuildBookmarksBar();
+        RebuildPinnedExtensionsToolbar();
         RefreshDevToolsSettingsView();
         SyncToolbarFromActiveTab();
     }
@@ -3291,6 +3394,7 @@ public sealed class MainBrowserForm : Form
             ApplyZoomAll();
         }
         RebuildBookmarksBar();
+        RebuildPinnedExtensionsToolbar();
         SyncToolbarFromActiveTab();
         await PushStateToOpenInternalTabsAsync();
         if (showToastTab != null)
@@ -3460,7 +3564,7 @@ public sealed class MainBrowserForm : Form
         {
             await SyncUpdateModalToInternalTabsAsync();
         }
-        _releaseInfo = await VeltoUpdaterService.CheckLatestGitHubReleaseAsync();
+        _releaseInfo = await VeltoUpdaterService.CheckLatestGitHubReleaseAsync(forceRefresh: true);
         _isCheckingUpdate = false;
         _menuBtn.BadgeDotColor = _releaseInfo.IsUpdateAvailable ? _palette.Accent : null;
         _menuBtn.Invalidate();
@@ -5539,10 +5643,505 @@ public sealed class MainBrowserForm : Form
         _qrBtn.Invalidate();
         _bookmarkBtn.HoverColor = _palette.HoverOverlay;
 
+        ApplyPinnedExtensionsTheme();
+
         VeltoThemePalette.ApplyControlPaletteRecursive(_findBar, _palette);
         VeltoThemePalette.ApplyControlPaletteRecursive(_savePasswordBar, _palette);
         ApplyDevToolsTheme();
         VeltoThemePalette.ApplyWindowTitleBarTheme(this, _palette.IsDark);
+    }
+
+    private void RebuildPinnedExtensionsToolbar()
+    {
+        if (IsDisposed || _toolbarRow.IsDisposed) return;
+
+        foreach (var oldBtn in _pinnedExtButtons)
+        {
+            _toolbarRow.Controls.Remove(oldBtn);
+            oldBtn.Dispose();
+        }
+        _pinnedExtButtons.Clear();
+
+        foreach (var ext in _extensions.Where(e => e.PinnedToToolbar))
+        {
+            var captured = ext;
+            var btn = new VeltoPinnedExtButton(captured.Id)
+            {
+                Size = new Size(Dpi(32), Dpi(32)),
+                ExtensionEnabled = captured.Enabled,
+                FallbackIcon = VeltoExtensionsPopover.ResolveExtensionIconKind(captured),
+                UseMonogramBadge = string.IsNullOrWhiteSpace(captured.IconPath) && !captured.BuiltIn,
+                Monogram = VeltoExtensionsPopover.BuildMonogram(captured.Name),
+                ShowStatusDot = captured.IsUnpacked || captured.ScriptKey == "fake_fill" || !captured.Enabled
+            };
+            if (!string.IsNullOrWhiteSpace(captured.IconPath))
+            {
+                btn.SetCustomIconFromFile(captured.IconPath);
+            }
+
+            string tipAction = !captured.Enabled
+                ? "Disabled — Click to manage"
+                : (captured.ScriptKey == "fake_fill"
+                    ? "Click to fill forms (Alt+Shift+F)"
+                    : (captured.IsUnpacked && !string.IsNullOrWhiteSpace(captured.PopupPath)
+                        ? "Click to open extension popup"
+                        : "Click to run / manage"));
+            _toolTip.SetToolTip(btn, $"{captured.Name} ({tipAction} · Right-click for options)");
+
+            btn.Click += async (_, _) => await ExecuteExtensionPrimaryActionAsync(captured, btn);
+            btn.MouseUp += (_, e) =>
+            {
+                if (e.Button == MouseButtons.Right)
+                {
+                    var menu = BuildExtensionManageMenu(captured, closeHost: null);
+                    menu.Show(btn, new Point(btn.Width - Dpi(210), btn.Height + 4));
+                }
+            };
+
+            _pinnedExtButtons.Add(btn);
+            _toolbarRow.Controls.Add(btn);
+        }
+
+        ApplyPinnedExtensionsTheme();
+        LayoutToolbar();
+    }
+
+    private void ApplyPinnedExtensionsTheme()
+    {
+        foreach (var btn in _pinnedExtButtons)
+        {
+            var ext = _extensions.FirstOrDefault(e => e.Id == btn.ExtensionId);
+            btn.ExtensionEnabled = ext?.Enabled ?? true;
+            btn.AccentColor = _palette.Accent;
+            btn.IconColor = ext?.ScriptKey is "adblock" or "youtube_total_adblock" ? _palette.Emerald : _palette.TextPrimary;
+            btn.HoverColor = _palette.HoverOverlay;
+            btn.DisabledColor = _palette.TextMuted;
+            btn.StatusDotColor = _palette.Emerald;
+            btn.Invalidate();
+        }
+    }
+
+    private void ToggleExtensionsPopover()
+    {
+        if (_extensionsPopover != null && !_extensionsPopover.IsDisposed && _extensionsPopover.Visible)
+        {
+            _extensionsPopover.SafeClose();
+            _extensionsPopover = null;
+            return;
+        }
+
+        var pop = new VeltoExtensionsPopover(
+            _palette,
+            getExtensions: () => _extensions.ToList(),
+            buildManageMenu: BuildExtensionManageMenu,
+            onPrimaryAction: (ext, anchor) => _ = ExecuteExtensionPrimaryActionAsync(ext, anchor),
+            onTogglePin: (ext, pinned) => _ = ToggleExtensionPinnedStateAsync(ext, pinned),
+            onToggleEnabled: (ext, enabled) => _ = ToggleExtensionEnabledStateAsync(ext, enabled),
+            onLoadUnpacked: () => _ = LoadUnpackedExtensionInteractiveAsync(),
+            onPackExtension: () => _ = OpenPackExtensionModalAsync(),
+            onOpenManagePage: () => _ = OpenOrFocusInternalTabAsync("velto://extensions"),
+            getDevMode: () => _settings.ExtensionDeveloperMode,
+            onToggleDevMode: enabled =>
+            {
+                _settings.ExtensionDeveloperMode = enabled;
+                VeltoStorage.SaveSettings(_settings);
+                _cloudSync.QueueSettingsSync(_authSession, _settings, _shieldStats.TotalBlocked);
+                _ = PushStateToOpenInternalTabsAsync();
+            });
+        pop.FormClosed += (_, _) =>
+        {
+            if (ReferenceEquals(_extensionsPopover, pop))
+            {
+                _extensionsPopover = null;
+            }
+            pop.Dispose();
+        };
+        _extensionsPopover = pop;
+        pop.PositionNear(_extBtn);
+        pop.Show(this);
+    }
+
+    private void ShowExtensionsButtonQuickMenu()
+    {
+        var menu = new ContextMenuStrip
+        {
+            Renderer = new VeltoMenuRenderer(_palette),
+            ShowImageMargin = true,
+            Padding = new Padding(4)
+        };
+        menu.Items.Add(VeltoMenuFactory.Item("Open Extensions Panel", VeltoIconKind.Extension, _palette, (_, _) => ToggleExtensionsPopover()));
+        menu.Items.Add(VeltoMenuFactory.Item("Manage All Extensions (velto://extensions)", VeltoIconKind.Settings, _palette, async (_, _) => await OpenOrFocusInternalTabAsync("velto://extensions")));
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add(VeltoMenuFactory.Item("Load Unpacked Chrome Extension...", VeltoIconKind.Plus, _palette, async (_, _) => await LoadUnpackedExtensionInteractiveAsync()));
+        menu.Items.Add(VeltoMenuFactory.Item("Pack Extension (.crx + .pem)...", VeltoIconKind.Lock, _palette, async (_, _) => await OpenPackExtensionModalAsync()));
+        menu.Show(_extBtn, new Point(_extBtn.Width - Dpi(230), _extBtn.Height + 4));
+    }
+
+    private ContextMenuStrip BuildExtensionManageMenu(BrowserExtensionEntry ext, Action? closeHost)
+    {
+        var menu = new ContextMenuStrip
+        {
+            Renderer = new VeltoMenuRenderer(_palette),
+            ShowImageMargin = true,
+            Padding = new Padding(4)
+        };
+
+        if (ext.ScriptKey == "fake_fill")
+        {
+            menu.Items.Add(VeltoMenuFactory.Item("Fill Active Tab Forms (Alt+Shift+F)", VeltoIconKind.Extension, _palette, async (_, _) =>
+            {
+                closeHost?.Invoke();
+                await RunFakeFillOnActiveTabAsync();
+            }));
+        }
+        else if (ext.ScriptKey is "adblock" or "youtube_total_adblock")
+        {
+            menu.Items.Add(VeltoMenuFactory.Item("View Velto Shield Statistics", VeltoIconKind.Shield, _palette, (_, _) =>
+            {
+                closeHost?.Invoke();
+                ShowShieldStatisticsModal();
+            }));
+        }
+        else if (ext.IsUnpacked && !string.IsNullOrWhiteSpace(ext.RuntimeExtensionId) && !string.IsNullOrWhiteSpace(ext.PopupPath))
+        {
+            menu.Items.Add(VeltoMenuFactory.Item("Open Extension Popup", VeltoIconKind.Extension, _palette, (_, _) =>
+            {
+                closeHost?.Invoke();
+                ShowExtensionPopupDialog(ext, _extBtn);
+            }));
+        }
+        else if (!ext.BuiltIn && !ext.IsUnpacked)
+        {
+            menu.Items.Add(VeltoMenuFactory.Item("Run Script on Active Tab", VeltoIconKind.ArrowGo, _palette, async (_, _) =>
+            {
+                closeHost?.Invoke();
+                await RunCustomExtensionOnActiveTabAsync(ext);
+            }));
+        }
+
+        if (ext.IsUnpacked && !string.IsNullOrWhiteSpace(ext.RuntimeExtensionId) && !string.IsNullOrWhiteSpace(ext.OptionsPath))
+        {
+            string optUrl = $"chrome-extension://{ext.RuntimeExtensionId}/{ext.OptionsPath.TrimStart('/', '\\')}";
+            menu.Items.Add(VeltoMenuFactory.Item("Options", VeltoIconKind.Settings, _palette, async (_, _) =>
+            {
+                closeHost?.Invoke();
+                await CreateTabAsync(optUrl, incognito: _activeTab?.IsIncognito ?? IsIncognitoWindow);
+            }));
+        }
+
+        if (menu.Items.Count > 0)
+        {
+            menu.Items.Add(new ToolStripSeparator());
+        }
+
+        menu.Items.Add(VeltoMenuFactory.Item(
+            ext.PinnedToToolbar ? "Unpin from Toolbar" : "Pin to Toolbar",
+            ext.PinnedToToolbar ? VeltoIconKind.PinFilled : VeltoIconKind.Pin,
+            _palette,
+            async (_, _) => await ToggleExtensionPinnedStateAsync(ext, !ext.PinnedToToolbar)));
+
+        menu.Items.Add(VeltoMenuFactory.Item(
+            ext.Enabled ? "Disable Extension" : "Enable Extension",
+            ext.Enabled ? VeltoIconKind.Unlock : VeltoIconKind.Shield,
+            _palette,
+            async (_, _) => await ToggleExtensionEnabledStateAsync(ext, !ext.Enabled)));
+
+        if (ext.IsUnpacked && !string.IsNullOrWhiteSpace(ext.LocalFolderPath))
+        {
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add(VeltoMenuFactory.Item("Reload from Disk", VeltoIconKind.Reload, _palette, async (_, _) =>
+            {
+                var core = _activeTab?.WebView.CoreWebView2;
+                var (ok, refreshed, err) = await ReloadUnpackedExtensionCoreAsync(core, ext);
+                if (ok && refreshed != null)
+                {
+                    VeltoStorage.SaveExtensions(_extensions);
+                    _cloudSync.PushExtensionUpsert(_authSession, refreshed);
+                    RebuildPinnedExtensionsToolbar();
+                    _extensionsPopover?.RefreshList();
+                    await PushStateToOpenInternalTabsAsync();
+                    if (_activeTab != null) await ShowWebToastAsync(_activeTab, $"Reloaded {refreshed.Name} v{refreshed.Version}");
+                }
+                else if (_activeTab != null)
+                {
+                    await ShowWebToastAsync(_activeTab, string.IsNullOrWhiteSpace(err) ? "Reload failed" : err);
+                }
+            }));
+            menu.Items.Add(VeltoMenuFactory.Item("Pack Extension (.crx + .pem)...", VeltoIconKind.Lock, _palette, async (_, _) =>
+            {
+                closeHost?.Invoke();
+                await OpenPackExtensionModalAsync(ext.LocalFolderPath);
+            }));
+            menu.Items.Add(VeltoMenuFactory.Item("Open Extension Folder", VeltoIconKind.Globe, _palette, (_, _) =>
+            {
+                closeHost?.Invoke();
+                try
+                {
+                    if (Directory.Exists(ext.LocalFolderPath))
+                    {
+                        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                        {
+                            FileName = "explorer.exe",
+                            Arguments = $"\"{ext.LocalFolderPath}\"",
+                            UseShellExecute = true
+                        });
+                    }
+                }
+                catch { }
+            }));
+        }
+
+        if (!ext.BuiltIn)
+        {
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add(VeltoMenuFactory.Item("Edit Code / Match Pattern...", VeltoIconKind.Palette, _palette, async (_, _) =>
+            {
+                closeHost?.Invoke();
+                await OpenEditExtensionModalAsync(ext.Id);
+            }));
+            menu.Items.Add(VeltoMenuFactory.Item("Remove Extension", VeltoIconKind.Close, _palette, async (_, _) =>
+            {
+                var core = _activeTab?.WebView.CoreWebView2;
+                if (!string.IsNullOrWhiteSpace(ext.RuntimeExtensionId))
+                {
+                    await RemoveNativeBrowserExtensionAsync(core, ext.RuntimeExtensionId);
+                }
+                _extensions.RemoveAll(e => e.Id == ext.Id && !e.BuiltIn);
+                VeltoStorage.SaveExtensions(_extensions);
+                _cloudSync.DeleteSubDocument(_authSession, "extensions", ext.Id);
+                RebuildPinnedExtensionsToolbar();
+                _extensionsPopover?.RefreshList();
+                await PushStateToOpenInternalTabsAsync();
+            }));
+        }
+
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add(VeltoMenuFactory.Item("Manage All Extensions", VeltoIconKind.Extension, _palette, async (_, _) =>
+        {
+            closeHost?.Invoke();
+            await OpenOrFocusInternalTabAsync("velto://extensions");
+        }));
+
+        return menu;
+    }
+
+    private async Task ExecuteExtensionPrimaryActionAsync(BrowserExtensionEntry ext, Control? anchor)
+    {
+        if (!ext.Enabled)
+        {
+            var menu = BuildExtensionManageMenu(ext, closeHost: null);
+            var target = anchor ?? _extBtn;
+            menu.Show(target, new Point(target.Width - Dpi(210), target.Height + 4));
+            return;
+        }
+
+        if (ext.ScriptKey == "fake_fill")
+        {
+            await RunFakeFillOnActiveTabAsync();
+            return;
+        }
+
+        if (ext.ScriptKey is "adblock" or "youtube_total_adblock")
+        {
+            ShowShieldStatisticsModal();
+            return;
+        }
+
+        if (ext.IsUnpacked && !string.IsNullOrWhiteSpace(ext.RuntimeExtensionId))
+        {
+            if (!string.IsNullOrWhiteSpace(ext.PopupPath))
+            {
+                ShowExtensionPopupDialog(ext, anchor ?? _extBtn);
+                return;
+            }
+            if (!string.IsNullOrWhiteSpace(ext.OptionsPath))
+            {
+                string optUrl = $"chrome-extension://{ext.RuntimeExtensionId}/{ext.OptionsPath.TrimStart('/', '\\')}";
+                await CreateTabAsync(optUrl, incognito: _activeTab?.IsIncognito ?? IsIncognitoWindow);
+                return;
+            }
+        }
+
+        if (!ext.BuiltIn && (!string.IsNullOrWhiteSpace(ext.CustomJs) || !string.IsNullOrWhiteSpace(ext.CustomCss)))
+        {
+            await RunCustomExtensionOnActiveTabAsync(ext);
+            return;
+        }
+
+        await OpenOrFocusInternalTabAsync("velto://extensions");
+    }
+
+    private void ShowExtensionPopupDialog(BrowserExtensionEntry ext, Control? anchor)
+    {
+        try
+        {
+            if (_extPopupDialog != null && !_extPopupDialog.IsDisposed)
+            {
+                _extPopupDialog.Close();
+                _extPopupDialog.Dispose();
+            }
+        }
+        catch { }
+
+        _extPopupDialog = new ExtensionPopupHostDialog(
+            _palette,
+            ext,
+            EnsureEnvironmentAsync,
+            anchor,
+            onOpenInTab: url => _ = CreateTabAsync(url, incognito: _activeTab?.IsIncognito ?? IsIncognitoWindow),
+            onReload: () => _ = ReloadUnpackedExtensionCoreAsync(_activeTab?.WebView.CoreWebView2, ext));
+        _extPopupDialog.Show(this);
+    }
+
+    private async Task RunCustomExtensionOnActiveTabAsync(BrowserExtensionEntry ext)
+    {
+        var core = _activeTab?.WebView.CoreWebView2;
+        if (core == null || _activeTab == null) return;
+
+        if (!string.IsNullOrWhiteSpace(ext.CustomCss))
+        {
+            string cssJson = JsonSerializer.Serialize(ext.CustomCss);
+            string idJson = JsonSerializer.Serialize("velto-css-" + ext.Id);
+            await core.ExecuteScriptAsync($@"(function(){{
+                var el = document.getElementById({idJson});
+                if (!el) {{ el = document.createElement('style'); el.id = {idJson}; (document.head || document.documentElement).appendChild(el); }}
+                el.textContent = {cssJson};
+            }})();");
+        }
+        if (!string.IsNullOrWhiteSpace(ext.CustomJs))
+        {
+            await core.ExecuteScriptAsync($"try {{ {ext.CustomJs} }} catch(e) {{ console.warn('Velto ext error:', e); }}");
+        }
+        await ShowWebToastAsync(_activeTab, $"Ran {ext.Name} on active tab");
+    }
+
+    private async Task ToggleExtensionPinnedStateAsync(BrowserExtensionEntry ext, bool pinned)
+    {
+        ext.PinnedToToolbar = pinned;
+        VeltoStorage.SaveExtensions(_extensions);
+        _cloudSync.PushExtensionUpsert(_authSession, ext);
+        RebuildPinnedExtensionsToolbar();
+        _extensionsPopover?.RefreshList();
+        await PushStateToOpenInternalTabsAsync();
+    }
+
+    private async Task ToggleExtensionEnabledStateAsync(BrowserExtensionEntry ext, bool enabled)
+    {
+        ext.Enabled = enabled;
+        await SetNativeBrowserExtensionEnabledAsync(_activeTab?.WebView.CoreWebView2, ext.RuntimeExtensionId, enabled);
+        VeltoStorage.SaveExtensions(_extensions);
+        _cloudSync.PushExtensionUpsert(_authSession, ext);
+
+        if (string.Equals(ext.Id, "ext_adblock", StringComparison.OrdinalIgnoreCase))
+        {
+            _settings.AdBlockerEnabled = enabled;
+            VeltoStorage.SaveSettings(_settings);
+            _cloudSync.QueueSettingsSync(_authSession, _settings, _shieldStats.TotalBlocked);
+        }
+        else if (string.Equals(ext.Id, "ext_youtube_total_adblock", StringComparison.OrdinalIgnoreCase))
+        {
+            _settings.YouTubeAdBlockEnabled = enabled;
+            VeltoStorage.SaveSettings(_settings);
+            _cloudSync.QueueSettingsSync(_authSession, _settings, _shieldStats.TotalBlocked);
+        }
+
+        RebuildPinnedExtensionsToolbar();
+        _extensionsPopover?.RefreshList();
+        await PushStateToOpenInternalTabsAsync();
+    }
+
+    private async Task LoadUnpackedExtensionInteractiveAsync()
+    {
+        using var fbd = new FolderBrowserDialog
+        {
+            Description = "Select unpacked Chrome extension folder (containing manifest.json)",
+            UseDescriptionForTitle = true,
+            ShowNewFolderButton = false
+        };
+        if (fbd.ShowDialog(this) != DialogResult.OK) return;
+
+        var (ok, ext, err) = ExtensionsEngine.ParseUnpackedFolder(fbd.SelectedPath);
+        if (!ok || ext == null)
+        {
+            MessageBox.Show(this, string.IsNullOrWhiteSpace(err) ? "Could not load unpacked extension." : err, "Load Unpacked Extension", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        var existingPrev = _extensions.FirstOrDefault(x =>
+            x.IsUnpacked &&
+            string.Equals(x.LocalFolderPath, ext.LocalFolderPath, StringComparison.OrdinalIgnoreCase));
+        ext.PinnedToToolbar = existingPrev?.PinnedToToolbar ?? true;
+
+        var core = _activeTab?.WebView.CoreWebView2;
+        if (core != null)
+        {
+            try
+            {
+                if (existingPrev != null && !string.IsNullOrWhiteSpace(existingPrev.RuntimeExtensionId))
+                {
+                    await RemoveNativeBrowserExtensionAsync(core, existingPrev.RuntimeExtensionId);
+                }
+                var nativeExt = await core.Profile.AddBrowserExtensionAsync(ext.LocalFolderPath);
+                ext.RuntimeExtensionId = nativeExt.Id;
+                ext.SourceLabel = "Unpacked (Chromium Runtime)";
+            }
+            catch { }
+        }
+
+        _extensions.RemoveAll(e =>
+            e.Id == ext.Id ||
+            (e.IsUnpacked && string.Equals(e.LocalFolderPath, ext.LocalFolderPath, StringComparison.OrdinalIgnoreCase)));
+        _extensions.Add(ext);
+        VeltoStorage.SaveExtensions(_extensions);
+        _cloudSync.PushExtensionUpsert(_authSession, ext);
+        RebuildPinnedExtensionsToolbar();
+        _extensionsPopover?.RefreshList();
+        await PushStateToOpenInternalTabsAsync();
+        if (_activeTab != null) await ShowWebToastAsync(_activeTab, $"Loaded & pinned: {ext.Name} v{ext.Version}");
+    }
+
+    private async Task OpenPackExtensionModalAsync(string? prefillDir = null)
+    {
+        if (_activeTab != null && _activeTab.Initialized && _activeTab.WebView.CoreWebView2 != null &&
+            string.Equals(InternalPagesRenderer.NormalizeRoute(_activeTab.CurrentUrl), "extensions", StringComparison.OrdinalIgnoreCase))
+        {
+            string dirJson = InternalPagesRenderer.SerializeForScript(prefillDir ?? "");
+            await _activeTab.WebView.CoreWebView2.ExecuteScriptAsync($"if(window.__openPackExtModal) window.__openPackExtModal({dirJson});");
+            return;
+        }
+        _pendingPackPrefillDir = prefillDir;
+        _pendingPackExtensionModal = true;
+        await OpenOrFocusInternalTabAsync("velto://extensions");
+        if (_activeTab != null && _activeTab.Initialized && _activeTab.WebView.CoreWebView2 != null &&
+            string.Equals(InternalPagesRenderer.NormalizeRoute(_activeTab.CurrentUrl), "extensions", StringComparison.OrdinalIgnoreCase) &&
+            _pendingPackExtensionModal)
+        {
+            _pendingPackExtensionModal = false;
+            string dirJson = InternalPagesRenderer.SerializeForScript(_pendingPackPrefillDir ?? "");
+            _pendingPackPrefillDir = null;
+            await _activeTab.WebView.CoreWebView2.ExecuteScriptAsync($"if(window.__openPackExtModal) window.__openPackExtModal({dirJson});");
+        }
+    }
+
+    private async Task OpenEditExtensionModalAsync(string extId)
+    {
+        if (_activeTab != null && _activeTab.Initialized && _activeTab.WebView.CoreWebView2 != null &&
+            string.Equals(InternalPagesRenderer.NormalizeRoute(_activeTab.CurrentUrl), "extensions", StringComparison.OrdinalIgnoreCase))
+        {
+            string idJson = InternalPagesRenderer.SerializeForScript(extId);
+            await _activeTab.WebView.CoreWebView2.ExecuteScriptAsync($"if(window.__openExtEditor) window.__openExtEditor({idJson});");
+            return;
+        }
+        _pendingEditExtensionId = extId;
+        await OpenOrFocusInternalTabAsync("velto://extensions");
+        if (_activeTab != null && _activeTab.Initialized && _activeTab.WebView.CoreWebView2 != null &&
+            string.Equals(InternalPagesRenderer.NormalizeRoute(_activeTab.CurrentUrl), "extensions", StringComparison.OrdinalIgnoreCase) &&
+            !string.IsNullOrEmpty(_pendingEditExtensionId))
+        {
+            string idJson = InternalPagesRenderer.SerializeForScript(_pendingEditExtensionId);
+            _pendingEditExtensionId = null;
+            await _activeTab.WebView.CoreWebView2.ExecuteScriptAsync($"if(window.__openExtEditor) window.__openExtEditor({idJson});");
+        }
     }
 
     private async void OnFormKeyDown(object? sender, KeyEventArgs e)

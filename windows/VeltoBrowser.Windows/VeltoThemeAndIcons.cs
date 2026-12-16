@@ -54,7 +54,9 @@ public enum VeltoIconKind
     WindowRestore,
     UserAccount,
     CloudSync,
-    QrScan
+    QrScan,
+    Pin,
+    PinFilled
 }
 
 public sealed class VeltoThemePalette
@@ -831,6 +833,32 @@ public static class VeltoVectorIcons
                 g.DrawLine(pen, b.X + w * 0.60f, b.Y + h * 0.84f, b.X + w * 0.72f, b.Y + h * 0.84f);
                 break;
             }
+
+            case VeltoIconKind.Pin:
+            case VeltoIconKind.PinFilled:
+            {
+                var body = new[]
+                {
+                    new PointF(b.X + w * 0.36f, b.Y + h * 0.16f),
+                    new PointF(b.X + w * 0.64f, b.Y + h * 0.16f),
+                    new PointF(b.X + w * 0.59f, b.Y + h * 0.44f),
+                    new PointF(b.X + w * 0.74f, b.Y + h * 0.58f),
+                    new PointF(b.X + w * 0.26f, b.Y + h * 0.58f),
+                    new PointF(b.X + w * 0.41f, b.Y + h * 0.44f)
+                };
+                if (kind == VeltoIconKind.PinFilled)
+                {
+                    g.FillPolygon(brush, body);
+                }
+                else
+                {
+                    using var fillPin = new SolidBrush(Color.FromArgb(24, color));
+                    g.FillPolygon(fillPin, body);
+                }
+                g.DrawPolygon(pen, body);
+                g.DrawLine(pen, cx, b.Y + h * 0.58f, cx, b.Y + h * 0.88f);
+                break;
+            }
         }
     }
 }
@@ -1072,6 +1100,183 @@ public sealed class VeltoIconButton : Control
             int dotY = (int)Math.Round(6f * dpiScale);
             using var dotBrush = new SolidBrush(BadgeDotColor.Value);
             e.Graphics.FillEllipse(dotBrush, dotX, dotY, dotSize, dotSize);
+        }
+    }
+}
+
+public sealed class VeltoPinnedExtButton : Control
+{
+    private bool _hovered;
+    private bool _pressed;
+    private Image? _customImage;
+
+    public string ExtensionId { get; }
+    public string Monogram { get; set; } = "EX";
+    public VeltoIconKind FallbackIcon { get; set; } = VeltoIconKind.Extension;
+    public bool UseMonogramBadge { get; set; }
+    public bool ExtensionEnabled { get; set; } = true;
+    public Color AccentColor { get; set; } = Color.FromArgb(59, 130, 246);
+    public Color IconColor { get; set; } = Color.Black;
+    public Color DisabledColor { get; set; } = Color.Gray;
+    public Color HoverColor { get; set; } = Color.FromArgb(226, 232, 240);
+    public Color StatusDotColor { get; set; } = Color.FromArgb(16, 185, 129);
+    public bool ShowStatusDot { get; set; }
+
+    public VeltoPinnedExtButton(string extensionId)
+    {
+        ExtensionId = extensionId;
+        SetStyle(
+            ControlStyles.UserPaint |
+            ControlStyles.AllPaintingInWmPaint |
+            ControlStyles.OptimizedDoubleBuffer |
+            ControlStyles.SupportsTransparentBackColor,
+            true);
+        DoubleBuffered = true;
+        BackColor = Color.Transparent;
+        Size = new Size(32, 32);
+        Cursor = Cursors.Hand;
+    }
+
+    public void SetCustomIconFromFile(string? iconPath)
+    {
+        _customImage?.Dispose();
+        _customImage = null;
+        if (string.IsNullOrWhiteSpace(iconPath) || !File.Exists(iconPath)) return;
+        try
+        {
+            byte[] bytes = File.ReadAllBytes(iconPath);
+            using var ms = new MemoryStream(bytes);
+            using var loaded = Image.FromStream(ms);
+            _customImage = new Bitmap(loaded, new Size(20, 20));
+        }
+        catch
+        {
+            _customImage?.Dispose();
+            _customImage = null;
+        }
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            _customImage?.Dispose();
+            _customImage = null;
+        }
+        base.Dispose(disposing);
+    }
+
+    protected override void OnMouseEnter(EventArgs e)
+    {
+        base.OnMouseEnter(e);
+        _hovered = true;
+        Invalidate();
+    }
+
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        base.OnMouseLeave(e);
+        _hovered = false;
+        _pressed = false;
+        Invalidate();
+    }
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        base.OnMouseDown(e);
+        if (e.Button == MouseButtons.Left)
+        {
+            _pressed = true;
+            Invalidate();
+        }
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        base.OnMouseUp(e);
+        _pressed = false;
+        Invalidate();
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        base.OnPaint(e);
+        e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        e.Graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
+
+        var bounds = new RectangleF(1.5f, 1.5f, Width - 3f, Height - 3f);
+        if (_hovered || _pressed)
+        {
+            Color bg = _pressed ? Color.FromArgb(215, HoverColor) : HoverColor;
+            using var bgBrush = new SolidBrush(bg);
+            using var path = VeltoGeometry.RoundedRect(bounds, 9f);
+            e.Graphics.FillPath(bgBrush, path);
+        }
+
+        float dpiScale = Math.Max(1f, DeviceDpi / 96f);
+        if (_customImage != null)
+        {
+            int imgSz = (int)Math.Round(18f * dpiScale);
+            int ix = (Width - imgSz) / 2;
+            int iy = (Height - imgSz) / 2;
+            if (ExtensionEnabled)
+            {
+                e.Graphics.DrawImage(_customImage, new Rectangle(ix, iy, imgSz, imgSz));
+            }
+            else
+            {
+                using var ia = new ImageAttributes();
+                var cm = new ColorMatrix(new[]
+                {
+                    new[] { 0.30f, 0.30f, 0.30f, 0f, 0f },
+                    new[] { 0.59f, 0.59f, 0.59f, 0f, 0f },
+                    new[] { 0.11f, 0.11f, 0.11f, 0f, 0f },
+                    new[] { 0f,    0f,    0f,    0.55f, 0f },
+                    new[] { 0f,    0f,    0f,    0f, 1f }
+                });
+                ia.SetColorMatrix(cm);
+                e.Graphics.DrawImage(_customImage, new Rectangle(ix, iy, imgSz, imgSz), 0, 0, _customImage.Width, _customImage.Height, GraphicsUnit.Pixel, ia);
+            }
+        }
+        else if (UseMonogramBadge)
+        {
+            float badgeSz = 20f * dpiScale;
+            var badgeRect = new RectangleF((Width - badgeSz) / 2f, (Height - badgeSz) / 2f, badgeSz, badgeSz);
+            Color badgeFill = ExtensionEnabled ? Color.FromArgb(46, AccentColor) : Color.FromArgb(28, DisabledColor);
+            Color badgeStroke = ExtensionEnabled ? Color.FromArgb(140, AccentColor) : Color.FromArgb(90, DisabledColor);
+            using var badgePath = VeltoGeometry.RoundedRect(badgeRect, 6f * dpiScale);
+            using var fillBrush = new SolidBrush(badgeFill);
+            using var strokePen = new Pen(badgeStroke, 1f);
+            e.Graphics.FillPath(fillBrush, badgePath);
+            e.Graphics.DrawPath(strokePen, badgePath);
+            using var font = new Font("Segoe UI", 7.5f, FontStyle.Bold);
+            TextRenderer.DrawText(
+                e.Graphics,
+                Monogram,
+                font,
+                Rectangle.Round(badgeRect),
+                ExtensionEnabled ? AccentColor : DisabledColor,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+        }
+        else
+        {
+            float iconSz = 15f * dpiScale;
+            Color fg = ExtensionEnabled ? IconColor : DisabledColor;
+            VeltoVectorIcons.Draw(
+                e.Graphics,
+                FallbackIcon,
+                new RectangleF((Width - iconSz) / 2f, (Height - iconSz) / 2f, iconSz, iconSz),
+                fg,
+                1.7f);
+        }
+
+        if (ShowStatusDot)
+        {
+            int dotSz = Math.Max(5, (int)Math.Round(6f * dpiScale));
+            int dotX = Width - (int)Math.Round(8f * dpiScale);
+            int dotY = Height - (int)Math.Round(9f * dpiScale);
+            using var dotBrush = new SolidBrush(ExtensionEnabled ? StatusDotColor : DisabledColor);
+            e.Graphics.FillEllipse(dotBrush, dotX, dotY, dotSz, dotSz);
         }
     }
 }

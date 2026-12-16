@@ -1476,7 +1476,9 @@ public static class InternalPagesRenderer
       user: `<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>`,
       cloud: `<path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/>`,
       folder: `<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>`,
-      refresh: `<path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/>`
+      refresh: `<path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/>`,
+      pin: `<path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>`,
+      pinFilled: `<path fill="currentColor" d="M16 2a2 2 0 0 1 0 4 1 1 0 0 0-1 1v3.76a2 2 0 0 0 1.11 1.79l1.78.9A2 2 0 0 1 19 15.24V16a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-.76a2 2 0 0 1 1.11-1.79l1.78-.9A2 2 0 0 0 9 10.76V7a1 1 0 0 0-1-1 2 2 0 0 1 0-4h8Z"/><path d="M12 17v5"/>`
     };
     return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${map[name] || ""}</svg>`;
   };
@@ -2251,14 +2253,20 @@ public static class InternalPagesRenderer
               <div style="font-weight:700;font-size:14.5px;display:flex;align-items:center;gap:6px;flex-wrap:wrap">
                 <span>${esc(ext.name)}</span>
                 ${ext.isUnpacked && ext.manifestVersion ? `<span class="pill accent" style="font-size:10px;padding:2px 7px">MV${ext.manifestVersion}</span>` : ""}
+                ${ext.pinnedToToolbar ? `<span class="pill ok" style="font-size:10px;padding:2px 7px">Pinned</span>` : ""}
               </div>
               <div style="font-size:11.5px;color:var(--muted)">v${esc(ext.version)} · ${esc(ext.sourceLabel)}</div>
             </div>
           </div>
-          <label class="switch">
-            <input type="checkbox" ${ext.enabled ? "checked" : ""} data-id="${esc(ext.id)}" onchange="send('velto_ext_toggle', { id: this.dataset.id, enabled: this.checked })">
-            <span class="slider"></span>
-          </label>
+          <div style="display:flex;align-items:center;gap:8px">
+            <button class="btn-soft" style="padding:5px 9px;font-size:11.5px;${ext.pinnedToToolbar ? "border-color:var(--accent);color:var(--accent);" : ""}" data-id="${esc(ext.id)}" data-pin="${ext.pinnedToToolbar ? "0" : "1"}" onclick="send('velto_ext_pin', { id: this.dataset.id, pinned: this.dataset.pin === '1' })" title="${ext.pinnedToToolbar ? "Unpin from top-right toolbar" : "Pin to top-right toolbar"}">
+              ${iconSvg(ext.pinnedToToolbar ? "pinFilled" : "pin", 13, "currentColor")} ${ext.pinnedToToolbar ? "Pinned" : "Pin"}
+            </button>
+            <label class="switch">
+              <input type="checkbox" ${ext.enabled ? "checked" : ""} data-id="${esc(ext.id)}" onchange="send('velto_ext_toggle', { id: this.dataset.id, enabled: this.checked })">
+              <span class="slider"></span>
+            </label>
+          </div>
         </div>
         <div style="font-size:13px;color:var(--muted);line-height:1.48">${esc(ext.description)}</div>
         ${state.extensionDeveloperMode && ext.isUnpacked ? `

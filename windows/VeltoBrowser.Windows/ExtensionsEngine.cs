@@ -550,6 +550,7 @@ public static class ExtensionsEngine
                 }
             }
 
+            string iconPath = ResolveUnpackedIconPath(fullDir, root);
             string folderHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(fullDir.ToLowerInvariant())))[..10].ToLowerInvariant();
             string cleanRuntimeId = (runtimeExtensionId ?? "").Trim();
 
@@ -572,7 +573,8 @@ public static class ExtensionsEngine
                 RuntimeExtensionId = cleanRuntimeId,
                 ManifestVersion = manifestVersion,
                 PopupPath = popupPath,
-                OptionsPath = optionsPath
+                OptionsPath = optionsPath,
+                IconPath = iconPath
             }, "");
         }
         catch (Exception ex)
@@ -791,6 +793,75 @@ public static class ExtensionsEngine
             return "";
         }
         return value;
+    }
+
+    private static string ResolveUnpackedIconPath(string fullDir, JsonElement root)
+    {
+        static string? PickFromIconElement(string dir, JsonElement el)
+        {
+            if (el.ValueKind == JsonValueKind.String)
+            {
+                string rel = (el.GetString() ?? "").TrimStart('.', '/', '\\').Replace('/', Path.DirectorySeparatorChar);
+                if (!string.IsNullOrEmpty(rel))
+                {
+                    string candidate = Path.Combine(dir, rel);
+                    if (File.Exists(candidate) && IsSupportedBitmapExt(candidate)) return candidate;
+                }
+            }
+            else if (el.ValueKind == JsonValueKind.Object)
+            {
+                foreach (string sizeKey in new[] { "48", "32", "64", "128", "24", "16" })
+                {
+                    if (el.TryGetProperty(sizeKey, out var szEl) && szEl.ValueKind == JsonValueKind.String)
+                    {
+                        string rel = (szEl.GetString() ?? "").TrimStart('.', '/', '\\').Replace('/', Path.DirectorySeparatorChar);
+                        if (!string.IsNullOrEmpty(rel))
+                        {
+                            string candidate = Path.Combine(dir, rel);
+                            if (File.Exists(candidate) && IsSupportedBitmapExt(candidate)) return candidate;
+                        }
+                    }
+                }
+                foreach (var prop in el.EnumerateObject())
+                {
+                    if (prop.Value.ValueKind == JsonValueKind.String)
+                    {
+                        string rel = (prop.Value.GetString() ?? "").TrimStart('.', '/', '\\').Replace('/', Path.DirectorySeparatorChar);
+                        if (!string.IsNullOrEmpty(rel))
+                        {
+                            string candidate = Path.Combine(dir, rel);
+                            if (File.Exists(candidate) && IsSupportedBitmapExt(candidate)) return candidate;
+                        }
+                    }
+                }
+            }
+            return null;
+        }
+
+        static bool IsSupportedBitmapExt(string path)
+        {
+            string ext = Path.GetExtension(path).ToLowerInvariant();
+            return ext is ".png" or ".jpg" or ".jpeg" or ".ico" or ".bmp" or ".gif";
+        }
+
+        if (root.TryGetProperty("icons", out var iconsEl))
+        {
+            string? found = PickFromIconElement(fullDir, iconsEl);
+            if (!string.IsNullOrEmpty(found)) return found;
+        }
+        if (root.TryGetProperty("action", out var actEl) && actEl.ValueKind == JsonValueKind.Object &&
+            actEl.TryGetProperty("default_icon", out var actIconEl))
+        {
+            string? found = PickFromIconElement(fullDir, actIconEl);
+            if (!string.IsNullOrEmpty(found)) return found;
+        }
+        if (root.TryGetProperty("browser_action", out var baEl) && baEl.ValueKind == JsonValueKind.Object &&
+            baEl.TryGetProperty("default_icon", out var baIconEl))
+        {
+            string? found = PickFromIconElement(fullDir, baIconEl);
+            if (!string.IsNullOrEmpty(found)) return found;
+        }
+        return "";
     }
 
     private static string FormatChromeExtensionId(byte[] crxId16)

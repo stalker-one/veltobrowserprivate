@@ -5,6 +5,7 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.IO;
 using System.Linq;
+using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Net.NetworkInformation;
@@ -13,6 +14,7 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -653,29 +655,87 @@ public static class VeltoUpdaterService
         return false;
     }
 
-    public static async Task<ReleaseCheckResult> CheckLatestGitHubReleaseAsync()
+    private const string RepoSlug = "stalker-one/veltobrowserprivate";
+    private static readonly object CacheGate = new();
+    private static ReleaseCheckResult? _cachedResult;
+    private static string? _cachedEtag;
+    private static long _cachedAtTick;
+
+    public static async Task<ReleaseCheckResult> CheckLatestGitHubReleaseAsync(bool forceRefresh = false)
     {
+        ReleaseCheckResult? snapshotCached;
+        string? snapshotEtag;
+        long snapshotTick;
+        lock (CacheGate)
+        {
+            snapshotCached = _cachedResult;
+            snapshotEtag = _cachedEtag;
+            snapshotTick = _cachedAtTick;
+        }
+
+        if (!forceRefresh &&
+            snapshotCached != null &&
+            snapshotCached.Ok &&
+            Environment.TickCount64 - snapshotTick < 120_000)
+        {
+            return snapshotCached;
+        }
+
         try
         {
-            using var req = new HttpRequestMessage(HttpMethod.Get, "https://api.github.com/repos/stalker-one/veltobrowserprivate/releases/latest");
+            using var req = new HttpRequestMessage(HttpMethod.Get, $"https://api.github.com/repos/{RepoSlug}/releases/latest");
             req.Headers.UserAgent.ParseAdd($"VeltoBrowser-Windows/{GetCurrentVersionLabel()}");
+            req.Headers.Accept.ParseAdd("application/vnd.github+json");
+            if (!string.IsNullOrWhiteSpace(snapshotEtag) && snapshotCached != null && snapshotCached.Ok)
+            {
+                req.Headers.TryAddWithoutValidation("If-None-Match", snapshotEtag);
+            }
+
             using var resp = await VeltoHttpPool.Client.SendAsync(req);
-            resp.EnsureSuccessStatusCode();
+
+            if (resp.StatusCode == HttpStatusCode.NotModified && snapshotCached != null && snapshotCached.Ok)
+            {
+                lock (CacheGate)
+                {
+                    _cachedAtTick = Environment.TickCount64;
+                }
+                return snapshotCached;
+            }
+
+            if (resp.StatusCode == HttpStatusCode.Forbidden ||
+                resp.StatusCode == HttpStatusCode.TooManyRequests ||
+                !resp.IsSuccessStatusCode)
+            {
+                var webFallback = await TryCheckViaGitHubWebAsync();
+                if (webFallback != null && webFallback.Ok)
+                {
+                    lock (CacheGate)
+                    {
+                        _cachedResult = webFallback;
+                        _cachedAtTick = Environment.TickCount64;
+                    }
+                    return webFallback;
+                }
+
+                if (snapshotCached != null && snapshotCached.Ok)
+                {
+                    return snapshotCached;
+                }
+
+                string statusDetail = resp.StatusCode == HttpStatusCode.Forbidden || resp.StatusCode == HttpStatusCode.TooManyRequests
+                    ? "GitHub API rate limit reached and release page fallback could not connect."
+                    : $"GitHub returned HTTP {(int)resp.StatusCode} ({resp.ReasonPhrase}).";
+                return new ReleaseCheckResult(false, "", "", null, 0L, null, false, $"Update check failed: {statusDetail}");
+            }
+
             string json = await resp.Content.ReadAsStringAsync();
+            string? nextEtag = resp.Headers.ETag?.Tag;
             using var doc = JsonDocument.Parse(json);
             var root = doc.RootElement;
 
             string tag = root.TryGetProperty("tag_name", out var t) ? t.GetString() ?? "Unknown" : "Unknown";
             string rawBody = root.TryGetProperty("body", out var b) ? b.GetString() ?? "" : "";
-            string notes = string.Join("\n", rawBody
-                .Split('\n')
-                .Select(line => line.Trim().TrimStart('-', '*').Replace("`", "").Trim())
-                .Where(line => !string.IsNullOrEmpty(line))
-                .Take(6));
-            if (string.IsNullOrWhiteSpace(notes))
-            {
-                notes = "Includes latest Chromium WebView2 improvements, icon polish, and stability fixes.";
-            }
+            string notes = CleanReleaseNotes(rawBody);
 
             string? exeUrl = null;
             long exeSize = 0L;
@@ -688,28 +748,238 @@ public static class VeltoUpdaterService
                     string name = a.GetProperty("name").GetString() ?? "";
                     string url = a.GetProperty("browser_download_url").GetString() ?? "";
                     long sz = a.TryGetProperty("size", out var sEl) ? sEl.GetInt64() : 0L;
-                    if (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+                    if (exeUrl == null && name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
                     {
                         exeUrl = url;
                         exeSize = sz;
                     }
-                    else if (name.EndsWith(".apk", StringComparison.OrdinalIgnoreCase))
+                    else if (apkUrl == null && name.EndsWith(".apk", StringComparison.OrdinalIgnoreCase))
                     {
                         apkUrl = url;
                     }
                 }
             }
 
-            bool isNewer = IsRemoteVersionNewer(tag) && !string.IsNullOrEmpty(exeUrl);
-            string msg = isNewer
-                ? $"Velto-Browser {tag} is ready to download and install in-app."
-                : $"You are running the latest version (v{GetCurrentVersionLabel()} / {tag}).";
-
-            return new ReleaseCheckResult(true, tag, notes, exeUrl, exeSize, apkUrl, isNewer, msg);
+            var okResult = BuildReadyReleaseResult(tag, notes, exeUrl, exeSize, apkUrl);
+            lock (CacheGate)
+            {
+                _cachedResult = okResult;
+                if (!string.IsNullOrWhiteSpace(nextEtag)) _cachedEtag = nextEtag;
+                _cachedAtTick = Environment.TickCount64;
+            }
+            return okResult;
         }
         catch (Exception ex)
         {
+            try
+            {
+                var webFallback = await TryCheckViaGitHubWebAsync();
+                if (webFallback != null && webFallback.Ok)
+                {
+                    lock (CacheGate)
+                    {
+                        _cachedResult = webFallback;
+                        _cachedAtTick = Environment.TickCount64;
+                    }
+                    return webFallback;
+                }
+            }
+            catch
+            {
+                // Fall through to cached or error state
+            }
+
+            if (snapshotCached != null && snapshotCached.Ok)
+            {
+                return snapshotCached;
+            }
             return new ReleaseCheckResult(false, "", "", null, 0L, null, false, "Update check failed: " + ex.Message);
+        }
+    }
+
+    private static ReleaseCheckResult BuildReadyReleaseResult(
+        string tag,
+        string notes,
+        string? exeUrl,
+        long exeSize,
+        string? apkUrl)
+    {
+        bool isNewer = IsRemoteVersionNewer(tag) && !string.IsNullOrEmpty(exeUrl);
+        string msg = isNewer
+            ? $"Velto-Browser {tag} is ready to download and install in-app."
+            : $"You are running the latest version (v{GetCurrentVersionLabel()} / {tag}).";
+        return new ReleaseCheckResult(true, tag, notes, exeUrl, exeSize, apkUrl, isNewer, msg);
+    }
+
+    private static string CleanReleaseNotes(string rawBody)
+    {
+        string notes = string.Join("\n", (rawBody ?? "")
+            .Split('\n')
+            .Select(line => line.Trim().TrimStart('-', '*', '•').Replace("`", "").Trim())
+            .Where(line => !string.IsNullOrEmpty(line))
+            .Take(6));
+        return string.IsNullOrWhiteSpace(notes)
+            ? "Includes latest Chromium WebView2 improvements, icon polish, and stability fixes."
+            : notes;
+    }
+
+    private static async Task<ReleaseCheckResult?> TryCheckViaGitHubWebAsync()
+    {
+        try
+        {
+            using var pageReq = new HttpRequestMessage(HttpMethod.Get, $"https://github.com/{RepoSlug}/releases/latest");
+            pageReq.Headers.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) VeltoBrowser/1.1");
+            pageReq.Headers.Accept.ParseAdd("text/html,application/xhtml+xml");
+            using var pageResp = await VeltoHttpPool.Client.SendAsync(pageReq);
+            if (!pageResp.IsSuccessStatusCode) return null;
+
+            string finalUrl = pageResp.RequestMessage?.RequestUri?.AbsoluteUri ?? "";
+            string html = await pageResp.Content.ReadAsStringAsync();
+
+            string? tag = ExtractTagFromUrlOrHtml(finalUrl, html);
+            if (string.IsNullOrWhiteSpace(tag))
+            {
+                tag = await TryExtractTagFromAtomAsync();
+            }
+            if (string.IsNullOrWhiteSpace(tag)) return null;
+
+            string notes = ExtractNotesFromGitHubHtml(html);
+
+            string? exeUrl = null;
+            long exeSize = 0L;
+            string? apkUrl = null;
+
+            try
+            {
+                string expandedUrl = $"https://github.com/{RepoSlug}/releases/expanded_assets/{Uri.EscapeDataString(tag)}";
+                using var expReq = new HttpRequestMessage(HttpMethod.Get, expandedUrl);
+                expReq.Headers.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) VeltoBrowser/1.1");
+                expReq.Headers.TryAddWithoutValidation("X-Requested-With", "XMLHttpRequest");
+                using var expResp = await VeltoHttpPool.Client.SendAsync(expReq);
+                if (expResp.IsSuccessStatusCode)
+                {
+                    string expHtml = await expResp.Content.ReadAsStringAsync();
+                    ParseAssetsFromGitHubHtml(expHtml, ref exeUrl, ref apkUrl);
+                }
+            }
+            catch
+            {
+                // Fallback to direct download path verification below
+            }
+
+            if (string.IsNullOrEmpty(exeUrl) && string.IsNullOrEmpty(apkUrl))
+            {
+                ParseAssetsFromGitHubHtml(html, ref exeUrl, ref apkUrl);
+            }
+
+            if (string.IsNullOrEmpty(exeUrl))
+            {
+                string candidateExe = $"https://github.com/{RepoSlug}/releases/download/{Uri.EscapeDataString(tag)}/Velto-Browser-Windows.exe";
+                var (exists, len) = await ProbeAssetUrlAsync(candidateExe);
+                if (exists)
+                {
+                    exeUrl = candidateExe;
+                    exeSize = len;
+                }
+            }
+            else
+            {
+                var (_, len) = await ProbeAssetUrlAsync(exeUrl);
+                if (len > 0) exeSize = len;
+            }
+
+            if (string.IsNullOrEmpty(apkUrl))
+            {
+                string candidateApk = $"https://github.com/{RepoSlug}/releases/download/{Uri.EscapeDataString(tag)}/Velto-Browser.apk";
+                var (exists, _) = await ProbeAssetUrlAsync(candidateApk);
+                if (exists) apkUrl = candidateApk;
+            }
+
+            return BuildReadyReleaseResult(tag, notes, exeUrl, exeSize, apkUrl);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static string? ExtractTagFromUrlOrHtml(string finalUrl, string html)
+    {
+        var urlMatch = Regex.Match(finalUrl, @"/releases/tag/([^/?#\s]+)", RegexOptions.IgnoreCase);
+        if (urlMatch.Success)
+        {
+            return Uri.UnescapeDataString(urlMatch.Groups[1].Value.Trim());
+        }
+        var htmlMatch = Regex.Match(html, $@"/{Regex.Escape(RepoSlug)}/releases/tag/([^""'?#\s<>]+)", RegexOptions.IgnoreCase);
+        if (htmlMatch.Success)
+        {
+            return Uri.UnescapeDataString(htmlMatch.Groups[1].Value.Trim());
+        }
+        return null;
+    }
+
+    private static async Task<string?> TryExtractTagFromAtomAsync()
+    {
+        try
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Get, $"https://github.com/{RepoSlug}/releases.atom");
+            req.Headers.UserAgent.ParseAdd($"VeltoBrowser-Windows/{GetCurrentVersionLabel()}");
+            using var resp = await VeltoHttpPool.Client.SendAsync(req);
+            if (!resp.IsSuccessStatusCode) return null;
+            string xml = await resp.Content.ReadAsStringAsync();
+            var m = Regex.Match(xml, @"/releases/tag/([^""'<\s]+)", RegexOptions.IgnoreCase);
+            return m.Success ? Uri.UnescapeDataString(m.Groups[1].Value.Trim()) : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static void ParseAssetsFromGitHubHtml(string html, ref string? exeUrl, ref string? apkUrl)
+    {
+        if (string.IsNullOrEmpty(html)) return;
+        foreach (Match m in Regex.Matches(html, @"href=[""']([^""']*?/releases/download/[^""']+)[""']", RegexOptions.IgnoreCase))
+        {
+            string rawHref = WebUtility.HtmlDecode(m.Groups[1].Value);
+            string fullUrl = rawHref.StartsWith("http", StringComparison.OrdinalIgnoreCase)
+                ? rawHref
+                : "https://github.com" + rawHref;
+            string cleanPath = fullUrl.Split('?')[0];
+            if (exeUrl == null && cleanPath.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+            {
+                exeUrl = fullUrl;
+            }
+            else if (apkUrl == null && cleanPath.EndsWith(".apk", StringComparison.OrdinalIgnoreCase))
+            {
+                apkUrl = fullUrl;
+            }
+        }
+    }
+
+    private static string ExtractNotesFromGitHubHtml(string html)
+    {
+        if (string.IsNullOrWhiteSpace(html)) return CleanReleaseNotes("");
+        var m = Regex.Match(html, @"<div[^>]*class=[""'][^""']*markdown-body[^""']*[""'][^>]*>([\s\S]*?)</div>", RegexOptions.IgnoreCase);
+        if (!m.Success) return CleanReleaseNotes("");
+        string withBreaks = Regex.Replace(m.Groups[1].Value, @"<(br|/p|/li|/h\d)\b[^>]*>", "\n", RegexOptions.IgnoreCase);
+        string plain = WebUtility.HtmlDecode(Regex.Replace(withBreaks, @"<[^>]+>", " "));
+        return CleanReleaseNotes(plain);
+    }
+
+    private static async Task<(bool Exists, long ContentLength)> ProbeAssetUrlAsync(string assetUrl)
+    {
+        try
+        {
+            using var headReq = new HttpRequestMessage(HttpMethod.Head, assetUrl);
+            headReq.Headers.UserAgent.ParseAdd($"VeltoBrowser-Windows/{GetCurrentVersionLabel()}");
+            using var headResp = await VeltoHttpPool.Client.SendAsync(headReq, HttpCompletionOption.ResponseHeadersRead);
+            if (!headResp.IsSuccessStatusCode) return (false, 0L);
+            return (true, headResp.Content.Headers.ContentLength ?? 0L);
+        }
+        catch
+        {
+            return (false, 0L);
         }
     }
 
@@ -1465,4 +1735,620 @@ video {{ width: 100%; height: 100%; object-fit: cover; display: block; }}
 </html>";
     }
 }
+
+public sealed class VeltoExtensionsPopover : Form
+{
+    private readonly VeltoThemePalette _palette;
+    private readonly Func<List<BrowserExtensionEntry>> _getExtensions;
+    private readonly Func<BrowserExtensionEntry, Action, ContextMenuStrip> _buildManageMenu;
+    private readonly Action<BrowserExtensionEntry, Control> _onPrimaryAction;
+    private readonly Action<BrowserExtensionEntry, bool> _onTogglePin;
+    private readonly Action<BrowserExtensionEntry, bool> _onToggleEnabled;
+    private readonly Action _onLoadUnpacked;
+    private readonly Action _onPackExtension;
+    private readonly Action _onOpenManagePage;
+    private readonly Func<bool> _getDevMode;
+    private readonly Action<bool> _onToggleDevMode;
+
+    private readonly Panel _listPanel;
+    private readonly Label _subtitleLabel;
+    private readonly CheckBox _devModeCheck;
+
+    private bool _suppressDeactivateClose;
+    private bool _closingExplicitly;
+
+    public VeltoExtensionsPopover(
+        VeltoThemePalette palette,
+        Func<List<BrowserExtensionEntry>> getExtensions,
+        Func<BrowserExtensionEntry, Action, ContextMenuStrip> buildManageMenu,
+        Action<BrowserExtensionEntry, Control> onPrimaryAction,
+        Action<BrowserExtensionEntry, bool> onTogglePin,
+        Action<BrowserExtensionEntry, bool> onToggleEnabled,
+        Action onLoadUnpacked,
+        Action onPackExtension,
+        Action onOpenManagePage,
+        Func<bool> getDevMode,
+        Action<bool> onToggleDevMode)
+    {
+        _palette = palette;
+        _getExtensions = getExtensions;
+        _buildManageMenu = buildManageMenu;
+        _onPrimaryAction = onPrimaryAction;
+        _onTogglePin = onTogglePin;
+        _onToggleEnabled = onToggleEnabled;
+        _onLoadUnpacked = onLoadUnpacked;
+        _onPackExtension = onPackExtension;
+        _onOpenManagePage = onOpenManagePage;
+        _getDevMode = getDevMode;
+        _onToggleDevMode = onToggleDevMode;
+
+        FormBorderStyle = FormBorderStyle.None;
+        StartPosition = FormStartPosition.Manual;
+        ShowInTaskbar = false;
+        DoubleBuffered = true;
+        KeyPreview = true;
+        BackColor = palette.ToolbarBg;
+        ForeColor = palette.TextPrimary;
+        Font = new Font("Segoe UI", 9f);
+        Size = new Size(ScaleDpi(382), ScaleDpi(496));
+        Padding = new Padding(1);
+
+        Paint += (_, e) =>
+        {
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            using var bgBrush = new SolidBrush(palette.ToolbarBg);
+            using var pen = new Pen(palette.Border, 1.2f);
+            var rect = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
+            e.Graphics.FillRectangle(bgBrush, rect);
+            e.Graphics.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
+        };
+
+        var root = new Panel
+        {
+            Dock = DockStyle.Fill,
+            BackColor = palette.ToolbarBg,
+            Padding = new Padding(ScaleDpi(12), ScaleDpi(10), ScaleDpi(12), ScaleDpi(10))
+        };
+        Controls.Add(root);
+
+        // Header
+        var header = new Panel { Dock = DockStyle.Top, Height = ScaleDpi(44), BackColor = Color.Transparent };
+        var headerIcon = new VeltoIconButton
+        {
+            IconKind = VeltoIconKind.Extension,
+            IconColor = palette.Accent,
+            HoverColor = Color.Transparent,
+            IconSize = 18,
+            Size = new Size(ScaleDpi(30), ScaleDpi(30)),
+            Location = new Point(0, ScaleDpi(6)),
+            Cursor = Cursors.Default
+        };
+        var titleLbl = new Label
+        {
+            Text = "Extensions",
+            Font = new Font("Segoe UI", 11.5f, FontStyle.Bold),
+            ForeColor = palette.TextPrimary,
+            AutoSize = true,
+            Location = new Point(ScaleDpi(34), ScaleDpi(2))
+        };
+        _subtitleLabel = new Label
+        {
+            Text = "",
+            Font = new Font("Segoe UI", 8.25f),
+            ForeColor = palette.TextMuted,
+            AutoSize = true,
+            Location = new Point(ScaleDpi(35), ScaleDpi(23))
+        };
+        var closeBtn = new VeltoIconButton
+        {
+            IconKind = VeltoIconKind.Close,
+            IconColor = palette.TextMuted,
+            HoverColor = palette.HoverOverlay,
+            IconSize = 12,
+            Size = new Size(ScaleDpi(28), ScaleDpi(28)),
+            Anchor = AnchorStyles.Top | AnchorStyles.Right,
+            Location = new Point(root.ClientSize.Width - ScaleDpi(28), ScaleDpi(6))
+        };
+        closeBtn.Click += (_, _) => SafeClose();
+        header.Controls.AddRange(new Control[] { headerIcon, titleLbl, _subtitleLabel, closeBtn });
+
+        // Footer
+        var footer = new Panel
+        {
+            Dock = DockStyle.Bottom,
+            Height = ScaleDpi(82),
+            BackColor = Color.Transparent,
+            Padding = new Padding(0, ScaleDpi(6), 0, 0)
+        };
+        footer.Paint += (_, e) =>
+        {
+            using var pen = new Pen(palette.Border, 1f);
+            e.Graphics.DrawLine(pen, 0, 0, footer.Width, 0);
+        };
+
+        var devRow = new Panel { Dock = DockStyle.Top, Height = ScaleDpi(28), BackColor = Color.Transparent };
+        _devModeCheck = new CheckBox
+        {
+            Text = "Developer mode (Load unpacked & Pack)",
+            Checked = _getDevMode(),
+            AutoSize = true,
+            ForeColor = palette.TextMuted,
+            Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
+            Cursor = Cursors.Hand,
+            Location = new Point(ScaleDpi(2), ScaleDpi(4))
+        };
+        _devModeCheck.CheckedChanged += (_, _) => _onToggleDevMode(_devModeCheck.Checked);
+        devRow.Controls.Add(_devModeCheck);
+
+        var actionsBar = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Bottom,
+            Height = ScaleDpi(40),
+            FlowDirection = FlowDirection.LeftToRight,
+            WrapContents = false,
+            BackColor = Color.Transparent,
+            Padding = new Padding(0, ScaleDpi(4), 0, 0)
+        };
+
+        Button MakeFootBtn(string text, bool primary = false, int width = 108)
+        {
+            var b = new Button
+            {
+                Text = text,
+                Width = ScaleDpi(width),
+                Height = ScaleDpi(32),
+                FlatStyle = FlatStyle.Flat,
+                Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
+                Cursor = Cursors.Hand,
+                Margin = new Padding(0, 0, ScaleDpi(6), 0)
+            };
+            if (primary)
+            {
+                b.BackColor = palette.Accent;
+                b.ForeColor = Color.White;
+                b.FlatAppearance.BorderSize = 0;
+            }
+            else
+            {
+                b.BackColor = palette.CardBg;
+                b.ForeColor = palette.TextPrimary;
+                b.FlatAppearance.BorderColor = palette.Border;
+                b.FlatAppearance.BorderSize = 1;
+            }
+            return b;
+        }
+
+        var loadBtn = MakeFootBtn("Load unpacked", primary: false, width: 112);
+        var packBtn = MakeFootBtn("Pack...", primary: false, width: 78);
+        var manageBtn = MakeFootBtn("Manage extensions", primary: true, width: 146);
+        loadBtn.Click += (_, _) => { SafeClose(); _onLoadUnpacked(); };
+        packBtn.Click += (_, _) => { SafeClose(); _onPackExtension(); };
+        manageBtn.Click += (_, _) => { SafeClose(); _onOpenManagePage(); };
+        actionsBar.Controls.AddRange(new Control[] { loadBtn, packBtn, manageBtn });
+
+        footer.Controls.Add(actionsBar);
+        footer.Controls.Add(devRow);
+
+        // Scrollable Extensions List
+        _listPanel = new Panel
+        {
+            Dock = DockStyle.Fill,
+            AutoScroll = true,
+            BackColor = palette.ToolbarBg,
+            Padding = new Padding(0, ScaleDpi(6), ScaleDpi(4), ScaleDpi(6))
+        };
+
+        root.Controls.Add(_listPanel);
+        root.Controls.Add(footer);
+        root.Controls.Add(header);
+
+        KeyDown += (_, e) =>
+        {
+            if (e.KeyCode == Keys.Escape)
+            {
+                e.SuppressKeyPress = true;
+                SafeClose();
+            }
+        };
+        Deactivate += (_, _) =>
+        {
+            if (!_suppressDeactivateClose && !_closingExplicitly)
+            {
+                SafeClose();
+            }
+        };
+
+        RefreshList();
+    }
+
+    private int ScaleDpi(int px) => (int)Math.Round(px * Math.Max(1f, DeviceDpi / 96f));
+
+    public void PositionNear(Control anchorControl)
+    {
+        var screenPt = anchorControl.PointToScreen(new Point(anchorControl.Width, anchorControl.Height + ScaleDpi(6)));
+        var workArea = Screen.FromControl(anchorControl).WorkingArea;
+        int x = Math.Clamp(screenPt.X - Width, workArea.Left + 8, workArea.Right - Width - 8);
+        int y = Math.Clamp(screenPt.Y, workArea.Top + 8, workArea.Bottom - Height - 8);
+        Location = new Point(x, y);
+    }
+
+    public void SafeClose()
+    {
+        if (_closingExplicitly || IsDisposed) return;
+        _closingExplicitly = true;
+        try { Close(); } catch { }
+    }
+
+    public void RefreshList()
+    {
+        if (IsDisposed) return;
+        _listPanel.SuspendLayout();
+        var oldControls = _listPanel.Controls.Cast<Control>().ToList();
+        _listPanel.Controls.Clear();
+        foreach (var old in oldControls) old.Dispose();
+
+        var all = _getExtensions();
+        var ordered = all
+            .OrderByDescending(e => e.PinnedToToolbar)
+            .ThenByDescending(e => e.IsUnpacked)
+            .ThenBy(e => e.BuiltIn ? 1 : 0)
+            .ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        int activeCount = ordered.Count(e => e.Enabled);
+        int pinnedCount = ordered.Count(e => e.PinnedToToolbar);
+        _subtitleLabel.Text = $"{activeCount} active · {pinnedCount} pinned to toolbar";
+
+        if (ordered.Count == 0)
+        {
+            var empty = new Label
+            {
+                Text = "No extensions installed yet.",
+                ForeColor = _palette.TextMuted,
+                Dock = DockStyle.Top,
+                Height = ScaleDpi(44),
+                TextAlign = ContentAlignment.MiddleCenter
+            };
+            _listPanel.Controls.Add(empty);
+        }
+        else
+        {
+            int targetHeight = Math.Clamp(ScaleDpi(152) + (ordered.Count * ScaleDpi(58)), ScaleDpi(260), ScaleDpi(520));
+            Height = targetHeight;
+
+            // Add in reverse order for DockStyle.Top stacking
+            for (int i = ordered.Count - 1; i >= 0; i--)
+            {
+                var ext = ordered[i];
+                _listPanel.Controls.Add(BuildRow(ext));
+            }
+        }
+
+        _listPanel.ResumeLayout();
+    }
+
+    private Control BuildRow(BrowserExtensionEntry ext)
+    {
+        var row = new Panel
+        {
+            Dock = DockStyle.Top,
+            Height = ScaleDpi(56),
+            Padding = new Padding(ScaleDpi(8), ScaleDpi(6), ScaleDpi(6), ScaleDpi(6)),
+            Margin = new Padding(0, 0, 0, ScaleDpi(4)),
+            BackColor = _palette.ToolbarBg,
+            Cursor = Cursors.Hand
+        };
+
+        bool rowHovered = false;
+        row.Paint += (_, e) =>
+        {
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            var r = new RectangleF(1, 1, row.Width - 3, row.Height - 4);
+            using var path = VeltoGeometry.RoundedRect(r, 10f);
+            using var bg = new SolidBrush(rowHovered ? _palette.HoverOverlay : _palette.CardBg);
+            using var border = new Pen(ext.PinnedToToolbar ? Color.FromArgb(115, _palette.Accent) : _palette.Border, 1f);
+            e.Graphics.FillPath(bg, path);
+            e.Graphics.DrawPath(border, path);
+        };
+
+        var iconCtrl = new VeltoPinnedExtButton(ext.Id)
+        {
+            Size = new Size(ScaleDpi(32), ScaleDpi(32)),
+            Location = new Point(ScaleDpi(8), ScaleDpi(11)),
+            ExtensionEnabled = ext.Enabled,
+            AccentColor = _palette.Accent,
+            IconColor = ext.Enabled ? _palette.Accent : _palette.TextMuted,
+            DisabledColor = _palette.TextMuted,
+            HoverColor = _palette.HoverOverlay,
+            FallbackIcon = ResolveExtensionIconKind(ext),
+            UseMonogramBadge = string.IsNullOrWhiteSpace(ext.IconPath) && !ext.BuiltIn,
+            Monogram = BuildMonogram(ext.Name),
+            ShowStatusDot = ext.IsUnpacked || ext.ScriptKey == "fake_fill",
+            StatusDotColor = _palette.Emerald
+        };
+        if (!string.IsNullOrWhiteSpace(ext.IconPath))
+        {
+            iconCtrl.SetCustomIconFromFile(ext.IconPath);
+        }
+
+        string statusSub = ext.IsUnpacked
+            ? $"MV{Math.Max(2, ext.ManifestVersion)} · {(ext.Enabled ? (!string.IsNullOrWhiteSpace(ext.PopupPath) ? "Click to open popup" : "Active") : "Disabled")}"
+            : $"{(ext.Enabled ? "Active" : "Disabled")} · {(ext.ScriptKey == "fake_fill" ? "Click to fill tab" : ext.SourceLabel)}";
+
+        var nameLbl = new Label
+        {
+            Text = ext.Name,
+            Font = new Font("Segoe UI", 9.2f, FontStyle.Bold),
+            ForeColor = ext.Enabled ? _palette.TextPrimary : _palette.TextMuted,
+            AutoEllipsis = true,
+            Bounds = new Rectangle(ScaleDpi(46), ScaleDpi(7), ScaleDpi(176), ScaleDpi(20)),
+            BackColor = Color.Transparent,
+            Cursor = Cursors.Hand
+        };
+        var subLbl = new Label
+        {
+            Text = statusSub,
+            Font = new Font("Segoe UI", 7.8f),
+            ForeColor = _palette.TextMuted,
+            AutoEllipsis = true,
+            Bounds = new Rectangle(ScaleDpi(46), ScaleDpi(27), ScaleDpi(176), ScaleDpi(17)),
+            BackColor = Color.Transparent,
+            Cursor = Cursors.Hand
+        };
+
+        var toggleBtn = new Button
+        {
+            Text = ext.Enabled ? "ON" : "OFF",
+            Size = new Size(ScaleDpi(40), ScaleDpi(24)),
+            Anchor = AnchorStyles.Top | AnchorStyles.Right,
+            Location = new Point(ScaleDpi(230), ScaleDpi(15)),
+            FlatStyle = FlatStyle.Flat,
+            Font = new Font("Segoe UI", 7.5f, FontStyle.Bold),
+            BackColor = ext.Enabled ? Color.FromArgb(35, _palette.Emerald) : _palette.OmniboxBg,
+            ForeColor = ext.Enabled ? _palette.Emerald : _palette.TextMuted,
+            Cursor = Cursors.Hand
+        };
+        toggleBtn.FlatAppearance.BorderSize = 1;
+        toggleBtn.FlatAppearance.BorderColor = ext.Enabled ? Color.FromArgb(120, _palette.Emerald) : _palette.Border;
+        toggleBtn.Click += (_, _) =>
+        {
+            _onToggleEnabled(ext, !ext.Enabled);
+            RefreshList();
+        };
+
+        var pinBtn = new VeltoIconButton
+        {
+            IconKind = ext.PinnedToToolbar ? VeltoIconKind.PinFilled : VeltoIconKind.Pin,
+            IconColor = ext.PinnedToToolbar ? _palette.Accent : _palette.TextMuted,
+            HoverColor = _palette.HoverOverlay,
+            IconSize = 14,
+            Size = new Size(ScaleDpi(30), ScaleDpi(30)),
+            Anchor = AnchorStyles.Top | AnchorStyles.Right,
+            Location = new Point(ScaleDpi(274), ScaleDpi(12))
+        };
+        pinBtn.Click += (_, _) =>
+        {
+            _onTogglePin(ext, !ext.PinnedToToolbar);
+            RefreshList();
+        };
+
+        var moreBtn = new VeltoIconButton
+        {
+            IconKind = VeltoIconKind.MoreDots,
+            IconColor = _palette.TextPrimary,
+            HoverColor = _palette.HoverOverlay,
+            IconSize = 14,
+            Size = new Size(ScaleDpi(30), ScaleDpi(30)),
+            Anchor = AnchorStyles.Top | AnchorStyles.Right,
+            Location = new Point(ScaleDpi(306), ScaleDpi(12))
+        };
+        moreBtn.Click += (_, _) =>
+        {
+            _suppressDeactivateClose = true;
+            var menu = _buildManageMenu(ext, SafeClose);
+            menu.Closed += (_, _) =>
+            {
+                if (!IsDisposed)
+                {
+                    BeginInvoke(new Action(() =>
+                    {
+                        _suppressDeactivateClose = false;
+                        if (!IsDisposed && Visible && !_closingExplicitly)
+                        {
+                            RefreshList();
+                            Activate();
+                        }
+                    }));
+                }
+            };
+            menu.Show(moreBtn, new Point(moreBtn.Width - ScaleDpi(210), moreBtn.Height + 2));
+        };
+
+        void TriggerPrimary(object? s, EventArgs e)
+        {
+            _onPrimaryAction(ext, row);
+            if (!IsDisposed && Visible) SafeClose();
+        }
+        row.Click += TriggerPrimary;
+        iconCtrl.Click += TriggerPrimary;
+        nameLbl.Click += TriggerPrimary;
+        subLbl.Click += TriggerPrimary;
+
+        void SetHover(bool h)
+        {
+            if (rowHovered != h)
+            {
+                rowHovered = h;
+                row.Invalidate();
+            }
+        }
+        row.MouseEnter += (_, _) => SetHover(true);
+        row.MouseLeave += (_, _) => SetHover(false);
+        nameLbl.MouseEnter += (_, _) => SetHover(true);
+        subLbl.MouseEnter += (_, _) => SetHover(true);
+
+        row.Controls.AddRange(new Control[] { iconCtrl, nameLbl, subLbl, toggleBtn, pinBtn, moreBtn });
+        return row;
+    }
+
+    public static VeltoIconKind ResolveExtensionIconKind(BrowserExtensionEntry ext)
+    {
+        return (ext.ScriptKey ?? "").ToLowerInvariant() switch
+        {
+            "adblock" or "youtube_total_adblock" or "cookie_hider" => VeltoIconKind.Shield,
+            "dark_reader" => VeltoIconKind.Palette,
+            "video_boost" => VeltoIconKind.SpeedTest,
+            "fake_fill" => VeltoIconKind.Extension,
+            _ => VeltoIconKind.Extension
+        };
+    }
+
+    public static string BuildMonogram(string? name)
+    {
+        string clean = (name ?? "EX").Trim();
+        if (clean.Length == 0) return "EX";
+        var parts = clean.Split(new[] { ' ', '-', '_', '.' }, StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length >= 2)
+        {
+            return (char.ToUpperInvariant(parts[0][0]).ToString() + char.ToUpperInvariant(parts[1][0]));
+        }
+        return clean.Length >= 2
+            ? clean[..2].ToUpperInvariant()
+            : char.ToUpperInvariant(clean[0]).ToString();
+    }
+}
+
+public sealed class ExtensionPopupHostDialog : Form
+{
+    private readonly WebView2 _webView = new() { Dock = DockStyle.Fill };
+
+    public ExtensionPopupHostDialog(
+        VeltoThemePalette palette,
+        BrowserExtensionEntry ext,
+        Func<Task<CoreWebView2Environment>> ensureEnv,
+        Control? anchorControl,
+        Action<string> onOpenInTab,
+        Action onReload)
+    {
+        Text = ext.Name;
+        StartPosition = FormStartPosition.Manual;
+        ClientSize = new Size(400, 520);
+        MinimumSize = new Size(320, 320);
+        FormBorderStyle = FormBorderStyle.SizableToolWindow;
+        ShowInTaskbar = false;
+        KeyPreview = true;
+        BackColor = palette.WindowBg;
+        ForeColor = palette.TextPrimary;
+        Icon = VeltoThemePalette.LoadAppIcon();
+        VeltoThemePalette.ApplyWindowTitleBarTheme(this, palette.IsDark);
+
+        if (anchorControl != null && !anchorControl.IsDisposed)
+        {
+            var pt = anchorControl.PointToScreen(new Point(anchorControl.Width - Width, anchorControl.Height + 6));
+            var area = Screen.FromControl(anchorControl).WorkingArea;
+            Location = new Point(
+                Math.Clamp(pt.X, area.Left + 8, area.Right - Width - 8),
+                Math.Clamp(pt.Y, area.Top + 8, area.Bottom - Height - 8));
+        }
+
+        var topBar = new Panel
+        {
+            Dock = DockStyle.Top,
+            Height = 38,
+            BackColor = palette.ToolbarBg,
+            Padding = new Padding(10, 4, 8, 4)
+        };
+        topBar.Paint += (_, e) =>
+        {
+            using var pen = new Pen(palette.Border, 1f);
+            e.Graphics.DrawLine(pen, 0, topBar.Height - 1, topBar.Width, topBar.Height - 1);
+        };
+
+        var titleLbl = new Label
+        {
+            Text = $"{ext.Name} v{ext.Version}",
+            Dock = DockStyle.Fill,
+            TextAlign = ContentAlignment.MiddleLeft,
+            AutoEllipsis = true,
+            Font = new Font("Segoe UI", 9f, FontStyle.Bold),
+            ForeColor = palette.TextPrimary
+        };
+
+        var btnHost = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Right,
+            Width = string.IsNullOrWhiteSpace(ext.OptionsPath) ? 142 : 206,
+            FlowDirection = FlowDirection.RightToLeft,
+            WrapContents = false,
+            BackColor = Color.Transparent
+        };
+
+        Button MakeMiniBtn(string txt, EventHandler click)
+        {
+            var b = new Button
+            {
+                Text = txt,
+                AutoSize = true,
+                Height = 26,
+                FlatStyle = FlatStyle.Flat,
+                Font = new Font("Segoe UI", 8f, FontStyle.Bold),
+                BackColor = palette.CardBg,
+                ForeColor = palette.TextPrimary,
+                Cursor = Cursors.Hand,
+                Margin = new Padding(4, 2, 0, 0)
+            };
+            b.FlatAppearance.BorderColor = palette.Border;
+            b.FlatAppearance.BorderSize = 1;
+            b.Click += click;
+            return b;
+        }
+
+        string cleanPopup = (ext.PopupPath ?? "").TrimStart('/', '\\');
+        string popupUrl = $"chrome-extension://{ext.RuntimeExtensionId}/{cleanPopup}";
+        btnHost.Controls.Add(MakeMiniBtn("Tab", (_, _) => { onOpenInTab(popupUrl); Close(); }));
+        if (!string.IsNullOrWhiteSpace(ext.OptionsPath))
+        {
+            string optUrl = $"chrome-extension://{ext.RuntimeExtensionId}/{ext.OptionsPath.TrimStart('/', '\\')}";
+            btnHost.Controls.Add(MakeMiniBtn("Options", (_, _) => { onOpenInTab(optUrl); Close(); }));
+        }
+        btnHost.Controls.Add(MakeMiniBtn("Reload", (_, _) => { onReload(); _webView.Reload(); }));
+
+        topBar.Controls.Add(titleLbl);
+        topBar.Controls.Add(btnHost);
+
+        _webView.DefaultBackgroundColor = palette.WindowBg;
+        Controls.Add(_webView);
+        Controls.Add(topBar);
+
+        KeyDown += (_, e) =>
+        {
+            if (e.KeyCode == Keys.Escape) Close();
+        };
+        Shown += async (_, _) =>
+        {
+            try
+            {
+                var env = await ensureEnv();
+                await _webView.EnsureCoreWebView2Async(env);
+                if (!IsDisposed && _webView.CoreWebView2 != null)
+                {
+                    _webView.CoreWebView2.Navigate(popupUrl);
+                }
+            }
+            catch (Exception ex)
+            {
+                if (!IsDisposed)
+                {
+                    MessageBox.Show(this, "Could not open extension popup: " + ex.Message, ext.Name, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    Close();
+                }
+            }
+        };
+        FormClosing += (_, _) =>
+        {
+            try { _webView.Dispose(); } catch { }
+        };
+    }
+}
+
 

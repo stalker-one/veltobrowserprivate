@@ -153,6 +153,8 @@ public sealed class BrowserExtensionEntry
     public int ManifestVersion { get; set; } = 0;
     public string PopupPath { get; set; } = "";
     public string OptionsPath { get; set; } = "";
+    public bool PinnedToToolbar { get; set; } = false;
+    public string IconPath { get; set; } = "";
 }
 
 public sealed class DownloadRecord
@@ -608,7 +610,8 @@ public static class VeltoStorage
             Category = "Developer & Forms",
             Enabled = true,
             BuiltIn = true,
-            ScriptKey = "fake_fill"
+            ScriptKey = "fake_fill",
+            PinnedToToolbar = true
         }
     };
 

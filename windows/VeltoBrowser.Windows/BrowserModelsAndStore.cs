@@ -11,7 +11,10 @@ public enum SearchEngineKind
     Google,
     DuckDuckGo,
     Brave,
-    Bing
+    Bing,
+    YouTube,
+    Perplexity,
+    Custom
 }
 
 public sealed class BrowserSettingsData
@@ -33,6 +36,18 @@ public sealed class BrowserSettingsData
     public string CustomProxyAddress { get; set; } = "";
     public bool ExtensionDeveloperMode { get; set; } = true;
 
+    // Chrome-parity browser settings
+    public bool SearchSuggestionsEnabled { get; set; } = true;
+    public string CustomSearchUrlTemplate { get; set; } = "";
+    public string StartupBehavior { get; set; } = "newtab"; // newtab, continue, specific
+    public string StartupUrl { get; set; } = "velto://start";
+    public bool ShowHomeButton { get; set; } = true;
+    public string HomepageUrl { get; set; } = "velto://start";
+    public bool AskDownloadLocation { get; set; } = false;
+    public bool SendDoNotTrack { get; set; } = false;
+    public bool BlockThirdPartyCookies { get; set; } = false;
+    public bool SafeBrowsingEnabled { get; set; } = true;
+
     public void CopyFrom(BrowserSettingsData src)
     {
         if (src == null) return;
@@ -52,6 +67,16 @@ public sealed class BrowserSettingsData
         SearchEngine = src.SearchEngine;
         CustomProxyAddress = src.CustomProxyAddress;
         ExtensionDeveloperMode = src.ExtensionDeveloperMode;
+        SearchSuggestionsEnabled = src.SearchSuggestionsEnabled;
+        CustomSearchUrlTemplate = src.CustomSearchUrlTemplate ?? "";
+        StartupBehavior = string.IsNullOrWhiteSpace(src.StartupBehavior) ? "newtab" : src.StartupBehavior;
+        StartupUrl = string.IsNullOrWhiteSpace(src.StartupUrl) ? "velto://start" : src.StartupUrl;
+        ShowHomeButton = src.ShowHomeButton;
+        HomepageUrl = string.IsNullOrWhiteSpace(src.HomepageUrl) ? "velto://start" : src.HomepageUrl;
+        AskDownloadLocation = src.AskDownloadLocation;
+        SendDoNotTrack = src.SendDoNotTrack;
+        BlockThirdPartyCookies = src.BlockThirdPartyCookies;
+        SafeBrowsingEnabled = src.SafeBrowsingEnabled;
     }
 }
 
@@ -155,6 +180,10 @@ public sealed class BrowserExtensionEntry
     public string OptionsPath { get; set; } = "";
     public bool PinnedToToolbar { get; set; } = false;
     public string IconPath { get; set; } = "";
+    public List<string> Permissions { get; set; } = new();
+    public bool AllowInIncognito { get; set; } = false;
+    public bool AllowFileUrls { get; set; } = false;
+    public string SiteAccessMode { get; set; } = "all"; // all, specific, click
 }
 
 public sealed class DownloadRecord
@@ -615,23 +644,51 @@ public static class VeltoStorage
         }
     };
 
-    public static string SearchUrl(SearchEngineKind engine, string query)
+    public static List<string> LoadSessionTabs() =>
+        ReadJson<List<string>>("session_tabs.json") ?? new List<string>();
+
+    public static void SaveSessionTabs(IEnumerable<string> urls)
+    {
+        var clean = urls
+            .Where(u => !string.IsNullOrWhiteSpace(u) && !u.Equals("velto://incognito", StringComparison.OrdinalIgnoreCase))
+            .Take(20)
+            .ToList();
+        WriteJson("session_tabs.json", clean);
+    }
+
+    public static string SearchUrl(SearchEngineKind engine, string query, string? customTemplate = null)
     {
         string encoded = Uri.EscapeDataString(query);
+        if (engine == SearchEngineKind.Custom && !string.IsNullOrWhiteSpace(customTemplate))
+        {
+            string tpl = customTemplate.Trim();
+            if (tpl.Contains("%s", StringComparison.Ordinal))
+            {
+                return tpl.Replace("%s", encoded);
+            }
+            return tpl + encoded;
+        }
         return engine switch
         {
             SearchEngineKind.DuckDuckGo => $"https://duckduckgo.com/?q={encoded}",
             SearchEngineKind.Brave => $"https://search.brave.com/search?q={encoded}",
             SearchEngineKind.Bing => $"https://www.bing.com/search?q={encoded}",
+            SearchEngineKind.YouTube => $"https://www.youtube.com/results?search_query={encoded}",
+            SearchEngineKind.Perplexity => $"https://www.perplexity.ai/search?q={encoded}",
             _ => $"https://www.google.com/search?q={encoded}"
         };
     }
 
-    public static string ResolveOmniboxInput(string rawInput, SearchEngineKind engine, bool httpsOnly)
+    public static string ResolveOmniboxInput(string rawInput, SearchEngineKind engine, bool httpsOnly, string? customTemplate = null)
     {
         string input = rawInput.Trim();
         if (string.IsNullOrEmpty(input)) return "velto://start";
-        if (input.StartsWith("velto://", StringComparison.OrdinalIgnoreCase)) return input.ToLowerInvariant();
+        if (input.StartsWith("velto://", StringComparison.OrdinalIgnoreCase) ||
+            input.StartsWith("chrome-extension://", StringComparison.OrdinalIgnoreCase) ||
+            input.StartsWith("file://", StringComparison.OrdinalIgnoreCase))
+        {
+            return input;
+        }
         if (input.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
         {
             return httpsOnly ? "https://" + input[7..] : input;
@@ -644,7 +701,7 @@ public static class VeltoStorage
         {
             return httpsOnly ? $"https://{input}" : $"http://{input}";
         }
-        return SearchUrl(engine, input);
+        return SearchUrl(engine, input, customTemplate);
     }
 
     private static T? ReadJson<T>(string fileName)

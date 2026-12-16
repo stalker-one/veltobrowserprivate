@@ -2071,9 +2071,15 @@ public sealed class VeltoExtensionsPopover : Form
             iconCtrl.SetCustomIconFromFile(ext.IconPath);
         }
 
+        string siteAccessNote = ext.SiteAccessMode switch
+        {
+            "click" => "On click",
+            "specific" => "Specific sites",
+            _ => "Can read & change site data"
+        };
         string statusSub = ext.IsUnpacked
-            ? $"MV{Math.Max(2, ext.ManifestVersion)} · {(ext.Enabled ? (!string.IsNullOrWhiteSpace(ext.PopupPath) ? "Click to open popup" : "Active") : "Disabled")}"
-            : $"{(ext.Enabled ? "Active" : "Disabled")} · {(ext.ScriptKey == "fake_fill" ? "Click to fill tab" : ext.SourceLabel)}";
+            ? $"MV{Math.Max(2, ext.ManifestVersion)} · {(ext.Enabled ? (!string.IsNullOrWhiteSpace(ext.PopupPath) ? $"Popup · {siteAccessNote}" : siteAccessNote) : "Disabled")}"
+            : $"{(ext.Enabled ? "Active" : "Disabled")} · {(ext.ScriptKey == "fake_fill" ? "Click to fill tab" : (ext.BuiltIn ? "No extra access needed" : siteAccessNote))}";
 
         var nameLbl = new Label
         {
@@ -2161,7 +2167,7 @@ public sealed class VeltoExtensionsPopover : Form
                     }));
                 }
             };
-            menu.Show(moreBtn, new Point(moreBtn.Width - ScaleDpi(210), moreBtn.Height + 2));
+            menu.Show(moreBtn, new Point(moreBtn.Width - ScaleDpi(220), moreBtn.Height + 2));
         };
 
         void TriggerPrimary(object? s, EventArgs e)
@@ -2221,6 +2227,9 @@ public sealed class VeltoExtensionsPopover : Form
 public sealed class ExtensionPopupHostDialog : Form
 {
     private readonly WebView2 _webView = new() { Dock = DockStyle.Fill };
+    private readonly Control? _anchorControl;
+    private bool _closingExplicitly;
+    private bool _pinnedState;
 
     public ExtensionPopupHostDialog(
         VeltoThemePalette palette,
@@ -2228,101 +2237,222 @@ public sealed class ExtensionPopupHostDialog : Form
         Func<Task<CoreWebView2Environment>> ensureEnv,
         Control? anchorControl,
         Action<string> onOpenInTab,
-        Action onReload)
+        Action onReload,
+        Action<BrowserExtensionEntry, bool>? onTogglePin = null,
+        Action<string>? onOpenDetails = null)
     {
+        _anchorControl = anchorControl;
+        _pinnedState = ext.PinnedToToolbar;
+
         Text = ext.Name;
         StartPosition = FormStartPosition.Manual;
-        ClientSize = new Size(400, 520);
-        MinimumSize = new Size(320, 320);
-        FormBorderStyle = FormBorderStyle.SizableToolWindow;
+        FormBorderStyle = FormBorderStyle.None;
         ShowInTaskbar = false;
+        DoubleBuffered = true;
         KeyPreview = true;
+        Padding = new Padding(1);
         BackColor = palette.WindowBg;
         ForeColor = palette.TextPrimary;
-        Icon = VeltoThemePalette.LoadAppIcon();
-        VeltoThemePalette.ApplyWindowTitleBarTheme(this, palette.IsDark);
+        ClientSize = new Size(ScaleDpi(460), ScaleDpi(520));
+        MinimumSize = new Size(ScaleDpi(380), ScaleDpi(240));
+        MaximumSize = new Size(ScaleDpi(800), ScaleDpi(680));
 
-        if (anchorControl != null && !anchorControl.IsDisposed)
+        Paint += (_, e) =>
         {
-            var pt = anchorControl.PointToScreen(new Point(anchorControl.Width - Width, anchorControl.Height + 6));
-            var area = Screen.FromControl(anchorControl).WorkingArea;
-            Location = new Point(
-                Math.Clamp(pt.X, area.Left + 8, area.Right - Width - 8),
-                Math.Clamp(pt.Y, area.Top + 8, area.Bottom - Height - 8));
-        }
+            using var borderPen = new Pen(palette.Border, 1f);
+            e.Graphics.DrawRectangle(borderPen, 0, 0, Width - 1, Height - 1);
+        };
 
-        var topBar = new Panel
+        var topBar = new TableLayoutPanel
         {
             Dock = DockStyle.Top,
-            Height = 38,
+            Height = ScaleDpi(38),
+            ColumnCount = 2,
+            RowCount = 1,
             BackColor = palette.ToolbarBg,
-            Padding = new Padding(10, 4, 8, 4)
+            Padding = new Padding(ScaleDpi(8), ScaleDpi(4), ScaleDpi(6), ScaleDpi(4)),
+            Margin = Padding.Empty
         };
+        topBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+        topBar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        topBar.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
         topBar.Paint += (_, e) =>
         {
             using var pen = new Pen(palette.Border, 1f);
             e.Graphics.DrawLine(pen, 0, topBar.Height - 1, topBar.Width, topBar.Height - 1);
         };
 
+        var titleGroup = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            ColumnCount = 2,
+            RowCount = 1,
+            BackColor = Color.Transparent,
+            Margin = Padding.Empty,
+            Padding = Padding.Empty
+        };
+        titleGroup.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, ScaleDpi(26)));
+        titleGroup.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+        titleGroup.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+
+        var iconCtrl = new VeltoPinnedExtButton(ext.Id)
+        {
+            Size = new Size(ScaleDpi(22), ScaleDpi(22)),
+            Anchor = AnchorStyles.Left,
+            Margin = new Padding(0, ScaleDpi(3), ScaleDpi(4), 0),
+            ExtensionEnabled = ext.Enabled,
+            AccentColor = palette.Accent,
+            IconColor = palette.Accent,
+            DisabledColor = palette.TextMuted,
+            HoverColor = Color.Transparent,
+            FallbackIcon = VeltoExtensionsPopover.ResolveExtensionIconKind(ext),
+            UseMonogramBadge = string.IsNullOrWhiteSpace(ext.IconPath) && !ext.BuiltIn,
+            Monogram = VeltoExtensionsPopover.BuildMonogram(ext.Name),
+            Cursor = Cursors.Default
+        };
+        if (!string.IsNullOrWhiteSpace(ext.IconPath))
+        {
+            iconCtrl.SetCustomIconFromFile(ext.IconPath);
+        }
+
         var titleLbl = new Label
         {
-            Text = $"{ext.Name} v{ext.Version}",
+            Text = string.IsNullOrWhiteSpace(ext.Version) ? ext.Name : $"{ext.Name} v{ext.Version}",
             Dock = DockStyle.Fill,
             TextAlign = ContentAlignment.MiddleLeft,
             AutoEllipsis = true,
-            Font = new Font("Segoe UI", 9f, FontStyle.Bold),
-            ForeColor = palette.TextPrimary
+            Font = new Font("Segoe UI", 8.75f, FontStyle.Bold),
+            ForeColor = palette.TextPrimary,
+            BackColor = Color.Transparent,
+            Margin = new Padding(ScaleDpi(2), 0, ScaleDpi(6), 0)
         };
+        titleGroup.Controls.Add(iconCtrl, 0, 0);
+        titleGroup.Controls.Add(titleLbl, 1, 0);
 
         var btnHost = new FlowLayoutPanel
         {
-            Dock = DockStyle.Right,
-            Width = string.IsNullOrWhiteSpace(ext.OptionsPath) ? 142 : 206,
-            FlowDirection = FlowDirection.RightToLeft,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            FlowDirection = FlowDirection.LeftToRight,
             WrapContents = false,
-            BackColor = Color.Transparent
+            Dock = DockStyle.Fill,
+            BackColor = Color.Transparent,
+            Margin = Padding.Empty,
+            Padding = Padding.Empty
         };
 
-        Button MakeMiniBtn(string txt, EventHandler click)
+        Button MakeMiniBtn(string txt, string tooltip, EventHandler click)
         {
             var b = new Button
             {
                 Text = txt,
                 AutoSize = true,
-                Height = 26,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                Height = ScaleDpi(25),
+                MinimumSize = new Size(0, ScaleDpi(25)),
                 FlatStyle = FlatStyle.Flat,
-                Font = new Font("Segoe UI", 8f, FontStyle.Bold),
+                Font = new Font("Segoe UI", 7.8f, FontStyle.Bold),
                 BackColor = palette.CardBg,
                 ForeColor = palette.TextPrimary,
                 Cursor = Cursors.Hand,
-                Margin = new Padding(4, 2, 0, 0)
+                Padding = new Padding(ScaleDpi(6), 0, ScaleDpi(6), 0),
+                Margin = new Padding(ScaleDpi(3), ScaleDpi(2), 0, 0)
             };
             b.FlatAppearance.BorderColor = palette.Border;
             b.FlatAppearance.BorderSize = 1;
+            b.AccessibleName = tooltip;
             b.Click += click;
             return b;
         }
 
         string cleanPopup = (ext.PopupPath ?? "").TrimStart('/', '\\');
         string popupUrl = $"chrome-extension://{ext.RuntimeExtensionId}/{cleanPopup}";
-        btnHost.Controls.Add(MakeMiniBtn("Tab", (_, _) => { onOpenInTab(popupUrl); Close(); }));
+
+        if (onTogglePin != null)
+        {
+            var pinBtn = new VeltoIconButton
+            {
+                IconKind = _pinnedState ? VeltoIconKind.PinFilled : VeltoIconKind.Pin,
+                IconColor = _pinnedState ? palette.Accent : palette.TextMuted,
+                HoverColor = palette.HoverOverlay,
+                IconSize = 13,
+                Size = new Size(ScaleDpi(26), ScaleDpi(26)),
+                Margin = new Padding(ScaleDpi(2), ScaleDpi(1), 0, 0)
+            };
+            pinBtn.Click += (_, _) =>
+            {
+                _pinnedState = !_pinnedState;
+                pinBtn.IconKind = _pinnedState ? VeltoIconKind.PinFilled : VeltoIconKind.Pin;
+                pinBtn.IconColor = _pinnedState ? palette.Accent : palette.TextMuted;
+                pinBtn.Invalidate();
+                onTogglePin(ext, _pinnedState);
+            };
+            btnHost.Controls.Add(pinBtn);
+        }
+
+        if (onOpenDetails != null)
+        {
+            btnHost.Controls.Add(MakeMiniBtn("Details", "Extension Details & Settings", (_, _) =>
+            {
+                SafeClose();
+                onOpenDetails(ext.Id);
+            }));
+        }
+
+        btnHost.Controls.Add(MakeMiniBtn("Reload", "Reload Extension", (_, _) =>
+        {
+            onReload();
+            _webView.Reload();
+        }));
+
         if (!string.IsNullOrWhiteSpace(ext.OptionsPath))
         {
             string optUrl = $"chrome-extension://{ext.RuntimeExtensionId}/{ext.OptionsPath.TrimStart('/', '\\')}";
-            btnHost.Controls.Add(MakeMiniBtn("Options", (_, _) => { onOpenInTab(optUrl); Close(); }));
+            btnHost.Controls.Add(MakeMiniBtn("Options", "Extension Options", (_, _) =>
+            {
+                SafeClose();
+                onOpenInTab(optUrl);
+            }));
         }
-        btnHost.Controls.Add(MakeMiniBtn("Reload", (_, _) => { onReload(); _webView.Reload(); }));
 
-        topBar.Controls.Add(titleLbl);
-        topBar.Controls.Add(btnHost);
+        btnHost.Controls.Add(MakeMiniBtn("Tab", "Open Popup in Tab", (_, _) =>
+        {
+            SafeClose();
+            onOpenInTab(popupUrl);
+        }));
+
+        var closeBtn = new VeltoIconButton
+        {
+            IconKind = VeltoIconKind.Close,
+            IconColor = palette.TextMuted,
+            HoverColor = palette.HoverOverlay,
+            IconSize = 11,
+            Size = new Size(ScaleDpi(26), ScaleDpi(26)),
+            Margin = new Padding(ScaleDpi(3), ScaleDpi(1), 0, 0)
+        };
+        closeBtn.Click += (_, _) => SafeClose();
+        btnHost.Controls.Add(closeBtn);
+
+        topBar.Controls.Add(titleGroup, 0, 0);
+        topBar.Controls.Add(btnHost, 1, 0);
 
         _webView.DefaultBackgroundColor = palette.WindowBg;
         Controls.Add(_webView);
         Controls.Add(topBar);
 
+        PositionAnchored();
+
         KeyDown += (_, e) =>
         {
-            if (e.KeyCode == Keys.Escape) Close();
+            if (e.KeyCode == Keys.Escape)
+            {
+                e.SuppressKeyPress = true;
+                SafeClose();
+            }
+        };
+        Deactivate += (_, _) =>
+        {
+            if (!_closingExplicitly) SafeClose();
         };
         Shown += async (_, _) =>
         {
@@ -2332,6 +2462,16 @@ public sealed class ExtensionPopupHostDialog : Form
                 await _webView.EnsureCoreWebView2Async(env);
                 if (!IsDisposed && _webView.CoreWebView2 != null)
                 {
+                    _webView.CoreWebView2.NavigationCompleted += async (_, args) =>
+                    {
+                        if (!args.IsSuccess || IsDisposed || _webView.CoreWebView2 == null) return;
+                        await MeasureAndFitPopupAsync();
+                        await Task.Delay(220);
+                        if (!IsDisposed && _webView.CoreWebView2 != null)
+                        {
+                            await MeasureAndFitPopupAsync();
+                        }
+                    };
                     _webView.CoreWebView2.Navigate(popupUrl);
                 }
             }
@@ -2340,15 +2480,592 @@ public sealed class ExtensionPopupHostDialog : Form
                 if (!IsDisposed)
                 {
                     MessageBox.Show(this, "Could not open extension popup: " + ex.Message, ext.Name, MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                    Close();
+                    SafeClose();
                 }
             }
         };
         FormClosing += (_, _) =>
         {
+            _closingExplicitly = true;
             try { _webView.Dispose(); } catch { }
         };
     }
+
+    private int ScaleDpi(int px) => (int)Math.Round(px * Math.Max(1f, DeviceDpi / 96f));
+
+    private void PositionAnchored()
+    {
+        if (_anchorControl != null && !_anchorControl.IsDisposed)
+        {
+            var pt = _anchorControl.PointToScreen(new Point(_anchorControl.Width - Width, _anchorControl.Height + ScaleDpi(6)));
+            var area = Screen.FromControl(_anchorControl).WorkingArea;
+            Location = new Point(
+                Math.Clamp(pt.X, area.Left + 8, area.Right - Width - 8),
+                Math.Clamp(pt.Y, area.Top + 8, area.Bottom - Height - 8));
+        }
+    }
+
+    private async Task MeasureAndFitPopupAsync()
+    {
+        if (IsDisposed || _closingExplicitly || _webView.CoreWebView2 == null) return;
+        try
+        {
+            string raw = await _webView.CoreWebView2.ExecuteScriptAsync(
+                @"(() => {
+                    var b = document.body, de = document.documentElement;
+                    var w = Math.max(de ? de.scrollWidth : 0, b ? b.scrollWidth : 0, b ? Math.ceil(b.getBoundingClientRect().width) : 0);
+                    var h = Math.max(de ? de.scrollHeight : 0, b ? b.scrollHeight : 0, b ? Math.ceil(b.getBoundingClientRect().height) : 0);
+                    return JSON.stringify({ w: w, h: h });
+                })()");
+            string? unquoted = JsonSerializer.Deserialize<string>(raw);
+            if (string.IsNullOrWhiteSpace(unquoted)) return;
+            using var doc = JsonDocument.Parse(unquoted);
+            int contentW = doc.RootElement.TryGetProperty("w", out var wEl) ? wEl.GetInt32() : 440;
+            int contentH = doc.RootElement.TryGetProperty("h", out var hEl) ? hEl.GetInt32() : 460;
+
+            if (contentW <= 0 && contentH <= 0) return;
+
+            int minW = ScaleDpi(420);
+            int maxW = ScaleDpi(760);
+            int minH = ScaleDpi(240);
+            int maxH = ScaleDpi(620);
+
+            int targetW = Math.Clamp(ScaleDpi(contentW + 16), minW, maxW);
+            int targetH = Math.Clamp(ScaleDpi(contentH + 10) + ScaleDpi(40), minH, maxH);
+
+            if (Math.Abs(ClientSize.Width - targetW) > 6 || Math.Abs(ClientSize.Height - targetH) > 6)
+            {
+                ClientSize = new Size(targetW, targetH);
+                PositionAnchored();
+            }
+        }
+        catch
+        {
+            // Keep initial dimensions if DOM sizing fails
+        }
+    }
+
+    public void SafeClose()
+    {
+        if (_closingExplicitly || IsDisposed) return;
+        _closingExplicitly = true;
+        try { Close(); } catch { }
+    }
 }
+
+public sealed record OmniboxSuggestionItem(string Title, string Subtitle, string ActionValue, string Kind);
+
+public sealed class VeltoOmniboxSuggestPopup : Form
+{
+    private VeltoThemePalette _palette;
+    private readonly List<OmniboxSuggestionItem> _items = new();
+    private int _selectedIndex = -1;
+    private int _hoverIndex = -1;
+    private int _rowHeight = 40;
+
+    public event Action<OmniboxSuggestionItem>? ItemActivated;
+
+    protected override bool ShowWithoutActivation => true;
+
+    protected override CreateParams CreateParams
+    {
+        get
+        {
+            const int WS_EX_NOACTIVATE = 0x08000000;
+            const int WS_EX_TOOLWINDOW = 0x00000080;
+            var cp = base.CreateParams;
+            cp.ExStyle |= WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW;
+            return cp;
+        }
+    }
+
+    public VeltoOmniboxSuggestPopup(VeltoThemePalette palette)
+    {
+        _palette = palette;
+        FormBorderStyle = FormBorderStyle.None;
+        StartPosition = FormStartPosition.Manual;
+        ShowInTaskbar = false;
+        DoubleBuffered = true;
+        SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint, true);
+        BackColor = palette.ToolbarBg;
+        ForeColor = palette.TextPrimary;
+        _rowHeight = ScaleDpi(40);
+        Size = new Size(ScaleDpi(520), ScaleDpi(48));
+
+        MouseMove += (_, e) =>
+        {
+            int idx = HitTest(e.Location);
+            if (idx != _hoverIndex)
+            {
+                _hoverIndex = idx;
+                Invalidate();
+            }
+        };
+        MouseLeave += (_, _) =>
+        {
+            if (_hoverIndex != -1)
+            {
+                _hoverIndex = -1;
+                Invalidate();
+            }
+        };
+        MouseDown += (_, e) =>
+        {
+            if (e.Button != MouseButtons.Left) return;
+            int idx = HitTest(e.Location);
+            if (idx >= 0 && idx < _items.Count)
+            {
+                ItemActivated?.Invoke(_items[idx]);
+            }
+        };
+    }
+
+    private int ScaleDpi(int px) => (int)Math.Round(px * Math.Max(1f, DeviceDpi / 96f));
+
+    public void UpdatePalette(VeltoThemePalette palette)
+    {
+        _palette = palette;
+        BackColor = palette.ToolbarBg;
+        ForeColor = palette.TextPrimary;
+        Invalidate();
+    }
+
+    public OmniboxSuggestionItem? SelectedItem =>
+        _selectedIndex >= 0 && _selectedIndex < _items.Count ? _items[_selectedIndex] : null;
+
+    public void SetItems(List<OmniboxSuggestionItem> items, Control anchorPill)
+    {
+        _items.Clear();
+        _items.AddRange(items.Take(8));
+        _selectedIndex = -1;
+        _hoverIndex = -1;
+
+        if (_items.Count == 0)
+        {
+            if (Visible) Hide();
+            return;
+        }
+
+        _rowHeight = ScaleDpi(40);
+        int pad = ScaleDpi(6);
+        int width = Math.Max(ScaleDpi(320), anchorPill.Width);
+        int height = (_items.Count * _rowHeight) + (pad * 2);
+        var pt = anchorPill.PointToScreen(new Point(0, anchorPill.Height + ScaleDpi(4)));
+        var area = Screen.FromControl(anchorPill).WorkingArea;
+        int x = Math.Clamp(pt.X, area.Left + 4, Math.Max(area.Left + 4, area.Right - width - 4));
+        int y = Math.Clamp(pt.Y, area.Top + 4, Math.Max(area.Top + 4, area.Bottom - height - 4));
+
+        Bounds = new Rectangle(x, y, width, height);
+        Invalidate();
+        if (!Visible)
+        {
+            Show();
+        }
+    }
+
+    public void MoveSelection(int delta)
+    {
+        if (_items.Count == 0) return;
+        if (_selectedIndex < 0)
+        {
+            _selectedIndex = delta > 0 ? 0 : _items.Count - 1;
+        }
+        else
+        {
+            _selectedIndex = (_selectedIndex + delta + _items.Count) % _items.Count;
+        }
+        Invalidate();
+    }
+
+    private int HitTest(Point pt)
+    {
+        int pad = ScaleDpi(6);
+        int idx = (pt.Y - pad) / _rowHeight;
+        return idx >= 0 && idx < _items.Count ? idx : -1;
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+
+        using (var bgBrush = new SolidBrush(_palette.ToolbarBg))
+        using (var borderPen = new Pen(_palette.Border, 1.2f))
+        {
+            var outer = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
+            using var path = VeltoGeometry.RoundedRect(outer, ScaleDpi(12));
+            g.Clear(_palette.ToolbarBg);
+            g.FillPath(bgBrush, path);
+            g.DrawPath(borderPen, path);
+        }
+
+        int pad = ScaleDpi(6);
+        using var titleFont = new Font("Segoe UI", 9.2f, FontStyle.Regular);
+        using var boldTitleFont = new Font("Segoe UI", 9.2f, FontStyle.Bold);
+        using var subFont = new Font("Segoe UI", 8f, FontStyle.Regular);
+
+        for (int i = 0; i < _items.Count; i++)
+        {
+            var item = _items[i];
+            var rowRect = new Rectangle(pad, pad + (i * _rowHeight), Width - (pad * 2), _rowHeight - 2);
+            bool active = i == _selectedIndex || i == _hoverIndex;
+            if (active)
+            {
+                using var hiBrush = new SolidBrush(i == _selectedIndex ? Color.FromArgb(46, _palette.Accent) : _palette.HoverOverlay);
+                using var hiPath = VeltoGeometry.RoundedRect(rowRect, ScaleDpi(8));
+                g.FillPath(hiBrush, hiPath);
+            }
+
+            VeltoIconKind kindIcon = item.Kind switch
+            {
+                "bookmark" => VeltoIconKind.StarFilled,
+                "history" => VeltoIconKind.History,
+                "url" => VeltoIconKind.Globe,
+                "internal" => VeltoIconKind.Settings,
+                _ => VeltoIconKind.Search
+            };
+            Color iconColor = item.Kind switch
+            {
+                "bookmark" => _palette.Amber,
+                "history" => _palette.Cyan,
+                "url" => _palette.Emerald,
+                _ => active ? _palette.Accent : _palette.TextMuted
+            };
+
+            var iconRect = new Rectangle(rowRect.Left + ScaleDpi(10), rowRect.Top + (rowRect.Height - ScaleDpi(15)) / 2, ScaleDpi(15), ScaleDpi(15));
+            VeltoIcons.Draw(g, kindIcon, iconRect, iconColor);
+
+            int textX = iconRect.Right + ScaleDpi(10);
+            int rightPad = ScaleDpi(12);
+            int availW = Math.Max(60, rowRect.Right - textX - rightPad);
+
+            string badge = item.Kind switch
+            {
+                "bookmark" => "Bookmark",
+                "history" => "History",
+                "url" => "Open URL",
+                "internal" => "Velto Page",
+                _ => "Search"
+            };
+            var badgeSize = TextRenderer.MeasureText(badge, subFont);
+            int titleW = Math.Max(60, availW - badgeSize.Width - ScaleDpi(10));
+
+            bool hasSub = !string.IsNullOrWhiteSpace(item.Subtitle);
+            var titleRect = hasSub
+                ? new Rectangle(textX, rowRect.Top + ScaleDpi(3), titleW, ScaleDpi(18))
+                : new Rectangle(textX, rowRect.Top + ScaleDpi(9), titleW, ScaleDpi(20));
+
+            TextRenderer.DrawText(
+                g,
+                item.Title,
+                i == _selectedIndex ? boldTitleFont : titleFont,
+                titleRect,
+                _palette.TextPrimary,
+                TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine);
+
+            if (hasSub)
+            {
+                var subRect = new Rectangle(textX, rowRect.Top + ScaleDpi(20), titleW, ScaleDpi(15));
+                TextRenderer.DrawText(
+                    g,
+                    item.Subtitle,
+                    subFont,
+                    subRect,
+                    _palette.TextMuted,
+                    TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine);
+            }
+
+            var badgeRect = new Rectangle(rowRect.Right - badgeSize.Width - rightPad, rowRect.Top + (rowRect.Height - badgeSize.Height) / 2, badgeSize.Width + 2, badgeSize.Height);
+            TextRenderer.DrawText(
+                g,
+                badge,
+                subFont,
+                badgeRect,
+                active ? _palette.Accent : _palette.TextMuted,
+                TextFormatFlags.NoPadding | TextFormatFlags.SingleLine);
+        }
+    }
+}
+
+public sealed class VeltoPageQrDialog : Form
+{
+    private readonly WebView2 _webView = new() { Dock = DockStyle.Fill };
+
+    public VeltoPageQrDialog(VeltoThemePalette palette, string initialUrl, Func<Task<CoreWebView2Environment>> ensureEnv)
+    {
+        Text = "Create QR Code";
+        StartPosition = FormStartPosition.CenterParent;
+        ClientSize = new Size(410, 490);
+        FormBorderStyle = FormBorderStyle.FixedDialog;
+        MaximizeBox = false;
+        MinimizeBox = false;
+        ShowInTaskbar = false;
+        KeyPreview = true;
+        BackColor = palette.WindowBg;
+        ForeColor = palette.TextPrimary;
+        Icon = VeltoThemePalette.LoadAppIcon();
+        VeltoThemePalette.ApplyWindowTitleBarTheme(this, palette.IsDark);
+
+        _webView.DefaultBackgroundColor = palette.WindowBg;
+        Controls.Add(_webView);
+
+        KeyDown += (_, e) =>
+        {
+            if (e.KeyCode == Keys.Escape) Close();
+        };
+
+        Shown += async (_, _) =>
+        {
+            try
+            {
+                var env = await ensureEnv();
+                await _webView.EnsureCoreWebView2Async(env);
+                if (IsDisposed || _webView.CoreWebView2 == null) return;
+                _webView.CoreWebView2.WebMessageReceived += (_, e) =>
+                {
+                    try
+                    {
+                        using var doc = JsonDocument.Parse(e.TryGetWebMessageAsString());
+                        var root = doc.RootElement;
+                        string t = root.TryGetProperty("type", out var tEl) ? tEl.GetString() ?? "" : "";
+                        if (t == "close") BeginInvoke(Close);
+                        else if (t == "copy" && root.TryGetProperty("text", out var txtEl))
+                        {
+                            string s = txtEl.GetString() ?? "";
+                            if (!string.IsNullOrEmpty(s)) BeginInvoke(() => Clipboard.SetText(s));
+                        }
+                        else if (t == "save_png" && root.TryGetProperty("dataUrl", out var dEl))
+                        {
+                            string dataUrl = dEl.GetString() ?? "";
+                            int comma = dataUrl.IndexOf(',');
+                            if (comma > 0)
+                            {
+                                byte[] png = Convert.FromBase64String(dataUrl[(comma + 1)..]);
+                                BeginInvoke(() =>
+                                {
+                                    using var sfd = new SaveFileDialog
+                                    {
+                                        Title = "Save QR Code PNG",
+                                        Filter = "PNG Image (*.png)|*.png",
+                                        FileName = "velto-qr-code.png"
+                                    };
+                                    if (sfd.ShowDialog(this) == DialogResult.OK)
+                                    {
+                                        File.WriteAllBytes(sfd.FileName, png);
+                                    }
+                                });
+                            }
+                        }
+                    }
+                    catch { }
+                };
+                _webView.NavigateToString(BuildQrHtml(palette.IsDark, initialUrl));
+            }
+            catch (Exception ex)
+            {
+                if (!IsDisposed)
+                {
+                    MessageBox.Show(this, "Could not open QR dialog: " + ex.Message, "Velto-Browser", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    Close();
+                }
+            }
+        };
+
+        FormClosing += (_, _) =>
+        {
+            try { _webView.Dispose(); } catch { }
+        };
+    }
+
+    private static string BuildQrHtml(bool dark, string initialUrl)
+    {
+        string bg = dark ? "#0f172a" : "#f8fafc";
+        string card = dark ? "#1e293b" : "#ffffff";
+        string text = dark ? "#f8fafc" : "#0f172a";
+        string muted = dark ? "#94a3b8" : "#475569";
+        string border = dark ? "rgba(148,163,184,0.22)" : "rgba(15,23,42,0.14)";
+        string urlJson = JsonSerializer.Serialize(initialUrl ?? "https://velto-browser.app");
+
+        return $$"""
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  *{box-sizing:border-box;font-family:"Segoe UI",system-ui,sans-serif;}
+  body{margin:0;background:{{bg}};color:{{text}};padding:18px;display:flex;flex-direction:column;gap:14px;align-items:center;}
+  .card{width:100%;background:{{card}};border:1px solid {{border}};border-radius:16px;padding:16px;display:flex;flex-direction:column;align-items:center;gap:12px;}
+  canvas{background:#fff;border-radius:12px;padding:10px;border:1px solid {{border}};}
+  input{width:100%;padding:9px 12px;border-radius:10px;border:1px solid {{border}};background:{{bg}};color:{{text}};font-size:13px;outline:none;}
+  input:focus{border-color:#2563eb;}
+  .row{width:100%;display:flex;gap:8px;}
+  button{flex:1;padding:9px 12px;border-radius:10px;border:1px solid {{border}};background:{{card}};color:{{text}};font-weight:700;font-size:12.5px;cursor:pointer;}
+  button.primary{background:#2563eb;border-color:#2563eb;color:#fff;}
+  .sub{font-size:12px;color:{{muted}};text-align:center;}
+</style>
+</head>
+<body>
+  <div class="card">
+    <div style="font-weight:800;font-size:16px">Scan QR Code</div>
+    <canvas id="qr" width="232" height="232"></canvas>
+    <div id="qr-err" class="sub" style="display:none;color:#f43f5e"></div>
+    <input id="qr-input" placeholder="Enter URL or text..." />
+    <div class="row">
+      <button type="button" onclick="window.chrome.webview.postMessage(JSON.stringify({type:'copy',text:inp.value})); this.textContent='Copied!'; setTimeout(()=>this.textContent='Copy Link',1200);">Copy Link</button>
+      <button type="button" class="primary" onclick="window.chrome.webview.postMessage(JSON.stringify({type:'save_png',dataUrl:canvas.toDataURL('image/png')}))">Download PNG</button>
+    </div>
+    <button type="button" style="width:100%" onclick="window.chrome.webview.postMessage(JSON.stringify({type:'close'}))">Done</button>
+  </div>
+<script>
+// Compact ISO/IEC 18004 Byte-mode QR Matrix Generator (Versions 1..10, EC Level L)
+const QR_VER = [
+  null,
+  {sz:21,dc:19,ec:7,align:[]},
+  {sz:25,dc:34,ec:10,align:[6,18]},
+  {sz:29,dc:55,ec:15,align:[6,22]},
+  {sz:33,dc:80,ec:20,align:[6,26]},
+  {sz:37,dc:108,ec:26,align:[6,30]},
+  {sz:41,dc:136,ec:18,align:[6,34],blocks:2},
+  {sz:45,dc:156,ec:20,align:[6,22,38],blocks:2},
+  {sz:49,dc:194,ec:24,align:[6,24,42],blocks:2},
+  {sz:53,dc:232,ec:30,align:[6,26,46],blocks:2},
+  {sz:57,dc:274,ec:18,align:[6,28,50],blocks:4,b2:[2,68,2,69]}
+];
+const GF_EXP = new Uint8Array(512), GF_LOG = new Uint8Array(256);
+(()=>{let x=1;for(let i=0;i<255;i++){GF_EXP[i]=x;GF_LOG[x]=i;x<<=1;if(x&0x100)x^=0x11d;}for(let i=255;i<512;i++)GF_EXP[i]=GF_EXP[i-255];})();
+const gfMul=(a,b)=>(a===0||b===0)?0:GF_EXP[GF_LOG[a]+GF_LOG[b]];
+function rsPoly(ecLen){
+  let p=[1];
+  for(let i=0;i<ecLen;i++){
+    const next=new Array(p.length+1).fill(0);
+    for(let j=0;j<p.length;j++){ next[j]^=p[j]; next[j+1]^=gfMul(p[j],GF_EXP[i]); }
+    p=next;
+  }
+  return p;
+}
+function rsRemainder(data, ecLen){
+  const gen=rsPoly(ecLen), res=new Uint8Array(data.length+ecLen);
+  res.set(data);
+  for(let i=0;i<data.length;i++){
+    const c=res[i];
+    if(c!==0) for(let j=0;j<gen.length;j++) res[i+j]^=gfMul(gen[j],c);
+  }
+  return Array.from(res.slice(data.length));
+}
+function buildQrMatrix(str){
+  const bytes=Array.from(new TextEncoder().encode(str));
+  let ver=1;
+  for(;ver<=10;ver++){
+    const cap=QR_VER[ver].dc-(ver<10?2:3);
+    if(bytes.length<=cap) break;
+  }
+  if(ver>10) return null;
+  const spec=QR_VER[ver], n=spec.sz;
+  const bits=[];
+  const pushBits=(val,len)=>{for(let i=len-1;i>=0;i--) bits.push((val>>i)&1);};
+  pushBits(0b0100,4);
+  pushBits(bytes.length, ver<10?8:16);
+  for(const b of bytes) pushBits(b,8);
+  while(bits.length<spec.dc*8 && bits.length<spec.dc*8) {
+    if(bits.length+4<=spec.dc*8){pushBits(0,4);break;}else bits.push(0);
+  }
+  while(bits.length%8!==0) bits.push(0);
+  let padI=0;
+  while(bits.length<spec.dc*8){pushBits(padI%2===0?0xEC:0x11,8);padI++;}
+  const dataCW=[];
+  for(let i=0;i<bits.length;i+=8){let v=0;for(let b=0;b<8;b++)v=(v<<1)|bits[i+b];dataCW.push(v);}
+
+  const blkSpecs = spec.b2 ? [[spec.b2[0],spec.b2[1]],[spec.b2[2],spec.b2[3]]]
+    : [[spec.blocks||1, Math.floor(spec.dc/(spec.blocks||1))]];
+  const dataBlocks=[], ecBlocks=[];
+  let off=0;
+  for(const [cnt,len] of blkSpecs){
+    for(let k=0;k<cnt;k++){
+      const db=dataCW.slice(off,off+len); off+=len;
+      dataBlocks.push(db);
+      ecBlocks.push(rsRemainder(db,spec.ec));
+    }
+  }
+  const finalBits=[];
+  const maxD=Math.max(...dataBlocks.map(b=>b.length));
+  for(let i=0;i<maxD;i++) for(const b of dataBlocks) if(i<b.length) for(let k=7;k>=0;k--) finalBits.push((b[i]>>k)&1);
+  for(let i=0;i<spec.ec;i++) for(const b of ecBlocks) for(let k=7;k>=0;k--) finalBits.push((b[i]>>k)&1);
+
+  const m=Array.from({length:n},()=>new Int8Array(n).fill(-1));
+  const fx=Array.from({length:n},()=>new Uint8Array(n));
+  const setF=(r,c,v)=>{ if(r>=0&&r<n&&c>=0&&c<n){m[r][c]=v?1:0;fx[r][c]=1;} };
+  const finder=(r,c)=>{
+    for(let dr=-1;dr<=7;dr++) for(let dc=-1;dc<=7;dc++){
+      const inB=dr>=0&&dr<=6&&dc>=0&&dc<=6;
+      const dark=inB&&(dr===0||dr===6||dc===0||dc===6||(dr>=2&&dr<=4&&dc>=2&&dc<=4));
+      setF(r+dr,c+dc,dark);
+    }
+  };
+  finder(0,0); finder(0,n-7); finder(n-7,0);
+  const ap=spec.align;
+  for(const ar of ap) for(const ac of ap){
+    if((ar<8&&ac<8)||(ar<8&&ac>n-9)||(ar>n-9&&ac<8)) continue;
+    for(let dr=-2;dr<=2;dr++) for(let dc=-2;dc<=2;dc++){
+      setF(ar+dr,ac+dc,Math.abs(dr)===2||Math.abs(dc)===2||(dr===0&&dc===0));
+    }
+  }
+  for(let i=8;i<n-8;i++){ setF(6,i,i%2===0); setF(i,6,i%2===0); }
+  setF(n-8,8,1);
+  for(let i=0;i<=8;i++){ if(!fx[8][i]) setF(8,i,0); if(!fx[i][8]) setF(i,8,0); }
+  for(let i=n-8;i<n;i++){ if(!fx[8][i]) setF(8,i,0); if(!fx[i][8]) setF(i,8,0); }
+  if(ver>=7){
+    const vInfo=[0,0,0,0,0,0,0,0x07c94,0x085bc,0x09a99,0x0a4d3][ver];
+    for(let i=0;i<18;i++){
+      const bit=(vInfo>>i)&1, a=Math.floor(i/3), b=n-11+(i%3);
+      setF(a,b,bit); setF(b,a,bit);
+    }
+  }
+
+  let bi=0, dir=-1;
+  for(let col=n-1;col>0;col-=2){
+    if(col===6) col--;
+    for(let step=0;step<n;step++){
+      const row=dir===-1?n-1-step:step;
+      for(let dc=0;dc<2;dc++){
+        const c=col-dc;
+        if(!fx[row][c]){
+          const bit=bi<finalBits.length?finalBits[bi++]:0;
+          m[row][c]=bit^(((row+c)%2===0)?1:0);
+        }
+      }
+    }
+    dir=-dir;
+  }
+  // Format string for Level L (01) + Mask 0 (000) => 01000 => BCH + XOR 101010000010010 = 111011111000100
+  const fmt=0b111011111000100;
+  for(let i=0;i<6;i++) m[8][i]=(fmt>>(14-i))&1;
+  m[8][7]=(fmt>>8)&1; m[8][8]=(fmt>>7)&1; m[7][8]=(fmt>>6)&1;
+  for(let i=0;i<6;i++) m[5-i][8]=(fmt>>(5-i))&1;
+  for(let i=0;i<7;i++) m[n-1-i][8]=(fmt>>(14-i))&1;
+  for(let i=0;i<8;i++) m[8][n-8+i]=(fmt>>(7-i))&1;
+  return m;
+}
+const canvas=document.getElementById('qr'), ctx=canvas.getContext('2d'), inp=document.getElementById('qr-input'), err=document.getElementById('qr-err');
+function draw(){
+  const val=inp.value.trim()||'https://velto-browser.app';
+  const mat=buildQrMatrix(val);
+  if(!mat){ err.style.display='block'; err.textContent='URL is too long for compact QR (max ~270 chars)'; return; }
+  err.style.display='none';
+  const n=mat.length, quiet=2, total=n+quiet*2, scale=Math.floor(canvas.width/total), pad=Math.floor((canvas.width-scale*n)/2);
+  ctx.fillStyle='#ffffff'; ctx.fillRect(0,0,canvas.width,canvas.height);
+  ctx.fillStyle='#0f172a';
+  for(let r=0;r<n;r++) for(let c=0;c<n;c++) if(mat[r][c]===1) ctx.fillRect(pad+c*scale,pad+r*scale,scale,scale);
+}
+inp.value={{urlJson}};
+inp.addEventListener('input',draw);
+draw();
+</script>
+</body>
+</html>
+""";
+    }
+}
+
 
 

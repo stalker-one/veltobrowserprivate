@@ -1,5 +1,6 @@
 using System;
 using System.Buffers.Binary;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
@@ -9,6 +10,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace VeltoBrowser.Windows;
@@ -146,12 +148,17 @@ public static class ExtensionsEngine
         return false;
     }
 
-    public static List<string> BuildInjectionScripts(string pageUrl, List<BrowserExtensionEntry> extensions)
+    public static List<string> BuildInjectionScripts(string pageUrl, List<BrowserExtensionEntry> extensions, bool isIncognito = false)
     {
         var scripts = new List<string>();
+        bool isFileUrl = pageUrl.StartsWith("file://", StringComparison.OrdinalIgnoreCase);
         foreach (var ext in extensions)
         {
             if (!ext.Enabled) continue;
+            if (isIncognito && !ext.BuiltIn && !ext.AllowInIncognito) continue;
+            if (isFileUrl && !ext.BuiltIn && !ext.AllowFileUrls) continue;
+            if (!ext.BuiltIn && string.Equals(ext.SiteAccessMode, "click", StringComparison.OrdinalIgnoreCase)) continue;
+
             switch (ext.ScriptKey)
             {
                 case "youtube_total_adblock":
@@ -175,21 +182,27 @@ public static class ExtensionsEngine
                     break;
             }
 
-            if (!ext.BuiltIn && !(ext.IsUnpacked && !string.IsNullOrWhiteSpace(ext.RuntimeExtensionId)) && MatchesUrlPattern(pageUrl, ext.UrlPattern))
+            if (!ext.BuiltIn && !(ext.IsUnpacked && !string.IsNullOrWhiteSpace(ext.RuntimeExtensionId)))
             {
-                if (!string.IsNullOrWhiteSpace(ext.CustomCss))
+                bool siteMatches = string.Equals(ext.SiteAccessMode, "all", StringComparison.OrdinalIgnoreCase)
+                    ? MatchesUrlPattern(pageUrl, ext.UrlPattern)
+                    : MatchesUrlPattern(pageUrl, ext.UrlPattern);
+                if (siteMatches)
                 {
-                    string cssJson = JsonSerializer.Serialize(ext.CustomCss);
-                    string idJson = JsonSerializer.Serialize("velto-css-" + ext.Id);
-                    scripts.Add($@"(function(){{
-                        var el = document.getElementById({idJson});
-                        if (!el) {{ el = document.createElement('style'); el.id = {idJson}; (document.head || document.documentElement).appendChild(el); }}
-                        el.textContent = {cssJson};
-                    }})();");
-                }
-                if (!string.IsNullOrWhiteSpace(ext.CustomJs))
-                {
-                    scripts.Add($"try {{ {ext.CustomJs} }} catch(e) {{ console.warn('Velto ext error:', e); }}");
+                    if (!string.IsNullOrWhiteSpace(ext.CustomCss))
+                    {
+                        string cssJson = JsonSerializer.Serialize(ext.CustomCss);
+                        string idJson = JsonSerializer.Serialize("velto-css-" + ext.Id);
+                        scripts.Add($@"(function(){{
+                            var el = document.getElementById({idJson});
+                            if (!el) {{ el = document.createElement('style'); el.id = {idJson}; (document.head || document.documentElement).appendChild(el); }}
+                            el.textContent = {cssJson};
+                        }})();");
+                    }
+                    if (!string.IsNullOrWhiteSpace(ext.CustomJs))
+                    {
+                        scripts.Add($"try {{ {ext.CustomJs} }} catch(e) {{ console.warn('Velto ext error:', e); }}");
+                    }
                 }
             }
         }
@@ -308,6 +321,8 @@ public static class ExtensionsEngine
         var jsBundle = new StringBuilder();
         var cssBundle = new StringBuilder();
 
+        var permissions = new List<string>();
+        var hostPermissions = new List<string>();
         string? manifestText = files.FirstOrDefault(kv => kv.Key.Equals("manifest.json", StringComparison.OrdinalIgnoreCase)).Value;
         if (!string.IsNullOrEmpty(manifestText))
         {
@@ -324,6 +339,7 @@ public static class ExtensionsEngine
                 string rawDesc = dEl.GetString() ?? "";
                 if (!string.IsNullOrWhiteSpace(rawDesc) && !rawDesc.StartsWith("__MSG_")) description = rawDesc;
             }
+            ExtractManifestPermissions(root, permissions, hostPermissions);
             if (root.TryGetProperty("content_scripts", out var csArr) && csArr.ValueKind == JsonValueKind.Array)
             {
                 foreach (var cs in csArr.EnumerateArray())
@@ -358,6 +374,10 @@ public static class ExtensionsEngine
             }
         }
 
+        string effectivePattern = matches.Count > 0
+            ? string.Join(", ", matches.Distinct())
+            : (hostPermissions.Count > 0 ? string.Join(", ", hostPermissions.Distinct()) : "*");
+
         return new BrowserExtensionEntry
         {
             Id = extId,
@@ -368,10 +388,11 @@ public static class ExtensionsEngine
             Enabled = true,
             BuiltIn = false,
             ScriptKey = "custom_inline",
-            UrlPattern = matches.Count > 0 ? string.Join(", ", matches.Distinct()) : "*",
+            UrlPattern = effectivePattern,
             CustomJs = jsBundle.ToString(),
             CustomCss = cssBundle.ToString(),
-            SourceLabel = sourceLabel
+            SourceLabel = sourceLabel,
+            Permissions = permissions.Concat(hostPermissions).Distinct(StringComparer.OrdinalIgnoreCase).ToList()
         };
     }
 
@@ -550,9 +571,16 @@ public static class ExtensionsEngine
                 }
             }
 
+            var permissions = new List<string>();
+            var hostPermissions = new List<string>();
+            ExtractManifestPermissions(root, permissions, hostPermissions);
+
             string iconPath = ResolveUnpackedIconPath(fullDir, root);
             string folderHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(fullDir.ToLowerInvariant())))[..10].ToLowerInvariant();
             string cleanRuntimeId = (runtimeExtensionId ?? "").Trim();
+            string effectivePattern = matches.Count > 0
+                ? string.Join(", ", matches.Distinct())
+                : (hostPermissions.Count > 0 ? string.Join(", ", hostPermissions.Distinct()) : "*");
 
             return (true, new BrowserExtensionEntry
             {
@@ -564,7 +592,7 @@ public static class ExtensionsEngine
                 Enabled = true,
                 BuiltIn = false,
                 ScriptKey = "custom_inline",
-                UrlPattern = matches.Count > 0 ? string.Join(", ", matches.Distinct()) : "*",
+                UrlPattern = effectivePattern,
                 CustomJs = jsBundle.ToString(),
                 CustomCss = cssBundle.ToString(),
                 SourceLabel = !string.IsNullOrEmpty(cleanRuntimeId) ? "Unpacked (Chromium Runtime)" : "Unpacked Folder",
@@ -574,7 +602,9 @@ public static class ExtensionsEngine
                 ManifestVersion = manifestVersion,
                 PopupPath = popupPath,
                 OptionsPath = optionsPath,
-                IconPath = iconPath
+                IconPath = iconPath,
+                Permissions = permissions.Concat(hostPermissions).Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
+                SiteAccessMode = effectivePattern is "*" or "<all_urls>" or "*://*/*" ? "all" : "specific"
             }, "");
         }
         catch (Exception ex)
@@ -1121,4 +1151,174 @@ public static class ExtensionsEngine
         }}
         setTimeout(showQuickPill, 500);
     }})();";
+
+    private static readonly ConcurrentDictionary<string, string> IconDataUriCache = new(StringComparer.OrdinalIgnoreCase);
+
+    private static void ExtractManifestPermissions(JsonElement root, List<string> permissions, List<string> hostPermissions)
+    {
+        static void ReadStrArray(JsonElement obj, string prop, List<string> target, List<string>? hostFallback = null)
+        {
+            if (!obj.TryGetProperty(prop, out var arr) || arr.ValueKind != JsonValueKind.Array) return;
+            foreach (var item in arr.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.String) continue;
+                string val = (item.GetString() ?? "").Trim();
+                if (string.IsNullOrEmpty(val)) continue;
+                if (hostFallback != null && (val.Contains("://") || val == "<all_urls>"))
+                {
+                    hostFallback.Add(val);
+                }
+                else
+                {
+                    target.Add(val);
+                }
+            }
+        }
+
+        ReadStrArray(root, "permissions", permissions, hostPermissions);
+        ReadStrArray(root, "optional_permissions", permissions, hostPermissions);
+        ReadStrArray(root, "host_permissions", hostPermissions);
+    }
+
+    public static string ResolveExtensionIconDataUri(string? iconPath)
+    {
+        if (string.IsNullOrWhiteSpace(iconPath)) return "";
+        if (IconDataUriCache.TryGetValue(iconPath, out string? cached)) return cached;
+        try
+        {
+            if (!File.Exists(iconPath)) return "";
+            var info = new FileInfo(iconPath);
+            if (info.Length <= 0 || info.Length > 262_144) return "";
+            string mime = Path.GetExtension(iconPath).ToLowerInvariant() switch
+            {
+                ".png" => "image/png",
+                ".jpg" or ".jpeg" => "image/jpeg",
+                ".ico" => "image/x-icon",
+                ".gif" => "image/gif",
+                ".bmp" => "image/bmp",
+                ".svg" => "image/svg+xml",
+                _ => ""
+            };
+            if (string.IsNullOrEmpty(mime)) return "";
+            string uri = $"data:{mime};base64,{Convert.ToBase64String(File.ReadAllBytes(iconPath))}";
+            if (IconDataUriCache.Count < 128)
+            {
+                IconDataUriCache[iconPath] = uri;
+            }
+            return uri;
+        }
+        catch
+        {
+            return "";
+        }
+    }
+
+    public static async Task<List<string>> FetchSearchSuggestionsAsync(
+        string query,
+        SearchEngineKind engine,
+        CancellationToken ct = default)
+    {
+        var results = new List<string>();
+        string clean = (query ?? "").Trim();
+        if (clean.Length < 2 || clean.Contains("://", StringComparison.Ordinal)) return results;
+
+        string encoded = Uri.EscapeDataString(clean);
+        string endpoint = engine switch
+        {
+            SearchEngineKind.DuckDuckGo => $"https://duckduckgo.com/ac/?q={encoded}&type=list",
+            SearchEngineKind.Bing => $"https://api.bing.com/osjson.aspx?query={encoded}",
+            SearchEngineKind.Brave => $"https://search.brave.com/api/suggest?q={encoded}",
+            SearchEngineKind.YouTube => $"https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&q={encoded}",
+            _ => $"https://suggestqueries.google.com/complete/search?client=firefox&q={encoded}"
+        };
+
+        try
+        {
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            linked.CancelAfter(TimeSpan.FromMilliseconds(2200));
+            using var req = new HttpRequestMessage(HttpMethod.Get, endpoint);
+            req.Headers.TryAddWithoutValidation("Accept", "application/json");
+            using var resp = await Http.SendAsync(req, linked.Token);
+            if (!resp.IsSuccessStatusCode) return results;
+
+            string body = await resp.Content.ReadAsStringAsync(linked.Token);
+            using var doc = JsonDocument.Parse(body);
+            if (doc.RootElement.ValueKind == JsonValueKind.Array && doc.RootElement.GetArrayLength() >= 2)
+            {
+                var arr = doc.RootElement[1];
+                if (arr.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var item in arr.EnumerateArray())
+                    {
+                        if (item.ValueKind == JsonValueKind.String)
+                        {
+                            string s = (item.GetString() ?? "").Trim();
+                            if (!string.IsNullOrEmpty(s) && !results.Contains(s, StringComparer.OrdinalIgnoreCase))
+                            {
+                                results.Add(s);
+                                if (results.Count >= 7) break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // Ignore transient offline or cancelled suggest calls
+        }
+        return results;
+    }
+
+    public static string BuildReaderModeToggleScript() => @"(function(){
+        var existing = document.getElementById('velto-reader-overlay');
+        if (existing) { existing.remove(); document.documentElement.style.overflow = ''; return 'off'; }
+        var title = (document.querySelector('h1') && document.querySelector('h1').innerText) || document.title || location.hostname;
+        var root = document.querySelector('article, main, [role=""main""], .post-content, .article-content') || document.body;
+        var clone = root ? root.cloneNode(true) : document.createElement('div');
+        clone.querySelectorAll('script,style,nav,aside,header,footer,iframe,form,button').forEach(function(n){ n.remove(); });
+        var paras = Array.from(clone.querySelectorAll('p, h2, h3, li, blockquote')).map(function(el){
+            var t = (el.innerText || '').trim();
+            if (t.length < 24 && el.tagName === 'P') return '';
+            var tag = el.tagName.toLowerCase();
+            return '<' + tag + '>' + t.replace(/[&<>]/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;'}[c]; }) + '</' + tag + '>';
+        }).filter(Boolean).join('');
+        var ov = document.createElement('div');
+        ov.id = 'velto-reader-overlay';
+        ov.style.cssText = 'position:fixed;inset:0;z-index:2147483647;background:#0f172a;color:#e2e8f0;overflow-y:auto;padding:42px 24px;font-family:Georgia,Segoe UI,serif;';
+        var box = document.createElement('div');
+        box.style.cssText = 'max-width:740px;margin:0 auto;line-height:1.78;font-size:18px;';
+        var top = document.createElement('div');
+        top.style.cssText = 'display:flex;justify-content:space-between;align-items:center;margin-bottom:24px;font-family:Segoe UI,sans-serif;font-size:13px;color:#94a3b8;';
+        top.innerHTML = '<span>Velto Reader Mode · ' + location.hostname + '</span>';
+        var closeBtn = document.createElement('button');
+        closeBtn.textContent = '✕ Exit Reader';
+        closeBtn.style.cssText = 'background:#2563eb;color:#fff;border:none;border-radius:999px;padding:7px 14px;font-weight:700;cursor:pointer;';
+        closeBtn.onclick = function(){ ov.remove(); document.documentElement.style.overflow = ''; };
+        top.appendChild(closeBtn);
+        var h1 = document.createElement('h1');
+        h1.textContent = title;
+        h1.style.cssText = 'font-size:32px;line-height:1.25;margin:0 0 22px;color:#f8fafc;font-family:Segoe UI,sans-serif;';
+        var body = document.createElement('div');
+        body.innerHTML = paras || ('<p>' + ((clone.innerText || '').slice(0, 12000).replace(/\n+/g, '</p><p>')) + '</p>');
+        box.appendChild(top); box.appendChild(h1); box.appendChild(body);
+        ov.appendChild(box);
+        document.documentElement.style.overflow = 'hidden';
+        document.body.appendChild(ov);
+        return 'on';
+    })();";
+
+    public static string BuildPiPToggleScript() => @"(async function(){
+        try {
+            if (document.pictureInPictureElement) {
+                await document.exitPictureInPicture();
+                return 'exited';
+            }
+            var vids = Array.from(document.querySelectorAll('video')).filter(function(v){ return v.readyState > 0 && !v.disablePictureInPicture; });
+            var playing = vids.find(function(v){ return !v.paused; }) || vids[0];
+            if (!playing) return 'none';
+            await playing.requestPictureInPicture();
+            return 'entered';
+        } catch(e) { return 'err:' + (e && e.message ? e.message : e); }
+    })();";
 }

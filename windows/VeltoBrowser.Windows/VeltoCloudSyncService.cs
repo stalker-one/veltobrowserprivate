@@ -1117,6 +1117,15 @@ public sealed class VeltoCloudSyncService
             case "BING":
                 engine = SearchEngineKind.Bing;
                 return true;
+            case "YOUTUBE":
+                engine = SearchEngineKind.YouTube;
+                return true;
+            case "PERPLEXITY":
+                engine = SearchEngineKind.Perplexity;
+                return true;
+            case "CUSTOM":
+                engine = SearchEngineKind.Custom;
+                return true;
             case "GOOGLE":
                 engine = SearchEngineKind.Google;
                 return true;

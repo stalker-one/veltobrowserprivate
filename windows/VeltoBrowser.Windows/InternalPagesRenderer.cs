@@ -29,6 +29,17 @@ public sealed class VeltoInternalStatePayload
     public int ZoomPercent { get; init; } = 100;
     public string CustomProxyAddress { get; init; } = "";
     public bool ExtensionDeveloperMode { get; init; } = true;
+    public bool SearchSuggestionsEnabled { get; init; } = true;
+    public string CustomSearchUrlTemplate { get; init; } = "";
+    public string StartupBehavior { get; init; } = "newtab";
+    public string StartupUrl { get; init; } = "velto://start";
+    public bool ShowHomeButton { get; init; } = true;
+    public string HomepageUrl { get; init; } = "velto://start";
+    public bool AskDownloadLocation { get; init; }
+    public bool SendDoNotTrack { get; init; }
+    public bool BlockThirdPartyCookies { get; init; }
+    public bool SafeBrowsingEnabled { get; init; } = true;
+    public Dictionary<string, string> ExtensionIcons { get; init; } = new();
     public string CurrentVersion { get; init; } = VeltoUpdaterService.GetCurrentVersionLabel();
     public bool PcInstalled { get; init; }
     public bool RunningFromInstallDir { get; init; }
@@ -610,12 +621,17 @@ public static class InternalPagesRenderer
   }
   .status-pill.ok { color: var(--emerald); }
 
-  /* GLASS SEARCH CAPSULE */
+  /* GLASS SEARCH CAPSULE + LIVE GOOGLE SUGGESTIONS */
+  .search-wrap {
+    position: relative;
+    width: min(760px, 100%);
+    z-index: 40;
+  }
   .search-box {
     display: flex;
     align-items: center;
     gap: 10px;
-    width: min(760px, 100%);
+    width: 100%;
     background: var(--card);
     backdrop-filter: blur(18px);
     border: 1px solid var(--border);
@@ -627,6 +643,63 @@ public static class InternalPagesRenderer
   .search-box:focus-within {
     border-color: var(--accent);
     box-shadow: 0 0 0 4px rgba(59,130,246,0.16), var(--shadow);
+  }
+  .suggest-drop {
+    position: absolute;
+    left: 14px;
+    right: 14px;
+    top: calc(100% + 8px);
+    background: var(--card);
+    backdrop-filter: blur(26px);
+    border: 1px solid var(--border-strong);
+    border-radius: 18px;
+    padding: 6px;
+    box-shadow: 0 18px 42px rgba(2,6,23,0.28);
+    display: none;
+    flex-direction: column;
+    gap: 2px;
+    max-height: 360px;
+    overflow-y: auto;
+    z-index: 60;
+  }
+  .suggest-drop.open { display: flex; }
+  .suggest-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 9px 13px;
+    border-radius: 11px;
+    cursor: pointer;
+    border: none;
+    background: transparent;
+    color: var(--text);
+    text-align: left;
+    font-size: 13.5px;
+    width: 100%;
+  }
+  .suggest-row:hover, .suggest-row.active {
+    background: var(--card-soft);
+  }
+  .suggest-kind {
+    font-size: 10.5px;
+    font-weight: 700;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: rgba(59,130,246,0.14);
+    color: var(--accent);
+    flex-shrink: 0;
+  }
+  .ext-perm-chip {
+    display: inline-flex;
+    align-items: center;
+    padding: 4px 10px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 600;
+    background: var(--card-soft);
+    border: 1px solid var(--border);
+    color: var(--text);
   }
   .search-box input {
     flex: 1;
@@ -1401,11 +1474,15 @@ public static class InternalPagesRenderer
   let pwRevealAll = false;
   let pwShownIds = new Set();
   let extFilter = "";
+  let extDetailId = null;
   let dlFilter = "All";
   let bmFilter = "";
   let histFilter = "";
   let histGroupFilter = "ALL";
   let histDomainFilter = "";
+  let startSuggestItems = [];
+  let startSuggestIdx = -1;
+  let startSuggestTimer = null;
 
   const send = (type, payload = {}) => {
     window.chrome.webview.postMessage(JSON.stringify({ type, ...payload }));
@@ -1865,15 +1942,18 @@ public static class InternalPagesRenderer
     `).join("");
 
     const searchBoxHtml = `
-      <form class="search-box" onsubmit="event.preventDefault(); window.__search(document.getElementById('start-q').value);">
-        ${iconSvg("search", 18, "var(--muted)")}
-        <input id="start-q" placeholder="Search ${esc(state.searchEngine)} or enter any URL..." autofocus />
-        <span class="kbd-hint">Ctrl+L</span>
-        <select class="engine-select" aria-label="Search engine" onchange="window.__saveSetting('searchEngine', this.value)">
-          ${["Google", "DuckDuckGo", "Brave", "Bing"].map(eng => `<option value="${eng}" ${state.searchEngine === eng ? "selected" : ""}>${eng}</option>`).join("")}
-        </select>
-        <button class="btn-primary" type="submit" style="border-radius:999px;padding:10px 22px">Search</button>
-      </form>
+      <div class="search-wrap">
+        <form class="search-box" onsubmit="event.preventDefault(); window.__hideStartSuggest(); window.__search(document.getElementById('start-q').value);">
+          ${iconSvg("search", 18, "var(--muted)")}
+          <input id="start-q" autocomplete="off" placeholder="Search ${esc(state.searchEngine)} or enter any URL..." oninput="window.__onStartSearchInput(this.value)" onkeydown="return window.__onStartSearchKey(event)" onfocus="if(this.value.trim()) window.__onStartSearchInput(this.value)" onblur="setTimeout(()=>window.__hideStartSuggest(), 170)" autofocus />
+          <span class="kbd-hint">Ctrl+L</span>
+          <select class="engine-select" aria-label="Search engine" onchange="window.__saveSetting('searchEngine', this.value)">
+            ${["Google", "DuckDuckGo", "Brave", "Bing", "YouTube", "Perplexity", "Custom"].map(eng => `<option value="${eng}" ${state.searchEngine === eng ? "selected" : ""}>${eng}</option>`).join("")}
+          </select>
+          <button class="btn-primary" type="submit" style="border-radius:999px;padding:10px 22px">Search</button>
+        </form>
+        <div id="start-suggest-box" class="suggest-drop"></div>
+      </div>
     `;
 
     const quickToolsHtml = `
@@ -2237,6 +2317,21 @@ public static class InternalPagesRenderer
     `;
   };
 
+  const extIconHtml = (ext, size = 38) => {
+    const uri = state.extensionIcons && state.extensionIcons[ext.id];
+    if (uri) {
+      return `<img src="${esc(uri)}" style="width:${size}px;height:${size}px;border-radius:10px;object-fit:cover;background:var(--card-soft);border:1px solid var(--border);flex-shrink:0" alt="" />`;
+    }
+    return `<div class="quick-icon" style="width:${size}px;height:${size}px;background:${ext.enabled ? "rgba(59,130,246,0.14)" : "var(--card-soft)"};flex-shrink:0">${iconSvg(ext.builtIn ? "shield" : "ext", Math.round(size * 0.48), ext.enabled ? "var(--accent)" : "var(--muted)")}</div>`;
+  };
+
+  const siteAccessLabel = (ext) => {
+    const mode = (ext.siteAccessMode || "all").toLowerCase();
+    if (mode === "click") return "On click";
+    if (mode === "specific") return `Specific: ${ext.urlPattern || "*"}`;
+    return ext.urlPattern && ext.urlPattern !== "*" ? `Match: ${ext.urlPattern}` : "On all sites";
+  };
+
   const renderExtItems = () => {
     const q = extFilter.trim().toLowerCase();
     const list = state.extensions.filter(e =>
@@ -2248,12 +2343,13 @@ public static class InternalPagesRenderer
       <div class="card">
         <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px">
           <div style="display:flex;gap:12px;align-items:center;min-width:0">
-            <div class="quick-icon" style="background:${ext.enabled ? "rgba(59,130,246,0.14)" : "var(--card-soft)"}">${iconSvg(ext.builtIn ? "shield" : "ext", 18, ext.enabled ? "var(--accent)" : "var(--muted)")}</div>
+            ${extIconHtml(ext, 38)}
             <div style="min-width:0">
               <div style="font-weight:700;font-size:14.5px;display:flex;align-items:center;gap:6px;flex-wrap:wrap">
                 <span>${esc(ext.name)}</span>
                 ${ext.isUnpacked && ext.manifestVersion ? `<span class="pill accent" style="font-size:10px;padding:2px 7px">MV${ext.manifestVersion}</span>` : ""}
                 ${ext.pinnedToToolbar ? `<span class="pill ok" style="font-size:10px;padding:2px 7px">Pinned</span>` : ""}
+                ${ext.allowInIncognito ? `<span class="pill" style="font-size:10px;padding:2px 7px">Incognito</span>` : ""}
               </div>
               <div style="font-size:11.5px;color:var(--muted)">v${esc(ext.version)} · ${esc(ext.sourceLabel)}</div>
             </div>
@@ -2269,21 +2365,20 @@ public static class InternalPagesRenderer
           </div>
         </div>
         <div style="font-size:13px;color:var(--muted);line-height:1.48">${esc(ext.description)}</div>
-        ${state.extensionDeveloperMode && ext.isUnpacked ? `
+        ${state.extensionDeveloperMode && (ext.isUnpacked || ext.runtimeExtensionId) ? `
           <div style="padding:8px 10px;border-radius:10px;background:var(--card-soft);border:1px solid var(--border);font-size:11.5px;line-height:1.45;color:var(--muted);display:flex;flex-direction:column;gap:3px">
             ${ext.runtimeExtensionId ? `<div><strong style="color:var(--text)">ID:</strong> <span style="font-family:Consolas,monospace;user-select:all">${esc(ext.runtimeExtensionId)}</span></div>` : ""}
             ${ext.localFolderPath ? `<div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(ext.localFolderPath)}"><strong style="color:var(--text)">Folder:</strong> ${esc(ext.localFolderPath)}</div>` : ""}
           </div>
         ` : ""}
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:auto;padding-top:6px;flex-wrap:wrap">
-          <span class="pill accent">Match: ${esc(ext.urlPattern)}</span>
+          <span class="pill accent">${esc(siteAccessLabel(ext))}</span>
           <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <button class="btn-soft" style="padding:5px 10px;font-size:12px" data-id="${esc(ext.id)}" onclick="window.__openExtDetails(this.dataset.id)">Details</button>
             ${ext.scriptKey === "fake_fill" ? `<button class="btn-primary" style="padding:5px 12px;font-size:12px" onclick="send('velto_fake_fill_run')" title="Populate all form inputs on your active web tab (Alt+Shift+F)">⚡ Fill Active Tab</button>` : ""}
             ${ext.isUnpacked && ext.runtimeExtensionId && ext.popupPath ? `<button class="btn-soft" style="padding:5px 10px;font-size:12px" data-rid="${esc(ext.runtimeExtensionId)}" data-rel="${esc(ext.popupPath)}" onclick="send('velto_ext_open_page', { runtimeId: this.dataset.rid, relPath: this.dataset.rel })">Popup</button>` : ""}
             ${ext.isUnpacked && ext.runtimeExtensionId && ext.optionsPath ? `<button class="btn-soft" style="padding:5px 10px;font-size:12px" data-rid="${esc(ext.runtimeExtensionId)}" data-rel="${esc(ext.optionsPath)}" onclick="send('velto_ext_open_page', { runtimeId: this.dataset.rid, relPath: this.dataset.rel })">Options</button>` : ""}
             ${ext.isUnpacked && ext.localFolderPath ? `<button class="btn-soft" style="padding:5px 10px;font-size:12px" data-id="${esc(ext.id)}" onclick="send('velto_ext_reload_unpacked', { id: this.dataset.id })" title="Reload manifest and files from disk">${iconSvg("refresh", 12, "currentColor")} Reload</button>` : ""}
-            ${ext.isUnpacked && ext.localFolderPath ? `<button class="btn-soft" style="padding:5px 10px;font-size:12px" data-dir="${esc(ext.localFolderPath)}" onclick="window.__openPackExtModal(this.dataset.dir)">Pack</button>` : ""}
-            ${!ext.builtIn ? `<button class="btn-soft" style="padding:5px 10px;font-size:12px" data-id="${esc(ext.id)}" onclick="window.__openExtEditor(this.dataset.id)">Edit Code</button>` : ""}
             ${!ext.builtIn ? `<button class="btn-danger" style="padding:5px 10px;font-size:12px" data-id="${esc(ext.id)}" onclick="send('velto_ext_remove', { id: this.dataset.id })">Remove</button>` : ""}
           </div>
         </div>
@@ -2291,7 +2386,110 @@ public static class InternalPagesRenderer
     `).join("");
   };
 
+  const renderExtensionDetailPage = (ext) => {
+    const perms = Array.isArray(ext.permissions) ? ext.permissions : [];
+    const mode = (ext.siteAccessMode || "all").toLowerCase();
+    return `
+      <div class="page-header" style="margin-bottom:14px">
+        <div style="display:flex;align-items:center;gap:12px">
+          <button class="btn-soft" onclick="window.__openExtDetails(null)" style="padding:8px 14px">← Extensions</button>
+          <div>
+            <h1 class="page-title" style="font-size:24px">${esc(ext.name)}</h1>
+            <p class="page-sub">v${esc(ext.version)} · ${esc(ext.sourceLabel)}${ext.manifestVersion ? " · Manifest V" + ext.manifestVersion : ""}</p>
+          </div>
+        </div>
+        <div style="display:flex;align-items:center;gap:12px">
+          <span style="font-size:13px;font-weight:700;color:${ext.enabled ? "var(--emerald)" : "var(--muted)"}">${ext.enabled ? "Enabled" : "Disabled"}</span>
+          <label class="switch">
+            <input type="checkbox" ${ext.enabled ? "checked" : ""} data-id="${esc(ext.id)}" onchange="send('velto_ext_toggle', { id: this.dataset.id, enabled: this.checked })" />
+            <span class="slider"></span>
+          </label>
+        </div>
+      </div>
+
+      <div class="cards-grid">
+        <div class="card" style="grid-column:1/-1">
+          <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap">
+            ${extIconHtml(ext, 52)}
+            <div style="flex:1;min-width:220px">
+              <div style="font-weight:800;font-size:16px">Description</div>
+              <div style="font-size:13.5px;color:var(--muted);margin-top:4px;line-height:1.5">${esc(ext.description || "Chrome Extension package installed in Velto-Browser.")}</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div style="font-weight:800;font-size:16px">Chrome Toolbar &amp; Runtime Controls</div>
+          <div style="display:flex;align-items:center;justify-content:space-between;padding:6px 0">
+            <div><div style="font-weight:600">Pin to toolbar</div><div style="font-size:12px;color:var(--muted)">Keep icon pinned in top-right browser bar</div></div>
+            <label class="switch"><input type="checkbox" ${ext.pinnedToToolbar ? "checked" : ""} data-id="${esc(ext.id)}" onchange="send('velto_ext_pin',{id:this.dataset.id,pinned:this.checked})"><span class="slider"></span></label>
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;padding:6px 0">
+            <div><div style="font-weight:600">Allow in Incognito</div><div style="font-size:12px;color:var(--muted)">Run scripts and popup actions in private tabs</div></div>
+            <label class="switch"><input type="checkbox" ${ext.allowInIncognito ? "checked" : ""} data-id="${esc(ext.id)}" onchange="send('velto_ext_update_prefs',{id:this.dataset.id,allowInIncognito:this.checked});toast('Incognito setting updated');"><span class="slider"></span></label>
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;padding:6px 0">
+            <div><div style="font-weight:600">Allow access to file URLs</div><div style="font-size:12px;color:var(--muted)">Permit reading local file:// pages opened in tabs</div></div>
+            <label class="switch"><input type="checkbox" ${ext.allowFileUrls ? "checked" : ""} data-id="${esc(ext.id)}" onchange="send('velto_ext_update_prefs',{id:this.dataset.id,allowFileUrls:this.checked});toast('File URL access updated');"><span class="slider"></span></label>
+          </div>
+        </div>
+
+        <div class="card">
+          <div style="font-weight:800;font-size:16px">Site Access</div>
+          <div style="font-size:12.5px;color:var(--muted);margin-bottom:4px">Choose which websites can read and change data using this extension.</div>
+          <div class="form-group">
+            <label>Site access mode</label>
+            <select id="ext-det-mode" class="input-field" data-id="${esc(ext.id)}" onchange="send('velto_ext_update_prefs',{id:this.dataset.id,siteAccessMode:this.value});toast('Site access updated');">
+              <option value="all" ${mode === "all" ? "selected" : ""}>On all sites</option>
+              <option value="specific" ${mode === "specific" ? "selected" : ""}>On specific sites</option>
+              <option value="click" ${mode === "click" ? "selected" : ""}>On click (manual popup only)</option>
+            </select>
+          </div>
+          <div class="form-group" style="margin-bottom:0">
+            <label>Site match pattern (* or domain filter)</label>
+            <div style="display:flex;gap:8px">
+              <input id="ext-det-pat" class="input-field" style="flex:1" value="${esc(ext.urlPattern || "*")}" placeholder="* or *youtube.com*" />
+              <button class="btn-soft" data-id="${esc(ext.id)}" onclick="send('velto_ext_update_prefs',{id:this.dataset.id,siteAccessMode:document.getElementById('ext-det-mode').value,urlPattern:document.getElementById('ext-det-pat').value});toast('Pattern saved');">Save</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div style="font-weight:800;font-size:16px">Permissions</div>
+          <div style="font-size:12.5px;color:var(--muted)">Declared Chrome manifest permissions &amp; host scopes:</div>
+          <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:4px">
+            ${perms.length === 0
+              ? `<span class="ext-perm-chip">No special permissions requested</span>`
+              : perms.map(p => `<span class="ext-perm-chip">${esc(p)}</span>`).join("")}
+          </div>
+        </div>
+
+        <div class="card">
+          <div style="font-weight:800;font-size:16px">Inspect Views &amp; Package</div>
+          <div style="font-size:12.5px;color:var(--muted);line-height:1.6">
+            <div><strong style="color:var(--text)">Extension ID:</strong> <span style="font-family:Consolas,monospace;user-select:all">${esc(ext.runtimeExtensionId || ext.id)}</span></div>
+            <div><strong style="color:var(--text)">Source:</strong> ${esc(ext.localFolderPath || ext.sourceLabel)}</div>
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:auto">
+            ${ext.isUnpacked && ext.runtimeExtensionId && ext.popupPath ? `<button class="btn-primary" data-rid="${esc(ext.runtimeExtensionId)}" data-rel="${esc(ext.popupPath)}" onclick="send('velto_ext_open_page',{runtimeId:this.dataset.rid,relPath:this.dataset.rel})">Open Popup</button>` : ""}
+            ${ext.isUnpacked && ext.runtimeExtensionId && ext.optionsPath ? `<button class="btn-soft" data-rid="${esc(ext.runtimeExtensionId)}" data-rel="${esc(ext.optionsPath)}" onclick="send('velto_ext_open_page',{runtimeId:this.dataset.rid,relPath:this.dataset.rel})">Extension Options</button>` : ""}
+            ${ext.isUnpacked && ext.localFolderPath ? `<button class="btn-soft" data-id="${esc(ext.id)}" onclick="send('velto_ext_reload_unpacked',{id:this.dataset.id})">${iconSvg("refresh", 13, "currentColor")} Reload</button>` : ""}
+            ${ext.isUnpacked && ext.localFolderPath ? `<button class="btn-soft" data-path="${esc(ext.localFolderPath)}" onclick="send('velto_ext_open_folder',{path:this.dataset.path})">Open Folder</button>` : ""}
+            ${ext.isUnpacked && ext.localFolderPath ? `<button class="btn-soft" data-dir="${esc(ext.localFolderPath)}" onclick="window.__openPackExtModal(this.dataset.dir)">Pack Extension</button>` : ""}
+            ${!ext.builtIn ? `<button class="btn-soft" data-id="${esc(ext.id)}" onclick="window.__openExtEditor(this.dataset.id)">Edit Script / CSS</button>` : ""}
+            ${!ext.builtIn ? `<button class="btn-danger" data-id="${esc(ext.id)}" onclick="send('velto_ext_remove',{id:this.dataset.id});window.__openExtDetails(null);">Remove Extension</button>` : ""}
+          </div>
+        </div>
+      </div>
+    `;
+  };
+
   const renderExtensions = () => {
+    if (extDetailId) {
+      const targetExt = state.extensions.find(e => e.id === extDetailId || e.runtimeExtensionId === extDetailId);
+      if (targetExt) return renderExtensionDetailPage(targetExt);
+      extDetailId = null;
+    }
     const activeCount = state.extensions.filter(e => e.enabled).length;
     const customCount = state.extensions.filter(e => !e.builtIn).length;
     const unpackedCount = state.extensions.filter(e => e.isUnpacked).length;
@@ -2299,7 +2497,7 @@ public static class InternalPagesRenderer
       <div class="page-header">
         <div>
           <h1 class="page-title">Extensions</h1>
-          <p class="page-sub">Load unpacked Chrome folders, pack signed .crx + .pem packages, or install Chrome Web Store &amp; Userscripts.</p>
+          <p class="page-sub">Chrome-compatible Extension Manager · Manage permissions, toolbar pins, unpacked folders, .crx/.pem packing &amp; scripts.</p>
         </div>
         <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center">
           <div class="btn-soft" style="gap:8px;padding:6px 12px" title="Show Chrome Developer Mode tools for loading and packing local extensions">
@@ -3002,33 +3200,56 @@ public static class InternalPagesRenderer
 
         <div class="card">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
-            <div style="font-weight:800;font-size:16px">Velto Shield &amp; Privacy</div>
+            <div style="font-weight:800;font-size:16px">Velto Shield, Privacy &amp; Security</div>
             <div style="display:flex;gap:6px;flex-wrap:wrap">
               <button class="btn-soft" style="padding:5px 10px;font-size:12px" onclick="window.__openShieldStatsModal()">${sh.totalBlocked || 0} blocked · Stats</button>
               <button class="btn-soft" style="padding:5px 10px;font-size:12px" onclick="send('velto_open_clear_history')">${iconSvg("trash", 12, "currentColor")} Clear Data</button>
             </div>
           </div>
-          <div style="display:flex;align-items:center;justify-content:space-between;padding:6px 0">
+          <div style="display:flex;align-items:center;justify-content:space-between;padding:4px 0">
             <div><div style="font-weight:600">Ad &amp; Tracker Blocker</div><div style="font-size:12px;color:var(--muted)">Filter analytics &amp; ad-network requests</div></div>
             <label class="switch"><input type="checkbox" ${state.adBlockerEnabled ? "checked" : ""} onchange="window.__saveSetting('adBlockerEnabled', this.checked)"><span class="slider"></span></label>
           </div>
-          <div style="display:flex;align-items:center;justify-content:space-between;padding:6px 0">
+          <div style="display:flex;align-items:center;justify-content:space-between;padding:4px 0">
             <div><div style="font-weight:600">YouTube Ad &amp; Sponsor Skipper</div><div style="font-size:12px;color:var(--muted)">Fast-skip pre-roll &amp; overlay ads</div></div>
             <label class="switch"><input type="checkbox" ${state.youTubeAdBlockEnabled ? "checked" : ""} onchange="window.__saveSetting('youTubeAdBlockEnabled', this.checked)"><span class="slider"></span></label>
           </div>
-          <div style="display:flex;align-items:center;justify-content:space-between;padding:6px 0">
+          <div style="display:flex;align-items:center;justify-content:space-between;padding:4px 0">
             <div><div style="font-weight:600">HTTPS-Only Mode</div><div style="font-size:12px;color:var(--muted)">Upgrade insecure HTTP navigations</div></div>
             <label class="switch"><input type="checkbox" ${state.httpsOnlyEnabled ? "checked" : ""} onchange="window.__saveSetting('httpsOnlyEnabled', this.checked)"><span class="slider"></span></label>
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;padding:4px 0">
+            <div><div style="font-weight:600">Send &quot;Do Not Track&quot; &amp; GPC</div><div style="font-size:12px;color:var(--muted)">Attach DNT &amp; Sec-GPC privacy headers</div></div>
+            <label class="switch"><input type="checkbox" ${state.sendDoNotTrack ? "checked" : ""} onchange="window.__saveSetting('sendDoNotTrack', this.checked)"><span class="slider"></span></label>
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;padding:4px 0">
+            <div><div style="font-weight:600">Block Third-Party Cookies</div><div style="font-size:12px;color:var(--muted)">Prevent cross-site cookie tracking on subresources</div></div>
+            <label class="switch"><input type="checkbox" ${state.blockThirdPartyCookies ? "checked" : ""} onchange="window.__saveSetting('blockThirdPartyCookies', this.checked)"><span class="slider"></span></label>
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;padding:4px 0">
+            <div><div style="font-weight:600">Safe Browsing Check</div><div style="font-size:12px;color:var(--muted)">Guard against deceptive &amp; malicious sites</div></div>
+            <label class="switch"><input type="checkbox" ${state.safeBrowsingEnabled ? "checked" : ""} onchange="window.__saveSetting('safeBrowsingEnabled', this.checked)"><span class="slider"></span></label>
           </div>
         </div>
 
         <div class="card">
-          <div style="font-weight:800;font-size:16px">Search Engine &amp; Proxy</div>
+          <div style="font-weight:800;font-size:16px">Search Engine, Suggestions &amp; Proxy</div>
           <div class="form-group">
             <label>Default Search Engine</label>
             <select class="input-field" onchange="window.__saveSetting('searchEngine', this.value)">
-              ${["Google", "DuckDuckGo", "Brave", "Bing"].map(eng => `<option value="${eng}" ${state.searchEngine === eng ? "selected" : ""}>${eng}</option>`).join("")}
+              ${["Google", "DuckDuckGo", "Brave", "Bing", "YouTube", "Perplexity", "Custom"].map(eng => `<option value="${eng}" ${state.searchEngine === eng ? "selected" : ""}>${eng}</option>`).join("")}
             </select>
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;padding:4px 0;margin-bottom:8px">
+            <div><div style="font-weight:600">Live Search Suggestions</div><div style="font-size:12px;color:var(--muted)">Autocomplete queries, history &amp; bookmarks in Omnibox and Start page</div></div>
+            <label class="switch"><input type="checkbox" ${state.searchSuggestionsEnabled ? "checked" : ""} onchange="window.__saveSetting('searchSuggestionsEnabled', this.checked)"><span class="slider"></span></label>
+          </div>
+          <div class="form-group">
+            <label>Custom Search URL Template (use %s for query)</label>
+            <div style="display:flex;gap:8px">
+              <input id="custom-eng-inp" class="input-field" style="flex:1" placeholder="https://kagi.com/search?q=%s" value="${esc(state.customSearchUrlTemplate || "")}" />
+              <button class="btn-soft" onclick="window.__saveSetting('customSearchUrlTemplate', document.getElementById('custom-eng-inp').value)">Save</button>
+            </div>
           </div>
           <div class="form-group" style="margin-bottom:4px">
             <label>Custom HTTP Proxy (restart browser to apply)</label>
@@ -3036,6 +3257,40 @@ public static class InternalPagesRenderer
               <input id="proxy-inp" class="input-field" style="flex:1" placeholder="http://host:port" value="${esc(state.customProxyAddress)}" />
               <button class="btn-soft" onclick="window.__saveSetting('customProxyAddress', document.getElementById('proxy-inp').value)">Save</button>
             </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div style="font-weight:800;font-size:16px">On Startup, Home &amp; Downloads</div>
+          <div class="form-group">
+            <label>On Startup</label>
+            <select class="input-field" onchange="window.__saveSetting('startupBehavior', this.value)">
+              <option value="newtab" ${state.startupBehavior === "newtab" ? "selected" : ""}>Open the New Tab page</option>
+              <option value="continue" ${state.startupBehavior === "continue" ? "selected" : ""}>Continue where you left off</option>
+              <option value="specific" ${state.startupBehavior === "specific" ? "selected" : ""}>Open a specific page</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Startup Page URL</label>
+            <div style="display:flex;gap:8px">
+              <input id="startup-url-inp" class="input-field" style="flex:1" placeholder="https://..." value="${esc(state.startupUrl || "velto://start")}" />
+              <button class="btn-soft" onclick="window.__saveSetting('startupUrl', document.getElementById('startup-url-inp').value)">Save</button>
+            </div>
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;padding:4px 0">
+            <div><div style="font-weight:600">Show Home Button</div><div style="font-size:12px;color:var(--muted)">Display Home icon on the top toolbar</div></div>
+            <label class="switch"><input type="checkbox" ${state.showHomeButton ? "checked" : ""} onchange="window.__saveSetting('showHomeButton', this.checked)"><span class="slider"></span></label>
+          </div>
+          <div class="form-group" style="margin-top:6px">
+            <label>Home Button Destination</label>
+            <div style="display:flex;gap:8px">
+              <input id="home-url-inp" class="input-field" style="flex:1" placeholder="velto://start or https://..." value="${esc(state.homepageUrl || "velto://start")}" />
+              <button class="btn-soft" onclick="window.__saveSetting('homepageUrl', document.getElementById('home-url-inp').value)">Save</button>
+            </div>
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;padding:4px 0">
+            <div><div style="font-weight:600">Ask where to save each file</div><div style="font-size:12px;color:var(--muted)">Open Save As prompt before downloading</div></div>
+            <label class="switch"><input type="checkbox" ${state.askDownloadLocation ? "checked" : ""} onchange="window.__saveSetting('askDownloadLocation', this.checked)"><span class="slider"></span></label>
           </div>
         </div>
 
@@ -3054,16 +3309,21 @@ public static class InternalPagesRenderer
         </div>
 
         <div class="card">
-          <div style="font-weight:800;font-size:16px">Developer Tools, Fake Fill &amp; Shortcuts</div>
+          <div style="font-weight:800;font-size:16px">Chrome Tools, DevTools &amp; Shortcuts</div>
           <div style="font-size:12.5px;color:var(--muted);line-height:1.65">
-            <div><strong style="color:var(--text)">F12 / Ctrl+Shift+I</strong> · In-page Developer Tools</div>
-            <div><strong style="color:var(--text)">Ctrl+Shift+C</strong> · Inspect Element Picker</div>
-            <div><strong style="color:var(--text)">Alt+Shift+F</strong> · Fake Fill Form Data</div>
-            <div><strong style="color:var(--text)">Ctrl+L</strong> Focus Omnibox · <strong style="color:var(--text)">Ctrl+Shift+N</strong> Incognito</div>
+            <div><strong style="color:var(--text)">F12 / Ctrl+Shift+I</strong> DevTools · <strong style="color:var(--text)">Ctrl+Shift+C</strong> Element Picker</div>
+            <div><strong style="color:var(--text)">Alt+Shift+F</strong> Fake Fill · <strong style="color:var(--text)">Ctrl+L</strong> Omnibox · <strong style="color:var(--text)">Ctrl+Shift+N</strong> Incognito</div>
+          </div>
+          <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:4px">
+            <button class="btn-soft" style="padding:5px 10px;font-size:12px" onclick="send('velto_feature_qr_page')">Create Page QR</button>
+            <button class="btn-soft" style="padding:5px 10px;font-size:12px" onclick="send('velto_feature_screenshot')">Screenshot</button>
+            <button class="btn-soft" style="padding:5px 10px;font-size:12px" onclick="send('velto_feature_pip')">Picture-in-Picture</button>
+            <button class="btn-soft" style="padding:5px 10px;font-size:12px" onclick="send('velto_feature_translate')">Translate Page</button>
+            <button class="btn-soft" style="padding:5px 10px;font-size:12px" onclick="send('velto_feature_reader_mode')">Reader Mode</button>
           </div>
           <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:auto">
             <button class="btn-primary" onclick="send('velto_open_devtools')">Open DevTools</button>
-            <button class="btn-soft" onclick="window.__nav('velto://extensions')">Fake Fill Extension</button>
+            <button class="btn-soft" onclick="window.__nav('velto://extensions')">Extensions</button>
             <button class="btn-danger" onclick="send('velto_setting_reset')">Reset Defaults</button>
           </div>
         </div>
@@ -3267,8 +3527,91 @@ public static class InternalPagesRenderer
     `);
   };
 
-  window.__nav = (url) => send("velto_nav", { url });
-  window.__search = (query) => send("velto_search", { query });
+  window.__nav = (url) => { extDetailId = null; window.__hideStartSuggest && window.__hideStartSuggest(); send("velto_nav", { url }); };
+  window.__search = (query) => { window.__hideStartSuggest && window.__hideStartSuggest(); send("velto_search", { query }); };
+  window.__openExtDetails = (id) => {
+    extDetailId = id || null;
+    if (state.route !== "extensions") {
+      if (extDetailId) send("velto_ext_open_details", { id: extDetailId });
+      else window.__nav("velto://extensions");
+      return;
+    }
+    render();
+    window.scrollTo(0, 0);
+  };
+  window.__hideStartSuggest = () => {
+    startSuggestItems = [];
+    startSuggestIdx = -1;
+    const box = document.getElementById("start-suggest-box");
+    if (box) { box.classList.remove("open"); box.innerHTML = ""; }
+  };
+  window.__pickStartSuggest = (idx) => {
+    const item = startSuggestItems[idx];
+    if (!item) return;
+    const inp = document.getElementById("start-q");
+    if (inp) inp.value = item.actionValue || item.title || "";
+    window.__hideStartSuggest();
+    send("velto_search", { query: item.actionValue || item.title || "" });
+  };
+  window.__onStartSearchInput = (q) => {
+    clearTimeout(startSuggestTimer);
+    if (!state.searchSuggestionsEnabled || !q || !q.trim()) {
+      window.__hideStartSuggest();
+      return;
+    }
+    startSuggestTimer = setTimeout(() => {
+      send("velto_search_suggest", { query: q.trim() });
+    }, 130);
+  };
+  window.__onStartSearchKey = (ev) => {
+    const box = document.getElementById("start-suggest-box");
+    if (!box || !box.classList.contains("open") || startSuggestItems.length === 0) return true;
+    if (ev.key === "ArrowDown") {
+      ev.preventDefault();
+      startSuggestIdx = Math.min(startSuggestItems.length - 1, startSuggestIdx + 1);
+      window.__renderStartSuggestRows();
+      return false;
+    }
+    if (ev.key === "ArrowUp") {
+      ev.preventDefault();
+      startSuggestIdx = Math.max(-1, startSuggestIdx - 1);
+      window.__renderStartSuggestRows();
+      return false;
+    }
+    if (ev.key === "Escape") {
+      window.__hideStartSuggest();
+      return false;
+    }
+    if (ev.key === "Enter" && startSuggestIdx >= 0) {
+      ev.preventDefault();
+      window.__pickStartSuggest(startSuggestIdx);
+      return false;
+    }
+    return true;
+  };
+  window.__renderStartSuggestRows = () => {
+    const box = document.getElementById("start-suggest-box");
+    if (!box) return;
+    if (!startSuggestItems.length) { box.classList.remove("open"); box.innerHTML = ""; return; }
+    box.innerHTML = startSuggestItems.map((it, idx) => `
+      <button type="button" class="suggest-row ${idx === startSuggestIdx ? "active" : ""}" onmousedown="event.preventDefault(); window.__pickStartSuggest(${idx})">
+        <div style="display:flex;align-items:center;gap:10px;min-width:0;flex:1">
+          ${iconSvg(it.kind === "bookmark" ? "star" : (it.kind === "history" ? "hist" : "search"), 14, "var(--accent)")}
+          <div style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
+            <span style="font-weight:600">${esc(it.title)}</span>
+            ${it.subtitle ? `<span style="font-size:12px;color:var(--muted);margin-left:8px">${esc(it.subtitle)}</span>` : ""}
+          </div>
+        </div>
+        <span class="suggest-kind">${esc(it.kind || "Search")}</span>
+      </button>
+    `).join("");
+    box.classList.add("open");
+  };
+  window.veltoReceiveSuggestions = (items) => {
+    startSuggestItems = Array.isArray(items) ? items : [];
+    startSuggestIdx = -1;
+    window.__renderStartSuggestRows();
+  };
   window.__copyStr = (txt, lbl) => copyText(txt, lbl);
   window.__copyPwField = (id, field) => {
     const entry = state.passwords.find(p => p.id === id);

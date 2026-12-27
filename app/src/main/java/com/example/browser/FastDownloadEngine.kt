@@ -20,6 +20,7 @@ import java.io.RandomAccessFile
 import java.net.HttpURLConnection
 import java.net.Proxy
 import java.net.URL
+import java.security.MessageDigest
 import java.util.Locale
 import java.util.Properties
 import java.util.concurrent.ConcurrentHashMap
@@ -54,6 +55,12 @@ sealed interface ApkInstallResult {
     data class Error(val message: String) : ApkInstallResult
 }
 
+data class FileChecksumResult(
+    val sha256: String,
+    val md5: String,
+    val byteSize: Long
+)
+
 data class ChunkRange(
     val index: Int,
     val start: Long,
@@ -83,7 +90,10 @@ class FastDownloadEngine(
         id: String,
         url: String,
         fileName: String,
-        mimeType: String
+        mimeType: String,
+        maxConnections: Int = DEFAULT_CHUNK_COUNT,
+        speedLimitBytesPerSec: Long = 0L,
+        categorySubfolder: String? = null
     ) {
         pauseRequestedIds.remove(id)
         deleteRequestedIds.remove(id)
@@ -145,7 +155,7 @@ class FastDownloadEngine(
 
                 if (canUseParallel) {
                     val chunkCount = existingMeta?.takeIf { hasValidParallelState }?.chunkCount
-                        ?: adaptiveChunkCount(totalBytes)
+                        ?: adaptiveChunkCount(totalBytes, maxConnections)
                     val chunkProgress = AtomicLongArray(chunkCount)
                     if (hasValidParallelState && existingMeta != null) {
                         for (i in 0 until chunkCount) {
@@ -160,6 +170,9 @@ class FastDownloadEngine(
                     }
 
                     downloadedCounter.set(sumProgress(chunkProgress))
+                    val perStreamLimit = if (speedLimitBytesPerSec > 0L && chunkCount > 0) {
+                        (speedLimitBytesPerSec / chunkCount).coerceAtLeast(1024L)
+                    } else 0L
                     try {
                         downloadParallelToRandomAccessFile(
                             url = probe.resolvedUrl.ifBlank { url },
@@ -171,6 +184,7 @@ class FastDownloadEngine(
                             proxy = VpnManager.activeHttpProxy(),
                             withCookies = true,
                             isStopped = { pauseRequestedIds.contains(id) || deleteRequestedIds.contains(id) },
+                            perStreamSpeedLimitBytes = perStreamLimit,
                             onCheckpoint = {
                                 writeParallelMeta(metaFile, totalBytes, chunkCount, chunkProgress)
                             }
@@ -198,7 +212,8 @@ class FastDownloadEngine(
                             resumeFromByte = existingBytes,
                             expectedTotalBytes = totalBytes,
                             acceptRanges = probe.acceptRanges,
-                            downloadedCounter = downloadedCounter
+                            downloadedCounter = downloadedCounter,
+                            speedLimitBytesPerSec = speedLimitBytesPerSec
                         )
                     }
                 }
@@ -208,7 +223,7 @@ class FastDownloadEngine(
                 }
 
                 ticker.cancel()
-                val publishedPath = publishCompletedFile(partFile, safeName, mimeType)
+                val publishedPath = publishCompletedFile(partFile, safeName, mimeType, categorySubfolder)
                 val finalSize = totalBytes.takeIf { it > 0L } ?: downloadedCounter.get()
                 onProgress(
                     DownloadProgressSnapshot(
@@ -413,6 +428,93 @@ class FastDownloadEngine(
         }
     }
 
+    fun shareFile(localFilePath: String?, fileName: String, mimeType: String): Boolean {
+        if (localFilePath.isNullOrBlank()) return false
+        return try {
+            val uri = when {
+                localFilePath.startsWith("content://") -> Uri.parse(localFilePath)
+                else -> {
+                    val file = File(localFilePath)
+                    if (!file.exists()) return false
+                    FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+                }
+            }
+            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                type = mimeType.ifBlank { "*/*" }
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_TITLE, fileName)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            val chooser = Intent.createChooser(sendIntent, "Share $fileName").apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(chooser)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun openDownloadsFolder(): Boolean {
+        val candidates = listOf(
+            Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            },
+            Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(
+                    Uri.parse("content://com.android.externalstorage.documents/document/primary%3ADownload"),
+                    "vnd.android.document/directory"
+                )
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        )
+        for (intent in candidates) {
+            try {
+                context.startActivity(intent)
+                return true
+            } catch (_: Exception) {
+            }
+        }
+        return false
+    }
+
+    fun computeFileChecksums(localFilePath: String?): FileChecksumResult? {
+        if (localFilePath.isNullOrBlank()) return null
+        return runCatching {
+            val inputStream = if (localFilePath.startsWith("content://")) {
+                context.contentResolver.openInputStream(Uri.parse(localFilePath))
+            } else {
+                val path = if (localFilePath.startsWith("file://")) {
+                    Uri.parse(localFilePath).path ?: ""
+                } else {
+                    localFilePath
+                }
+                val file = File(path)
+                if (file.exists()) file.inputStream() else null
+            } ?: return@runCatching null
+
+            val sha256 = MessageDigest.getInstance("SHA-256")
+            val md5 = MessageDigest.getInstance("MD5")
+            val buf = ByteArray(64 * 1024)
+            var total = 0L
+            inputStream.use { stream ->
+                while (true) {
+                    val read = stream.read(buf)
+                    if (read <= 0) break
+                    sha256.update(buf, 0, read)
+                    md5.update(buf, 0, read)
+                    total += read
+                }
+            }
+            fun ByteArray.toHex(): String = joinToString("") { "%02x".format(it) }
+            FileChecksumResult(
+                sha256 = sha256.digest().toHex(),
+                md5 = md5.digest().toHex(),
+                byteSize = total
+            )
+        }.getOrNull()
+    }
+
     fun existsOnDevice(localFilePath: String?): Boolean {
         if (localFilePath.isNullOrBlank()) return false
         return try {
@@ -556,7 +658,8 @@ class FastDownloadEngine(
         resumeFromByte: Long,
         expectedTotalBytes: Long,
         acceptRanges: Boolean,
-        downloadedCounter: AtomicLong
+        downloadedCounter: AtomicLong,
+        speedLimitBytesPerSec: Long = 0L
     ) = coroutineScope {
         val canAttemptResume = resumeFromByte > 0L && acceptRanges
         val conn = openHttpConnection(url, method = "GET", proxy = VpnManager.activeHttpProxy(), withCookies = true).apply {
@@ -576,7 +679,9 @@ class FastDownloadEngine(
             if (!appendMode) {
                 downloadedCounter.set(0L)
             }
-            val buffer = ByteArray(IO_BUFFER_SIZE)
+            val buffer = ByteArray(if (speedLimitBytesPerSec in 1L..256_000L) 16 * 1024 else IO_BUFFER_SIZE)
+            var throttleWindowStartNs = System.nanoTime()
+            var throttleWindowBytes = 0L
             conn.inputStream.use { input ->
                 FileOutputStream(targetFile, appendMode).use { output ->
                     while (isActive && !pauseRequestedIds.contains(id) && !deleteRequestedIds.contains(id)) {
@@ -584,6 +689,18 @@ class FastDownloadEngine(
                         if (read <= 0) break
                         output.write(buffer, 0, read)
                         downloadedCounter.addAndGet(read.toLong())
+                        if (speedLimitBytesPerSec > 0L) {
+                            throttleWindowBytes += read
+                            val expectedMs = (throttleWindowBytes * 1000L) / speedLimitBytesPerSec
+                            val elapsedMs = (System.nanoTime() - throttleWindowStartNs) / 1_000_000L
+                            if (expectedMs > elapsedMs) {
+                                delay((expectedMs - elapsedMs).coerceAtMost(1000L))
+                            }
+                            if (elapsedMs > 2000L) {
+                                throttleWindowStartNs = System.nanoTime()
+                                throttleWindowBytes = 0L
+                            }
+                        }
                     }
                     output.flush()
                 }
@@ -596,13 +713,24 @@ class FastDownloadEngine(
         }
     }
 
-    private fun publishCompletedFile(partFile: File, fileName: String, mimeType: String): String {
+    private fun publishCompletedFile(
+        partFile: File,
+        fileName: String,
+        mimeType: String,
+        categorySubfolder: String? = null
+    ): String {
         val resolvedMime = mimeType.ifBlank { "application/octet-stream" }
+        val safeSub = categorySubfolder?.trim()?.replace(Regex("[^a-zA-Z0-9_-]"), "")?.takeIf { it.isNotBlank() }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val relPath = if (safeSub != null) {
+                "${Environment.DIRECTORY_DOWNLOADS}/Velto/$safeSub"
+            } else {
+                Environment.DIRECTORY_DOWNLOADS
+            }
             val values = ContentValues().apply {
                 put(MediaStore.Downloads.DISPLAY_NAME, fileName)
                 put(MediaStore.Downloads.MIME_TYPE, resolvedMime)
-                put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                put(MediaStore.Downloads.RELATIVE_PATH, relPath)
                 put(MediaStore.Downloads.IS_PENDING, 1)
             }
             val resolver = context.contentResolver
@@ -619,7 +747,8 @@ class FastDownloadEngine(
             }
         }
 
-        val appDownloadsDir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir
+        val baseDir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir
+        val appDownloadsDir = if (safeSub != null) File(baseDir, safeSub) else baseDir
         appDownloadsDir.mkdirs()
         val destFile = File(appDownloadsDir, fileName)
         partFile.inputStream().use { input ->
@@ -637,11 +766,15 @@ class FastDownloadEngine(
         private const val IO_BUFFER_SIZE = 256 * 1024
         private const val PARALLEL_THRESHOLD_BYTES = 512L * 1024L
 
-        fun adaptiveChunkCount(totalBytes: Long): Int = when {
-            totalBytes >= 16L * 1024L * 1024L -> 12
-            totalBytes >= 2L * 1024L * 1024L -> 8
-            totalBytes >= PARALLEL_THRESHOLD_BYTES -> 6
-            else -> 1
+        fun adaptiveChunkCount(totalBytes: Long, maxConnections: Int = 12): Int {
+            val cap = maxConnections.coerceIn(1, 12)
+            val suggested = when {
+                totalBytes >= 16L * 1024L * 1024L -> 12
+                totalBytes >= 2L * 1024L * 1024L -> 8
+                totalBytes >= PARALLEL_THRESHOLD_BYTES -> 6
+                else -> 1
+            }
+            return suggested.coerceAtMost(cap)
         }
 
         private fun sumProgress(arr: AtomicLongArray): Long {
@@ -737,6 +870,7 @@ class FastDownloadEngine(
             proxy: Proxy?,
             withCookies: Boolean,
             isStopped: () -> Boolean,
+            perStreamSpeedLimitBytes: Long = 0L,
             onCheckpoint: () -> Unit = {}
         ) = coroutineScope {
             val ranges = computeChunkRanges(totalBytes, chunkCount)
@@ -762,8 +896,10 @@ class FastDownloadEngine(
                                 throw IOException("Server returned HTTP $code for stream ${range.index}")
                             }
 
-                            val buffer = ByteArray(IO_BUFFER_SIZE)
+                            val buffer = ByteArray(if (perStreamSpeedLimitBytes in 1L..256_000L) 16 * 1024 else IO_BUFFER_SIZE)
                             var remaining = range.expectedSize - alreadyDone
+                            var throttleStartNs = System.nanoTime()
+                            var throttleBytes = 0L
                             RandomAccessFile(partFile, "rw").use { raf ->
                                 raf.seek(requestStart)
                                 conn.inputStream.use { input ->
@@ -778,6 +914,18 @@ class FastDownloadEngine(
                                         val totalStep = checkpointCounter.addAndGet(read.toLong())
                                         if (totalStep % (512L * 1024L) < IO_BUFFER_SIZE) {
                                             onCheckpoint()
+                                        }
+                                        if (perStreamSpeedLimitBytes > 0L) {
+                                            throttleBytes += read
+                                            val expectedMs = (throttleBytes * 1000L) / perStreamSpeedLimitBytes
+                                            val elapsedMs = (System.nanoTime() - throttleStartNs) / 1_000_000L
+                                            if (expectedMs > elapsedMs) {
+                                                delay((expectedMs - elapsedMs).coerceAtMost(1000L))
+                                            }
+                                            if (elapsedMs > 2000L) {
+                                                throttleStartNs = System.nanoTime()
+                                                throttleBytes = 0L
+                                            }
                                         }
                                     }
                                 }

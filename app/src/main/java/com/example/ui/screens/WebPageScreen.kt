@@ -53,6 +53,7 @@ import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -511,13 +512,13 @@ private fun FindInPageBar(
                     modifier = Modifier.padding(horizontal = 6.dp)
                 )
             }
-            IconButton(onClick = onPrevious, modifier = Modifier.size(34.dp)) {
+            IconButton(onClick = onPrevious, modifier = Modifier.minimumInteractiveComponentSize()) {
                 Icon(Icons.Filled.KeyboardArrowUp, contentDescription = "Previous match", modifier = Modifier.size(20.dp))
             }
-            IconButton(onClick = onNext, modifier = Modifier.size(34.dp)) {
+            IconButton(onClick = onNext, modifier = Modifier.minimumInteractiveComponentSize()) {
                 Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Next match", modifier = Modifier.size(20.dp))
             }
-            IconButton(onClick = onClose, modifier = Modifier.size(34.dp).testTag("find_in_page_close")) {
+            IconButton(onClick = onClose, modifier = Modifier.minimumInteractiveComponentSize().testTag("find_in_page_close")) {
                 Icon(Icons.Filled.Close, contentDescription = "Close find bar", modifier = Modifier.size(18.dp))
             }
         }

@@ -107,17 +107,29 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import android.net.Uri
+import androidx.compose.material.icons.filled.AddToHomeScreen
+import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.NorthWest
+import androidx.compose.material.icons.filled.OpenInBrowser
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.material.icons.filled.Translate
+import androidx.compose.material.icons.filled.VideoLibrary
 import com.example.browser.rememberVoiceSearchController
 import com.example.model.BrowserTab
 import com.example.model.NetworkSpeedTestState
 import com.example.model.SpeedTestPhase
 import com.example.network.NetworkSpeedTestEngine
+import com.example.network.SearchSuggestionsClient
 import com.example.ui.theme.DangerRose
 import com.example.ui.theme.IncognitoAccent
 import com.example.ui.theme.ShieldEmerald
 import com.example.ui.theme.VeltoIndigo
 import com.example.ui.theme.WarningAmber
 import com.example.viewmodel.BrowserUiState
+import kotlinx.coroutines.delay
 
 @Composable
 fun AndroidBrowserShell(
@@ -152,6 +164,14 @@ fun AndroidBrowserShell(
     onSummarizePage: () -> Unit,
     onOpenShieldDashboard: () -> Unit = {},
     onRunFakeFill: () -> Unit = {},
+    onOpenThemeStudio: () -> Unit = {},
+    onOpenUserscripts: () -> Unit = {},
+    onOpenMediaSheet: () -> Unit = {},
+    onOpenPageQr: () -> Unit = {},
+    onToggleReaderMode: () -> Unit = {},
+    onAddHomeScreenShortcut: () -> Unit = {},
+    onClearBrowsingData: () -> Unit = {},
+    readerModeActive: Boolean = false,
     onShowToast: (String) -> Unit,
     content: @Composable () -> Unit
 ) {
@@ -317,6 +337,65 @@ fun AndroidBrowserShell(
             onRunFakeFill = {
                 onOpenBottomMenu(false)
                 onRunFakeFill()
+            },
+            onHome = {
+                onOpenBottomMenu(false)
+                onHome()
+            },
+            onOpenThemeStudio = {
+                onOpenBottomMenu(false)
+                onOpenThemeStudio()
+            },
+            onOpenUserscripts = {
+                onOpenBottomMenu(false)
+                onOpenUserscripts()
+            },
+            onOpenMediaSheet = {
+                onOpenBottomMenu(false)
+                onOpenMediaSheet()
+            },
+            onOpenPageQr = {
+                onOpenBottomMenu(false)
+                onOpenPageQr()
+            },
+            onToggleReaderMode = {
+                onOpenBottomMenu(false)
+                onToggleReaderMode()
+            },
+            readerModeActive = readerModeActive,
+            onTranslatePage = {
+                onOpenBottomMenu(false)
+                val target = activeTab.url
+                if (target.startsWith("http", ignoreCase = true)) {
+                    val encoded = Uri.encode(target)
+                    onNavigateUrl("https://translate.google.com/translate?sl=auto&tl=en&u=$encoded")
+                } else {
+                    onShowToast("Open a web page to translate")
+                }
+            },
+            onOpenInAnotherBrowser = {
+                onOpenBottomMenu(false)
+                val target = activeTab.url
+                if (target.startsWith("http", ignoreCase = true)) {
+                    runCatching {
+                        val viewIntent = Intent(Intent.ACTION_VIEW, Uri.parse(target)).apply {
+                            addCategory(Intent.CATEGORY_BROWSABLE)
+                        }
+                        context.startActivity(Intent.createChooser(viewIntent, "Open in browser"))
+                    }.onFailure {
+                        onShowToast("No external browser available")
+                    }
+                } else {
+                    onShowToast("Open a web page first")
+                }
+            },
+            onAddHomeScreenShortcut = {
+                onOpenBottomMenu(false)
+                onAddHomeScreenShortcut()
+            },
+            onClearBrowsingData = {
+                onOpenBottomMenu(false)
+                onClearBrowsingData()
             },
             onShare = {
                 onOpenBottomMenu(false)
@@ -511,7 +590,7 @@ private fun AndroidAddressBar(
                 IconButton(
                     onClick = onTapVoiceSearch,
                     modifier = Modifier
-                        .size(34.dp)
+                        .minimumInteractiveComponentSize()
                         .testTag("android_address_mic_button")
                 ) {
                     Icon(
@@ -524,7 +603,7 @@ private fun AndroidAddressBar(
                 IconButton(
                     onClick = onOpenQrScanner,
                     modifier = Modifier
-                        .size(34.dp)
+                        .minimumInteractiveComponentSize()
                         .testTag("android_address_qr_button")
                 ) {
                     Icon(
@@ -703,7 +782,22 @@ private fun TapToSearchOverlay(
         }
     }
 
-    val matchingItems by remember(uiState.bookmarks, uiState.history) {
+    var webSuggestions by remember { mutableStateOf<List<String>>(emptyList()) }
+    LaunchedEffect(query, uiState.settings.searchEngine, uiState.settings.searchSuggestionsEnabled) {
+        val trimmed = query.trim()
+        if (!uiState.settings.searchSuggestionsEnabled || trimmed.length < 2 ||
+            trimmed.startsWith("http://", ignoreCase = true) ||
+            trimmed.startsWith("https://", ignoreCase = true) ||
+            trimmed.startsWith("velto://", ignoreCase = true)
+        ) {
+            webSuggestions = emptyList()
+            return@LaunchedEffect
+        }
+        delay(220L)
+        webSuggestions = SearchSuggestionsClient.fetchSuggestions(trimmed, uiState.settings.searchEngine)
+    }
+
+    val matchingItems by remember(uiState.bookmarks, uiState.history, query) {
         derivedStateOf {
             if (query.isBlank()) {
                 uiState.bookmarks.take(4).map { it.title to it.url }
@@ -854,6 +948,62 @@ private fun TapToSearchOverlay(
 
             Spacer(Modifier.height(16.dp))
 
+            if (webSuggestions.isNotEmpty()) {
+                Text(
+                    text = "${uiState.settings.searchEngine.label} Suggestions",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(6.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    webSuggestions.take(5).forEach { suggestion ->
+                        Surface(
+                            shape = MaterialTheme.shapes.small,
+                            color = MaterialTheme.colorScheme.surface,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, MaterialTheme.shapes.small)
+                                .clickable {
+                                    voiceController.stopVoiceSearch()
+                                    onSubmit(suggestion)
+                                }
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(start = 12.dp, top = 4.dp, bottom = 4.dp, end = 4.dp)
+                            ) {
+                                Icon(
+                                    Icons.Filled.Search,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Text(
+                                    text = suggestion,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                IconButton(
+                                    onClick = { query = suggestion },
+                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                ) {
+                                    Icon(
+                                        Icons.Filled.NorthWest,
+                                        contentDescription = "Insert suggestion",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+            }
+
             Text(
                 text = if (query.isBlank()) "Saved Bookmarks" else "Matching History & Bookmarks",
                 style = MaterialTheme.typography.labelLarge,
@@ -926,6 +1076,17 @@ private fun AndroidBottomSheetMenu(
     onPrintOrPdf: () -> Unit,
     onSummarizeAi: () -> Unit,
     onRunFakeFill: () -> Unit,
+    onHome: () -> Unit,
+    onOpenThemeStudio: () -> Unit,
+    onOpenUserscripts: () -> Unit,
+    onOpenMediaSheet: () -> Unit,
+    onOpenPageQr: () -> Unit,
+    onToggleReaderMode: () -> Unit,
+    readerModeActive: Boolean,
+    onTranslatePage: () -> Unit,
+    onOpenInAnotherBrowser: () -> Unit,
+    onAddHomeScreenShortcut: () -> Unit,
+    onClearBrowsingData: () -> Unit,
     onShare: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -991,20 +1152,62 @@ private fun AndroidBottomSheetMenu(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
+                MenuGridTile(Icons.Filled.Home, "Home", Modifier.weight(1f), onHome)
                 MenuGridTile(Icons.Filled.VpnLock, "Velto VPN", Modifier.weight(1f)) {
                     onNavigateUrl("velto://vpn")
                 }
                 MenuGridTile(Icons.Filled.Speed, "Speed Test", Modifier.weight(1f)) {
                     onNavigateUrl("velto://speedtest")
                 }
+                MenuGridTile(Icons.Filled.Palette, "Theme", Modifier.weight(1f), onOpenThemeStudio)
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                MenuGridTile(Icons.Filled.Extension, "Scripts", Modifier.weight(1f), onOpenUserscripts)
+                MenuGridTile(Icons.Filled.DeleteSweep, "Clear Data", Modifier.weight(1f), onClearBrowsingData)
                 if (canReopenClosedTab) {
                     MenuGridTile(Icons.Filled.Restore, "Reopen Tab", Modifier.weight(1f), onReopenClosedTab)
                 }
                 if (isWebPage) {
-                    MenuGridTile(Icons.Filled.Print, "Print / PDF", Modifier.weight(1f), onPrintOrPdf)
+                    MenuGridTile(Icons.Filled.AddToHomeScreen, "Shortcut", Modifier.weight(1f), onAddHomeScreenShortcut)
                 }
-                if (isWebPage && uiState.fakeFillEnabled) {
-                    MenuGridTile(Icons.Filled.AutoAwesome, "Fake Fill", Modifier.weight(1f), onRunFakeFill)
+            }
+
+            if (isWebPage) {
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    MenuGridTile(Icons.Filled.VideoLibrary, "Media", Modifier.weight(1f), onOpenMediaSheet)
+                    MenuGridTile(
+                        Icons.Filled.MenuBook,
+                        if (readerModeActive) "Exit Read" else "Reader",
+                        Modifier.weight(1f),
+                        onToggleReaderMode
+                    )
+                    MenuGridTile(Icons.Filled.Translate, "Translate", Modifier.weight(1f), onTranslatePage)
+                    MenuGridTile(Icons.Filled.QrCode2, "Page QR", Modifier.weight(1f), onOpenPageQr)
+                }
+
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    MenuGridTile(Icons.Filled.OpenInBrowser, "External", Modifier.weight(1f), onOpenInAnotherBrowser)
+                    MenuGridTile(Icons.Filled.Print, "Print / PDF", Modifier.weight(1f), onPrintOrPdf)
+                    if (uiState.fakeFillEnabled) {
+                        MenuGridTile(Icons.Filled.AutoAwesome, "Fake Fill", Modifier.weight(1f), onRunFakeFill)
+                    } else {
+                        Spacer(Modifier.weight(1f))
+                    }
+                    Spacer(Modifier.weight(1f))
                 }
             }
 

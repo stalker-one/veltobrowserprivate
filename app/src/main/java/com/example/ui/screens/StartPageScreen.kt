@@ -42,6 +42,9 @@ import com.example.model.VpnConnectionStatus
 import com.example.vpn.VpnManager
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -51,6 +54,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -94,6 +98,8 @@ fun StartPageScreen(
     onAddSpeedDial: (title: String, url: String) -> Unit,
     onRemoveSpeedDial: (id: String) -> Unit,
     onOpenShieldDashboard: () -> Unit = {},
+    onOpenThemeStudio: () -> Unit = {},
+    onOpenUserscripts: () -> Unit = {},
     onShowToast: (String) -> Unit
 ) {
     var searchQuery by rememberSaveable { mutableStateOf("") }
@@ -401,7 +407,7 @@ fun StartPageScreen(
                                 IconButton(
                                     onClick = { voiceController.startVoiceSearch() },
                                     modifier = Modifier
-                                        .size(36.dp)
+                                        .minimumInteractiveComponentSize()
                                         .testTag("start_voice_search_button")
                                 ) {
                                     Icon(
@@ -457,47 +463,57 @@ fun StartPageScreen(
                             .fillMaxWidth()
                             .testTag("start_search_input")
                     )
-                    if (isDesktopMode) {
-                        Spacer(Modifier.height(14.dp))
-                        @OptIn(ExperimentalLayoutApi::class)
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
+                    Spacer(Modifier.height(14.dp))
+                    @OptIn(ExperimentalLayoutApi::class)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        val chips = if (isDesktopMode) {
                             listOf(
-                                Triple("Passwords", Icons.Filled.Key, "velto://passwords"),
-                                Triple("Extensions", Icons.Filled.Extension, "velto://extensions"),
-                                Triple("Downloads", Icons.Filled.Download, "velto://downloads"),
-                                Triple("Speed Test", Icons.Filled.Speed, "velto://speedtest")
-                            ).forEach { (label, icon, targetUrl) ->
-                                Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-                                    contentColor = MaterialTheme.colorScheme.onSurface,
-                                    border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .clickable { onOpenUrl(targetUrl, label) }
+                                Triple("Passwords", Icons.Filled.Key) { onOpenUrl("velto://passwords", "Passwords") },
+                                Triple("Extensions", Icons.Filled.Extension) { onOpenUrl("velto://extensions", "Extensions") },
+                                Triple("Downloads", Icons.Filled.Download) { onOpenUrl("velto://downloads", "Downloads") },
+                                Triple("Speed Test", Icons.Filled.Speed) { onOpenUrl("velto://speedtest", "Speed Test") },
+                                Triple("Theme Studio", Icons.Filled.Palette, onOpenThemeStudio)
+                            )
+                        } else {
+                            listOf(
+                                Triple("Bookmarks", Icons.Filled.Bookmark) { onOpenUrl("velto://bookmarks", "Bookmarks") },
+                                Triple("History", Icons.Filled.History) { onOpenUrl("velto://history", "History") },
+                                Triple("Downloads", Icons.Filled.Download) { onOpenUrl("velto://downloads", "Downloads") },
+                                Triple("Scripts", Icons.Filled.Extension, onOpenUserscripts),
+                                Triple("Theme Studio", Icons.Filled.Palette, onOpenThemeStudio)
+                            )
+                        }
+                        chips.forEach { (label, icon, action) ->
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                                contentColor = MaterialTheme.colorScheme.onSurface,
+                                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { action() }
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                                 ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = icon,
-                                            contentDescription = label,
-                                            tint = primaryColor,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                        Spacer(Modifier.width(7.dp))
-                                        Text(
-                                            text = label,
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                    }
+                                    Icon(
+                                        imageVector = icon,
+                                        contentDescription = label,
+                                        tint = primaryColor,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
                                 }
                             }
                         }
@@ -577,6 +593,82 @@ fun StartPageScreen(
                     }
                 }
             }
+
+            if (uiState.history.isNotEmpty()) {
+                item(key = "start_recent_visits", contentType = "recent_visits") {
+                    val recents = remember(uiState.history) { uiState.history.take(4) }
+                    Column(
+                        modifier = Modifier
+                            .widthIn(max = 880.dp)
+                            .fillMaxWidth()
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 8.dp)
+                        ) {
+                            Text(
+                                text = "Recent Visits",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onBackground,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            TextButton(onClick = { onOpenUrl("velto://history", "History") }) {
+                                Text("View all")
+                            }
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            recents.forEach { visit ->
+                                Surface(
+                                    shape = MaterialTheme.shapes.medium,
+                                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                                    border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(MaterialTheme.shapes.medium)
+                                        .clickable { onOpenUrl(visit.url, visit.title) }
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.History,
+                                            contentDescription = null,
+                                            tint = primaryColor,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(Modifier.width(12.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = visit.title.ifBlank { visit.domain },
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.Medium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = visit.url,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Text(
+                                            text = visit.timeLabel,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -642,7 +734,7 @@ private fun SpeedDialTileCard(
                     onClick = onRemove,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .size(26.dp)
+                        .minimumInteractiveComponentSize()
                         .testTag("remove_speed_dial_${item.id}")
                 ) {
                     Icon(

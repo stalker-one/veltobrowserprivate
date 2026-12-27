@@ -2,12 +2,19 @@ package com.example.ui
 
 import android.Manifest
 import android.app.Application
+import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.core.content.ContextCompat
+import androidx.core.content.pm.ShortcutInfoCompat
+import androidx.core.content.pm.ShortcutManagerCompat
+import androidx.core.graphics.drawable.IconCompat
 import com.example.NotificationNavigationRequest
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -60,8 +67,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -80,15 +89,22 @@ import com.example.browser.rememberBrowserEngineState
 import com.example.firebase.attemptAutoSignIn
 import com.example.firebase.authStateFlow
 import com.example.firebase.ensureFirebaseAndAppCheckInitialized
+import com.example.model.AppearanceMode
 import com.example.model.PlatformMode
 import com.example.model.SettingsSection
+import com.example.model.StartupBehavior
 import com.example.model.UpdateDownloadUiState
 import com.example.model.VeltoPage
 import com.example.ui.components.AddBookmarkDialog
 import com.example.ui.components.AndroidBrowserShell
 import com.example.ui.components.ClearBrowsingDataDialog
 import com.example.ui.components.DesktopBrowserShell
+import com.example.ui.components.DetectedMediaSheet
+import com.example.ui.components.DownloadSettingsDialog
+import com.example.ui.components.PageQrCodeDialog
 import com.example.ui.components.QrBarcodeScannerDialog
+import com.example.ui.components.ThemeStudioSheet
+import com.example.ui.components.UserscriptsQuickSheet
 import com.example.ui.components.VeltoAiSheet
 import com.example.ui.components.VeltoCompassLogo
 import com.example.ui.components.VeltoShieldDashboardSheet
@@ -457,12 +473,19 @@ private fun AuthenticatedVeltoBrowser(
     onConsumeNotificationNavigation: () -> Unit
 ) {
     val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val latestUiState by rememberUpdatedState(uiState)
     var initializedLayout by rememberSaveable { mutableStateOf(false) }
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     var askedNotificationPermission by rememberSaveable { mutableStateOf(false) }
+    var showThemeStudioSheet by rememberSaveable { mutableStateOf(false) }
+    var showUserscriptsSheet by rememberSaveable { mutableStateOf(false) }
+    var showMediaSheet by rememberSaveable { mutableStateOf(false) }
+    var showPageQrDialog by rememberSaveable { mutableStateOf(false) }
+    var showDownloadSettingsDialog by rememberSaveable { mutableStateOf(false) }
+    var appliedStartupBehavior by rememberSaveable { mutableStateOf(false) }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -505,6 +528,36 @@ private fun AuthenticatedVeltoBrowser(
     val isIncognitoTheme = engineState.isCurrentTabIncognito
     val canGoBack = engineState.canGoBack
     val canGoForward = engineState.canGoForward
+    val systemDark = isSystemInDarkTheme()
+    val effectiveDarkTheme = when (uiState.settings.appearanceMode) {
+        AppearanceMode.SYSTEM -> systemDark
+        AppearanceMode.DARK -> true
+        AppearanceMode.LIGHT -> false
+    }
+
+    LaunchedEffect(activeTab.id, activeTab.url) {
+        viewModel.clearReaderModeState()
+    }
+
+    LaunchedEffect(uiState.settings.startupBehavior, uiState.settings.homepageUrl) {
+        if (!appliedStartupBehavior &&
+            uiState.settings.startupBehavior == StartupBehavior.HOMEPAGE &&
+            activeTab.url == "velto://start"
+        ) {
+            val homeUrl = uiState.settings.homepageUrl.trim()
+            if (homeUrl.startsWith("http://", ignoreCase = true) ||
+                homeUrl.startsWith("https://", ignoreCase = true)
+            ) {
+                appliedStartupBehavior = true
+                engineState.navigateToUrl(
+                    url = homeUrl,
+                    httpsOnlyEnabled = uiState.settings.httpsOnlyEnabled,
+                    stripTrackingParams = uiState.utmStripperEnabled,
+                    onRecordHistory = viewModel::recordHistory
+                )
+            }
+        }
+    }
 
     val isCurrentPageBookmarked by remember(uiState.bookmarks, activeTab.url) {
         derivedStateOf { uiState.isBookmarked(activeTab.url) }
@@ -635,7 +688,7 @@ private fun AuthenticatedVeltoBrowser(
     }
 
     VeltoBrowserTheme(
-        darkTheme = uiState.settings.isDarkMode,
+        darkTheme = effectiveDarkTheme,
         isIncognito = isIncognitoTheme,
         themeStyle = uiState.settings.themeStyle,
         fontStyle = uiState.settings.fontStyle,
@@ -729,7 +782,10 @@ private fun AuthenticatedVeltoBrowser(
                                 viewModel = viewModel,
                                 navigateUrl = navigateUrl,
                                 navigateInput = navigateInput,
-                                onSignOut = onSignOutAction
+                                onSignOut = onSignOutAction,
+                                onOpenThemeStudio = { showThemeStudioSheet = true },
+                                onOpenUserscripts = { showUserscriptsSheet = true },
+                                onOpenDownloadSettings = { showDownloadSettingsDialog = true }
                             )
                         }
                     }
@@ -770,6 +826,28 @@ private fun AuthenticatedVeltoBrowser(
                             onRunFakeFill = {
                                 viewModel.runFakeFillOnTab(activeTab.id)
                             },
+                            onOpenThemeStudio = { showThemeStudioSheet = true },
+                            onOpenUserscripts = { showUserscriptsSheet = true },
+                            onOpenMediaSheet = {
+                                viewModel.scanMediaOnTab(activeTab.id)
+                                showMediaSheet = true
+                            },
+                            onOpenPageQr = { showPageQrDialog = true },
+                            onToggleReaderMode = {
+                                viewModel.toggleReaderModeOnTab(activeTab.id)
+                            },
+                            onAddHomeScreenShortcut = {
+                                pinShortcutToHomeScreen(
+                                    context = context,
+                                    title = activeTab.title,
+                                    url = activeTab.url,
+                                    onToast = viewModel::showToast
+                                )
+                            },
+                            onClearBrowsingData = {
+                                engineState.setClearHistoryDialogVisible(true)
+                            },
+                            readerModeActive = uiState.readerModeActive,
                             onShowToast = viewModel::showToast
                         ) {
                             VeltoPageViewport(
@@ -779,7 +857,10 @@ private fun AuthenticatedVeltoBrowser(
                                 viewModel = viewModel,
                                 navigateUrl = navigateUrl,
                                 navigateInput = navigateInput,
-                                onSignOut = onSignOutAction
+                                onSignOut = onSignOutAction,
+                                onOpenThemeStudio = { showThemeStudioSheet = true },
+                                onOpenUserscripts = { showUserscriptsSheet = true },
+                                onOpenDownloadSettings = { showDownloadSettingsDialog = true }
                             )
                         }
                     }
@@ -876,7 +957,107 @@ private fun AuthenticatedVeltoBrowser(
                 onResolveSignatureConflict = viewModel::saveConflictApkAndUninstall
             )
         }
+
+        if (showThemeStudioSheet) {
+            ThemeStudioSheet(
+                settings = uiState.settings,
+                onSelectAppearanceMode = viewModel::setAppearanceMode,
+                onSelectThemeStyle = viewModel::setThemeStyle,
+                onToggleForceDarkWebPages = viewModel::toggleForceDarkWebPages,
+                onOpenFullSettings = {
+                    engineState.selectSettingsSection(SettingsSection.APPEARANCE)
+                    navigateUrl("velto://settings", "Settings & Themes")
+                },
+                onDismiss = { showThemeStudioSheet = false }
+            )
+        }
+
+        if (showUserscriptsSheet) {
+            UserscriptsQuickSheet(
+                currentUrl = activeTab.url,
+                extensions = uiState.extensions,
+                onToggleExtension = { extId ->
+                    viewModel.toggleExtensionEnabled(extId, activeTab.title, activeTab.url)
+                },
+                onManageExtensions = {
+                    navigateUrl("velto://extensions", "Extensions")
+                },
+                onDismiss = { showUserscriptsSheet = false }
+            )
+        }
+
+        if (showMediaSheet) {
+            DetectedMediaSheet(
+                items = uiState.detectedMediaItems,
+                isScanning = uiState.isScanningMedia,
+                onRescan = { viewModel.scanMediaOnTab(activeTab.id) },
+                onDownload = { media ->
+                    val mime = when (media.mediaType) {
+                        "Audio" -> "audio/*"
+                        "Video" -> "video/*"
+                        else -> "application/octet-stream"
+                    }
+                    viewModel.enqueueRealDownload(media.url, media.fileName, mime)
+                    showMediaSheet = false
+                },
+                onShowToast = viewModel::showToast,
+                onDismiss = { showMediaSheet = false }
+            )
+        }
+
+        if (showPageQrDialog) {
+            PageQrCodeDialog(
+                title = activeTab.title,
+                url = activeTab.url,
+                onCopyUrl = {
+                    clipboard.setText(AnnotatedString(activeTab.url))
+                    viewModel.showToast("Page URL copied")
+                },
+                onDismiss = { showPageQrDialog = false }
+            )
+        }
+
+        if (showDownloadSettingsDialog) {
+            DownloadSettingsDialog(
+                settings = uiState.downloadSettings,
+                onUpdate = viewModel::updateDownloadSettings,
+                onOpenFolder = viewModel::openDownloadsFolder,
+                onDismiss = { showDownloadSettingsDialog = false }
+            )
+        }
     }
+}
+
+private fun pinShortcutToHomeScreen(
+    context: Context,
+    title: String,
+    url: String,
+    onToast: (String) -> Unit
+) {
+    if (!url.startsWith("http://", ignoreCase = true) &&
+        !url.startsWith("https://", ignoreCase = true)
+    ) {
+        onToast("Open a webpage to add a home screen shortcut")
+        return
+    }
+    if (!ShortcutManagerCompat.isRequestPinShortcutSupported(context)) {
+        onToast("Your launcher does not support pinned shortcuts")
+        return
+    }
+    val label = title.ifBlank {
+        runCatching { Uri.parse(url).host }.getOrNull().orEmpty()
+    }.ifBlank { "Webpage" }.take(30)
+    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+        setPackage(context.packageName)
+    }
+    val shortcut = ShortcutInfoCompat.Builder(context, "velto_pin_${url.hashCode()}")
+        .setShortLabel(label)
+        .setLongLabel(label)
+        .setIcon(IconCompat.createWithResource(context, R.mipmap.ic_launcher))
+        .setIntent(intent)
+        .build()
+    ShortcutManagerCompat.requestPinShortcut(context, shortcut, null)
+    onToast("Shortcut request sent for $label")
 }
 
 @Composable
@@ -887,7 +1068,10 @@ private fun VeltoPageViewport(
     viewModel: BrowserViewModel,
     navigateUrl: (String, String?) -> Unit,
     navigateInput: (String) -> Unit,
-    onSignOut: () -> Unit
+    onSignOut: () -> Unit,
+    onOpenThemeStudio: () -> Unit,
+    onOpenUserscripts: () -> Unit,
+    onOpenDownloadSettings: () -> Unit
 ) {
     val activeTab = engineState.activeTab
     val currentPage = engineState.currentPage
@@ -900,6 +1084,13 @@ private fun VeltoPageViewport(
         val extensionFlags = remember(
             uiState.settings.adBlockerEnabled,
             uiState.settings.trackerShieldEnabled,
+            uiState.settings.doNotTrackEnabled,
+            uiState.settings.blockThirdPartyCookies,
+            uiState.settings.safeBrowsingEnabled,
+            uiState.settings.blockPopupsEnabled,
+            uiState.settings.forceDarkWebPages,
+            uiState.settings.javaScriptEnabled,
+            uiState.readerModeActive,
             uiState.youtubeAdBlockEnabled,
             uiState.sponsorBlockEnabled,
             uiState.darkReaderEnabled,
@@ -920,7 +1111,14 @@ private fun VeltoPageViewport(
                 readerFocusEnabled = uiState.readerFocusEnabled,
                 videoBoostEnabled = uiState.videoBoostEnabled,
                 fakeFillEnabled = uiState.fakeFillEnabled,
-                customExtensions = uiState.customExtensions
+                customExtensions = uiState.customExtensions,
+                doNotTrackEnabled = uiState.settings.doNotTrackEnabled,
+                blockThirdPartyCookies = uiState.settings.blockThirdPartyCookies,
+                safeBrowsingEnabled = uiState.settings.safeBrowsingEnabled,
+                blockPopupsEnabled = uiState.settings.blockPopupsEnabled,
+                forceDarkWebPages = uiState.settings.forceDarkWebPages,
+                javaScriptEnabled = uiState.settings.javaScriptEnabled,
+                readerModeActive = uiState.readerModeActive
             )
         }
         WebPageScreen(
@@ -997,6 +1195,8 @@ private fun VeltoPageViewport(
                     onAddSpeedDial = viewModel::addSpeedDialShortcut,
                     onRemoveSpeedDial = viewModel::removeSpeedDialShortcut,
                     onOpenShieldDashboard = viewModel::openShieldDashboard,
+                    onOpenThemeStudio = onOpenThemeStudio,
+                    onOpenUserscripts = onOpenUserscripts,
                     onShowToast = viewModel::showToast
                 )
             }
@@ -1040,7 +1240,12 @@ private fun VeltoPageViewport(
                     onToggleGridView = engineState::toggleBookmarkGridView,
                     onOpenAddDialog = { engineState.setAddBookmarkDialogVisible(true) },
                     onOpenBookmark = navigateUrl,
-                    onDeleteBookmark = viewModel::deleteBookmark
+                    onDeleteBookmark = viewModel::deleteBookmark,
+                    onEditBookmark = viewModel::editBookmark,
+                    onTogglePinToSpeedDial = viewModel::toggleBookmarkInSpeedDial,
+                    onImportBookmarksHtml = viewModel::importBookmarksHtml,
+                    onExportBookmarksHtml = viewModel::exportBookmarksHtml,
+                    onShowToast = viewModel::showToast
                 )
             }
             is VeltoPage.History -> {
@@ -1068,7 +1273,20 @@ private fun VeltoPageViewport(
                     onOpenHtmlInTab = { url, title -> navigateUrl(url, title) },
                     onShowToast = viewModel::showToast,
                     mimeTypeForFileName = viewModel::mimeTypeForFileName,
-                    onConsumePendingViewDownload = viewModel::consumePendingViewDownload
+                    onConsumePendingViewDownload = viewModel::consumePendingViewDownload,
+                    downloadSettings = uiState.downloadSettings,
+                    onUpdateDownloadSettings = viewModel::updateDownloadSettings,
+                    onEnqueueBatchDownloads = viewModel::enqueueBatchDownloads,
+                    onStartAllDownloads = viewModel::startAllDownloads,
+                    onPauseAllDownloads = viewModel::pauseAllDownloads,
+                    onRetryFailedDownloads = viewModel::retryFailedDownloads,
+                    onClearCompletedDownloads = viewModel::clearCompletedDownloads,
+                    onExportLinksText = viewModel::exportDownloadLinksText,
+                    onShareFile = viewModel::shareDownloadFile,
+                    onOpenDownloadsFolder = viewModel::openDownloadsFolder,
+                    onVerifyChecksum = { id ->
+                        withContext(Dispatchers.IO) { viewModel.verifyDownloadChecksum(id) }
+                    }
                 )
             }
             is VeltoPage.Extensions -> {
@@ -1151,7 +1369,18 @@ private fun VeltoPageViewport(
                     onSignOut = onSignOut,
                     onOpenShieldDashboard = viewModel::openShieldDashboard,
                     onExportEncryptedBackup = viewModel::exportEncryptedBackupToUri,
-                    onImportEncryptedBackup = viewModel::importEncryptedBackupFromUri
+                    onImportEncryptedBackup = viewModel::importEncryptedBackupFromUri,
+                    onSelectAppearanceMode = viewModel::setAppearanceMode,
+                    onToggleForceDarkWebPages = viewModel::toggleForceDarkWebPages,
+                    onToggleSearchSuggestions = viewModel::toggleSearchSuggestions,
+                    onToggleDoNotTrack = viewModel::toggleDoNotTrack,
+                    onToggleBlockThirdPartyCookies = viewModel::toggleBlockThirdPartyCookies,
+                    onToggleSafeBrowsing = viewModel::toggleSafeBrowsing,
+                    onToggleBlockPopups = viewModel::toggleBlockPopups,
+                    onToggleJavaScript = viewModel::toggleJavaScript,
+                    onSelectStartupBehavior = viewModel::setStartupBehavior,
+                    onSetHomepageUrl = viewModel::setHomepageUrl,
+                    onOpenDownloadSettings = onOpenDownloadSettings
                 )
             }
             is VeltoPage.Auth -> {

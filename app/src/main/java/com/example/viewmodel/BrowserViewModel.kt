@@ -14,9 +14,11 @@ import com.example.browser.ApkInstallResult
 import com.example.browser.ApkPreflightResult
 import com.example.browser.ChromeExtensionImporter
 import com.example.browser.FastDownloadEngine
+import com.example.browser.FileChecksumResult
 import com.example.browser.LocalApkUpdater
 import com.example.browser.VeltoDownloadManager
 import com.example.browser.WebViewPool
+import com.example.data.BookmarkHtmlCodec
 import com.example.data.BrowserRepository
 import com.example.data.FirestorePassword
 import com.example.data.OnlineExtensionCatalog
@@ -26,9 +28,12 @@ import com.example.firebase.ensureFirebaseAndAppCheckInitialized
 import com.example.firebase.signOutGoogle
 import com.example.model.AiUiState
 import com.example.model.AppUpdateState
+import com.example.model.AppearanceMode
 import com.example.model.BookmarkItem
 import com.example.model.BrowserSettings
+import com.example.model.DetectedMediaItem
 import com.example.model.DownloadItem
+import com.example.model.DownloadSettings
 import com.example.model.DownloadStatus
 import com.example.model.ExtensionItem
 import com.example.model.FontStyle
@@ -43,6 +48,7 @@ import com.example.model.ShieldBlockCategory
 import com.example.model.ShieldDomainStat
 import com.example.model.ShieldStatistics
 import com.example.model.SpeedDialItem
+import com.example.model.StartupBehavior
 import com.example.model.ThemeStyle
 import com.example.model.UiCornerStyle
 import com.example.model.UpdateDownloadUiState
@@ -105,6 +111,10 @@ data class BrowserUiState(
     val aiPromptLabel: String = "",
     val aiUiState: AiUiState = AiUiState.Idle,
     val pendingViewDownloadId: String? = null,
+    val downloadSettings: DownloadSettings = DownloadSettings(),
+    val readerModeActive: Boolean = false,
+    val detectedMediaItems: List<DetectedMediaItem> = emptyList(),
+    val isScanningMedia: Boolean = false,
     val toastMessage: String? = null
 ) {
     val activeDownloadCount: Int
@@ -246,6 +256,11 @@ class BrowserViewModel(
         viewModelScope.launch {
             VeltoDownloadManager.downloadsFlow.collect { liveDownloads ->
                 _uiState.update { it.copy(downloads = liveDownloads) }
+            }
+        }
+        viewModelScope.launch {
+            VeltoDownloadManager.downloadSettingsFlow.collect { settings ->
+                _uiState.update { it.copy(downloadSettings = settings) }
             }
         }
         if (firestore != null) {
@@ -472,17 +487,31 @@ class BrowserViewModel(
             }
             launch {
                 activeRepo.observeProfile().collect { profile ->
+                    var mergedSettings = profile.settings
                     _uiState.update { state ->
                         if (state.userId != scopeUserId) return@update state
                         val nextBlocked = maxOf(profile.totalTrackersBlocked, state.shieldStats.totalBlocked)
+                        // Preserve local-only Chrome preferences so Firestore schema stays untouched
+                        mergedSettings = profile.settings.copy(
+                            appearanceMode = state.settings.appearanceMode,
+                            searchSuggestionsEnabled = state.settings.searchSuggestionsEnabled,
+                            doNotTrackEnabled = state.settings.doNotTrackEnabled,
+                            blockThirdPartyCookies = state.settings.blockThirdPartyCookies,
+                            safeBrowsingEnabled = state.settings.safeBrowsingEnabled,
+                            blockPopupsEnabled = state.settings.blockPopupsEnabled,
+                            forceDarkWebPages = state.settings.forceDarkWebPages,
+                            javaScriptEnabled = state.settings.javaScriptEnabled,
+                            homepageUrl = state.settings.homepageUrl,
+                            startupBehavior = state.settings.startupBehavior
+                        )
                         state.copy(
                             isCloudSynced = true,
-                            settings = profile.settings,
+                            settings = mergedSettings,
                             totalTrackersBlocked = nextBlocked
                         )
                     }
                     viewModelScope.launch(Dispatchers.IO) {
-                        saveCachedSettings(scopeUserId, profile.settings)
+                        saveCachedSettings(scopeUserId, mergedSettings)
                         prefsForScope(scopeUserId).edit()
                             .putInt("cached_trackers_blocked", maxOf(profile.totalTrackersBlocked, _uiState.value.shieldStats.totalBlocked))
                             .apply()
@@ -610,8 +639,12 @@ class BrowserViewModel(
         return runCatching {
             val prefs = prefsForScope(uid)
             if (!prefs.contains("initialized")) return@runCatching null
+            val isDark = prefs.getBoolean("dark_mode", false)
             BrowserSettings(
-                isDarkMode = prefs.getBoolean("dark_mode", false),
+                isDarkMode = isDark,
+                appearanceMode = AppearanceMode.entries.firstOrNull {
+                    it.name == prefs.getString("appearance_mode", if (isDark) AppearanceMode.DARK.name else AppearanceMode.LIGHT.name)
+                } ?: if (isDark) AppearanceMode.DARK else AppearanceMode.LIGHT,
                 showBookmarksBar = prefs.getBoolean("bookmarks_bar", true),
                 zoomPercent = prefs.getInt("zoom_percent", 100).coerceIn(75, 150),
                 isBottomAddressBar = prefs.getBoolean("bottom_bar", false),
@@ -631,7 +664,18 @@ class BrowserViewModel(
                 } ?: FontStyle.INTER_MODERN,
                 cornerStyle = UiCornerStyle.entries.firstOrNull {
                     it.name == prefs.getString("corner_style", UiCornerStyle.ROUNDED.name)
-                } ?: UiCornerStyle.ROUNDED
+                } ?: UiCornerStyle.ROUNDED,
+                searchSuggestionsEnabled = prefs.getBoolean("search_suggestions", true),
+                doNotTrackEnabled = prefs.getBoolean("do_not_track", true),
+                blockThirdPartyCookies = prefs.getBoolean("block_third_party_cookies", true),
+                safeBrowsingEnabled = prefs.getBoolean("safe_browsing", true),
+                blockPopupsEnabled = prefs.getBoolean("block_popups", true),
+                forceDarkWebPages = prefs.getBoolean("force_dark_web_pages", false),
+                javaScriptEnabled = prefs.getBoolean("javascript_enabled", true),
+                homepageUrl = prefs.getString("homepage_url", "velto://start").orEmpty().ifBlank { "velto://start" },
+                startupBehavior = StartupBehavior.entries.firstOrNull {
+                    it.name == prefs.getString("startup_behavior", StartupBehavior.START_PAGE.name)
+                } ?: StartupBehavior.START_PAGE
             )
         }.getOrNull()
     }
@@ -641,6 +685,7 @@ class BrowserViewModel(
             prefsForScope(uid).edit()
                 .putBoolean("initialized", true)
                 .putBoolean("dark_mode", settings.isDarkMode)
+                .putString("appearance_mode", settings.appearanceMode.name)
                 .putBoolean("bookmarks_bar", settings.showBookmarksBar)
                 .putInt("zoom_percent", settings.zoomPercent)
                 .putBoolean("bottom_bar", settings.isBottomAddressBar)
@@ -653,6 +698,15 @@ class BrowserViewModel(
                 .putString("theme_style", settings.themeStyle.name)
                 .putString("font_style", settings.fontStyle.name)
                 .putString("corner_style", settings.cornerStyle.name)
+                .putBoolean("search_suggestions", settings.searchSuggestionsEnabled)
+                .putBoolean("do_not_track", settings.doNotTrackEnabled)
+                .putBoolean("block_third_party_cookies", settings.blockThirdPartyCookies)
+                .putBoolean("safe_browsing", settings.safeBrowsingEnabled)
+                .putBoolean("block_popups", settings.blockPopupsEnabled)
+                .putBoolean("force_dark_web_pages", settings.forceDarkWebPages)
+                .putBoolean("javascript_enabled", settings.javaScriptEnabled)
+                .putString("homepage_url", settings.homepageUrl)
+                .putString("startup_behavior", settings.startupBehavior.name)
                 .apply()
         }
     }
@@ -1033,6 +1087,80 @@ class BrowserViewModel(
         showToast("Bookmark removed")
     }
 
+    fun editBookmark(id: String, title: String, url: String, folder: String) {
+        val cleanUrl = url.trim()
+        if (cleanUrl.isBlank()) return
+        val cleanTitle = title.trim().ifEmpty { formatTitleFromUrl(cleanUrl) }
+        val existing = _uiState.value.bookmarks.firstOrNull { it.id == id } ?: return
+        val updated = existing.copy(title = cleanTitle, url = cleanUrl, folder = folder)
+        _uiState.update { state ->
+            state.copy(bookmarks = state.bookmarks.map { if (it.id == id) updated else it })
+        }
+        viewModelScope.launch {
+            repository.deleteBookmark(id)
+            repository.addBookmark(updated)
+        }
+        showToast("Updated \"$cleanTitle\"")
+    }
+
+    fun toggleBookmarkInSpeedDial(bookmark: BookmarkItem) {
+        val normalized = bookmark.url.trim().lowercase(Locale.US)
+        val existing = _uiState.value.speedDial.firstOrNull { it.url.trim().lowercase(Locale.US) == normalized }
+        if (existing != null) {
+            removeSpeedDialShortcut(existing.id)
+        } else {
+            addSpeedDialShortcut(bookmark.title, bookmark.url)
+        }
+    }
+
+    fun importBookmarksHtml(uri: Uri) {
+        viewModelScope.launch {
+            val imported = withContext(Dispatchers.IO) {
+                runCatching {
+                    val html = getApplication<Application>().contentResolver
+                        .openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                        .orEmpty()
+                    BookmarkHtmlCodec.importFromNetscapeHtml(html)
+                }.getOrDefault(emptyList())
+            }
+            if (imported.isEmpty()) {
+                showToast("No bookmarks found in that HTML file")
+                return@launch
+            }
+            val existingUrls = _uiState.value.bookmarks.map { it.url.trim().lowercase(Locale.US) }.toHashSet()
+            val fresh = imported.filter { existingUrls.add(it.url.trim().lowercase(Locale.US)) }
+            if (fresh.isEmpty()) {
+                showToast("All bookmarks from file already exist")
+                return@launch
+            }
+            _uiState.update { state -> state.copy(bookmarks = fresh + state.bookmarks) }
+            withContext(Dispatchers.IO) {
+                fresh.forEach { repository.addBookmark(it) }
+            }
+            showToast("Imported ${fresh.size} bookmark${if (fresh.size == 1) "" else "s"}")
+        }
+    }
+
+    fun exportBookmarksHtml(uri: Uri) {
+        val items = _uiState.value.bookmarks
+        if (items.isEmpty()) {
+            showToast("No bookmarks to export")
+            return
+        }
+        viewModelScope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                runCatching {
+                    val html = BookmarkHtmlCodec.exportToNetscapeHtml(items)
+                    getApplication<Application>().contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(html.toByteArray(Charsets.UTF_8))
+                    } ?: return@runCatching false
+                    true
+                }.getOrDefault(false)
+            }
+            showToast(if (ok) "Exported ${items.size} bookmarks to HTML" else "Failed to export bookmarks")
+        }
+    }
+
     // --- History ---
 
     fun recordHistory(title: String, url: String) {
@@ -1146,11 +1274,63 @@ class BrowserViewModel(
                 VeltoDownloadManager.pause(getApplication(), id)
                 showToast("Paused ${target.fileName}")
             }
-            DownloadStatus.PAUSED, DownloadStatus.FAILED -> {
+            DownloadStatus.QUEUED, DownloadStatus.PAUSED, DownloadStatus.FAILED -> {
                 VeltoDownloadManager.resume(getApplication(), id)
-                showToast("Resuming ${target.fileName}")
+                showToast("Starting ${target.fileName}")
             }
             DownloadStatus.COMPLETED -> openDownloadedFile(id)
+        }
+    }
+
+    fun updateDownloadSettings(settings: DownloadSettings) {
+        VeltoDownloadManager.updateSettings(getApplication(), settings)
+    }
+
+    fun enqueueBatchDownloads(urls: List<String>) {
+        val count = VeltoDownloadManager.enqueueBatch(getApplication(), _uiState.value.userId, urls)
+        showToast(if (count > 0) "Queued $count download${if (count == 1) "" else "s"}" else "No valid links found")
+    }
+
+    fun startAllDownloads() {
+        VeltoDownloadManager.startAll(getApplication())
+        showToast("Started queued and paused downloads")
+    }
+
+    fun pauseAllDownloads() {
+        VeltoDownloadManager.pauseAll(getApplication())
+        showToast("Paused all active downloads")
+    }
+
+    fun retryFailedDownloads() {
+        VeltoDownloadManager.retryFailed(getApplication())
+        showToast("Retrying failed downloads")
+    }
+
+    fun clearCompletedDownloads() {
+        val removed = VeltoDownloadManager.clearCompleted(getApplication())
+        showToast(if (removed > 0) "Cleared $removed completed download${if (removed == 1) "" else "s"}" else "No completed downloads to clear")
+    }
+
+    fun exportDownloadLinksText(): String = VeltoDownloadManager.exportLinksText()
+
+    fun verifyDownloadChecksum(id: String): FileChecksumResult? =
+        VeltoDownloadManager.verifyChecksum(getApplication(), id)
+
+    fun shareDownloadFile(item: DownloadItem) {
+        val launched = VeltoDownloadManager.shareFile(
+            context = getApplication(),
+            localFilePath = item.localFilePath,
+            fileName = item.fileName,
+            mimeType = mimeTypeForFileName(item.fileName)
+        )
+        if (!launched) {
+            showToast("Unable to share ${item.fileName}")
+        }
+    }
+
+    fun openDownloadsFolder() {
+        if (!VeltoDownloadManager.openDownloadsFolder(getApplication())) {
+            showToast("Open your Files app to view Downloads")
         }
     }
 
@@ -2165,7 +2345,95 @@ class BrowserViewModel(
     // --- Settings, Themes, Fonts & Styles ---
 
     fun toggleDarkMode() {
-        updateSettings { it.copy(isDarkMode = !it.isDarkMode) }
+        updateSettings {
+            val nextDark = !it.isDarkMode
+            it.copy(
+                isDarkMode = nextDark,
+                appearanceMode = if (nextDark) AppearanceMode.DARK else AppearanceMode.LIGHT
+            )
+        }
+    }
+
+    fun setAppearanceMode(mode: AppearanceMode) {
+        updateSettings {
+            val isDark = when (mode) {
+                AppearanceMode.DARK -> true
+                AppearanceMode.LIGHT -> false
+                AppearanceMode.SYSTEM -> it.isDarkMode
+            }
+            it.copy(appearanceMode = mode, isDarkMode = isDark)
+        }
+        showToast("Appearance set to ${mode.label}")
+    }
+
+    fun toggleForceDarkWebPages() {
+        val next = !_uiState.value.settings.forceDarkWebPages
+        updateSettings { it.copy(forceDarkWebPages = next) }
+        showToast(if (next) "Force Dark Web Pages enabled" else "Force Dark Web Pages disabled")
+    }
+
+    fun toggleSearchSuggestions() {
+        val next = !_uiState.value.settings.searchSuggestionsEnabled
+        updateSettings { it.copy(searchSuggestionsEnabled = next) }
+    }
+
+    fun toggleDoNotTrack() {
+        val next = !_uiState.value.settings.doNotTrackEnabled
+        updateSettings { it.copy(doNotTrackEnabled = next) }
+        showToast(if (next) "Do Not Track header enabled" else "Do Not Track disabled")
+    }
+
+    fun toggleBlockThirdPartyCookies() {
+        val next = !_uiState.value.settings.blockThirdPartyCookies
+        updateSettings { it.copy(blockThirdPartyCookies = next) }
+        showToast(if (next) "Blocking third-party cookies" else "Allowing third-party cookies")
+    }
+
+    fun toggleSafeBrowsing() {
+        val next = !_uiState.value.settings.safeBrowsingEnabled
+        updateSettings { it.copy(safeBrowsingEnabled = next) }
+    }
+
+    fun toggleBlockPopups() {
+        val next = !_uiState.value.settings.blockPopupsEnabled
+        updateSettings { it.copy(blockPopupsEnabled = next) }
+        showToast(if (next) "Pop-up blocking enabled" else "Pop-up blocking disabled")
+    }
+
+    fun toggleJavaScript() {
+        val next = !_uiState.value.settings.javaScriptEnabled
+        updateSettings { it.copy(javaScriptEnabled = next) }
+        showToast(if (next) "JavaScript enabled" else "JavaScript disabled")
+    }
+
+    fun setStartupBehavior(behavior: StartupBehavior) {
+        updateSettings { it.copy(startupBehavior = behavior) }
+        showToast("Startup set to ${behavior.label}")
+    }
+
+    fun setHomepageUrl(url: String) {
+        val clean = url.trim().ifBlank { "velto://start" }
+        updateSettings { it.copy(homepageUrl = clean) }
+        showToast("Homepage saved")
+    }
+
+    fun toggleReaderModeOnTab(tabId: String) {
+        val next = !_uiState.value.readerModeActive
+        _uiState.update { it.copy(readerModeActive = next) }
+        WebViewPool.toggleReaderMode(tabId, next)
+    }
+
+    fun clearReaderModeState() {
+        if (_uiState.value.readerModeActive) {
+            _uiState.update { it.copy(readerModeActive = false) }
+        }
+    }
+
+    fun scanMediaOnTab(tabId: String) {
+        _uiState.update { it.copy(isScanningMedia = true, detectedMediaItems = emptyList()) }
+        WebViewPool.detectMediaItems(tabId) { items ->
+            _uiState.update { it.copy(isScanningMedia = false, detectedMediaItems = items) }
+        }
     }
 
     fun setThemeStyle(style: ThemeStyle) {

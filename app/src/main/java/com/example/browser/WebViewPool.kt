@@ -18,6 +18,7 @@ import android.webkit.WebViewClient
 import android.print.PrintAttributes
 import android.print.PrintManager
 import android.webkit.JavascriptInterface
+import com.example.model.DetectedMediaItem
 import com.example.model.ExtensionItem
 import com.example.model.ShieldBlockCategory
 import com.example.vpn.VpnManager
@@ -28,6 +29,7 @@ import java.net.Proxy
 import java.net.URL
 import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
+import org.json.JSONArray
 import org.json.JSONObject
 
 data class WebExtensionFlags(
@@ -40,6 +42,13 @@ data class WebExtensionFlags(
     val readerFocusEnabled: Boolean = false,
     val videoBoostEnabled: Boolean = false,
     val fakeFillEnabled: Boolean = true,
+    val doNotTrackEnabled: Boolean = true,
+    val blockThirdPartyCookies: Boolean = true,
+    val safeBrowsingEnabled: Boolean = true,
+    val blockPopupsEnabled: Boolean = true,
+    val forceDarkWebPages: Boolean = false,
+    val javaScriptEnabled: Boolean = true,
+    val readerModeActive: Boolean = false,
     val customExtensions: List<ExtensionItem> = emptyList()
 )
 
@@ -167,6 +176,144 @@ object WebViewPool {
 
     private const val REMOVE_DARK_READER_JS = """
         (function() { var el = document.getElementById('velto-dark-reader-style'); if (el) el.remove(); })();
+    """
+
+    private const val FORCE_DARK_CSS_JS = """
+        (function() {
+            var id = 'velto-force-dark-style';
+            if (!document.getElementById(id)) {
+                var style = document.createElement('style');
+                style.id = id;
+                style.textContent = ':root { color-scheme: dark !important; } html { filter: invert(0.90) hue-rotate(180deg) !important; background: #111827 !important; } img, video, picture, canvas, iframe, svg { filter: invert(1) hue-rotate(180deg) !important; }';
+                (document.head || document.documentElement).appendChild(style);
+            }
+        })();
+    """
+
+    private const val REMOVE_FORCE_DARK_CSS_JS = """
+        (function() { var el = document.getElementById('velto-force-dark-style'); if (el) el.remove(); })();
+    """
+
+    private const val READER_MODE_OVERLAY_JS = """
+        (function() {
+            var id = 'velto-reader-overlay';
+            var existing = document.getElementById(id);
+            if (existing) existing.remove();
+            var source = document.querySelector('article') || document.querySelector('main') || document.querySelector('[role="main"]') || document.body;
+            var title = (document.querySelector('h1') && document.querySelector('h1').innerText) || document.title || 'Article';
+            var blocks = source ? source.querySelectorAll('h1,h2,h3,p,li,blockquote') : [];
+            var htmlParts = [];
+            var seen = {};
+            for (var i = 0; i < blocks.length; i++) {
+                var el = blocks[i];
+                var txt = (el.innerText || '').trim();
+                if (txt.length < 25 && el.tagName.toLowerCase() === 'p') continue;
+                if (!txt || seen[txt]) continue;
+                seen[txt] = true;
+                var tag = el.tagName.toLowerCase();
+                var safe = txt.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+                if (tag === 'h1' || tag === 'h2' || tag === 'h3') {
+                    htmlParts.push('<' + tag + ' style="margin:22px 0 10px;line-height:1.3;color:#f8fafc;">' + safe + '</' + tag + '>');
+                } else if (tag === 'blockquote') {
+                    htmlParts.push('<blockquote style="margin:16px 0;padding:8px 16px;border-left:3px solid #60a5fa;color:#cbd5e1;background:#1e293b;border-radius:6px;">' + safe + '</blockquote>');
+                } else {
+                    htmlParts.push('<p style="margin:0 0 16px;line-height:1.72;font-size:18px;color:#e2e8f0;">' + safe + '</p>');
+                }
+            }
+            if (htmlParts.length === 0) {
+                var raw = ((document.body && document.body.innerText) || '').trim().slice(0, 6000);
+                htmlParts.push('<p style="line-height:1.72;font-size:18px;color:#e2e8f0;white-space:pre-line;">' + raw.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;') + '</p>');
+            }
+            var overlay = document.createElement('div');
+            overlay.id = id;
+            overlay.style.cssText = 'position:fixed;inset:0;z-index:2147483647;background:#0f172a;color:#e2e8f0;overflow-y:auto;padding:20px 20px 80px;font-family:Georgia,serif;';
+            var safeTitle = title.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+            overlay.innerHTML = '<div style="max-width:720px;margin:0 auto;">' +
+                '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:20px;font-family:system-ui,sans-serif;">' +
+                '<span style="font-size:12px;letter-spacing:0.08em;text-transform:uppercase;color:#93c5fd;font-weight:600;">Reader Mode</span>' +
+                '<button id="velto-reader-close" style="background:#1e293b;color:#f8fafc;border:1px solid #334155;border-radius:20px;padding:8px 16px;font-size:14px;cursor:pointer;">Exit Reader</button>' +
+                '</div>' +
+                '<h1 style="font-size:28px;line-height:1.25;margin:0 0 24px;color:#ffffff;">' + safeTitle + '</h1>' +
+                htmlParts.join('') +
+                '</div>';
+            document.documentElement.appendChild(overlay);
+            document.getElementById('velto-reader-close').addEventListener('click', function() { overlay.remove(); });
+        })();
+    """
+
+    private const val REMOVE_READER_MODE_OVERLAY_JS = """
+        (function() { var el = document.getElementById('velto-reader-overlay'); if (el) el.remove(); })();
+    """
+
+    private const val MEDIA_SNIFFER_JS = """
+        (function() {
+            var seen = {};
+            var results = [];
+            var mediaExt = /\.(mp4|m3u8|webm|mov|mkv|avi|mp3|m4a|wav|ogg|flac|aac|opus)(\?|#|$)/i;
+            function classify(url, hintType) {
+                var u = (url || '').toLowerCase();
+                if (u.indexOf('.m3u8') !== -1) return { mediaType: 'Stream', mimeType: 'application/x-mpegURL' };
+                if (u.indexOf('.mp3') !== -1) return { mediaType: 'Audio', mimeType: 'audio/mpeg' };
+                if (u.indexOf('.m4a') !== -1 || u.indexOf('.aac') !== -1) return { mediaType: 'Audio', mimeType: 'audio/mp4' };
+                if (u.indexOf('.wav') !== -1) return { mediaType: 'Audio', mimeType: 'audio/wav' };
+                if (u.indexOf('.ogg') !== -1 || u.indexOf('.opus') !== -1) return { mediaType: 'Audio', mimeType: 'audio/ogg' };
+                if (u.indexOf('.flac') !== -1) return { mediaType: 'Audio', mimeType: 'audio/flac' };
+                if (u.indexOf('.webm') !== -1) return { mediaType: hintType === 'audio' ? 'Audio' : 'Video', mimeType: hintType === 'audio' ? 'audio/webm' : 'video/webm' };
+                if (u.indexOf('.mov') !== -1) return { mediaType: 'Video', mimeType: 'video/quicktime' };
+                if (u.indexOf('.mp4') !== -1 || hintType === 'video') return { mediaType: 'Video', mimeType: 'video/mp4' };
+                if (hintType === 'audio') return { mediaType: 'Audio', mimeType: 'audio/mpeg' };
+                return { mediaType: 'Video', mimeType: 'video/mp4' };
+            }
+            function addItem(rawUrl, sourceLabel, hintType) {
+                if (!rawUrl || rawUrl.indexOf('blob:') === 0 || rawUrl.indexOf('data:') === 0) return;
+                var abs = rawUrl;
+                try { abs = new URL(rawUrl, location.href).href; } catch (e) { return; }
+                if (abs.indexOf('http://') !== 0 && abs.indexOf('https://') !== 0) return;
+                if (seen[abs]) return;
+                seen[abs] = true;
+                var c = classify(abs, hintType);
+                var name = 'media_file';
+                try {
+                    var seg = new URL(abs).pathname.split('/').pop();
+                    if (seg) name = decodeURIComponent(seg);
+                } catch (e) {}
+                if (name.indexOf('.') === -1) {
+                    name += c.mediaType === 'Audio' ? '.mp3' : (c.mediaType === 'Stream' ? '.m3u8' : '.mp4');
+                }
+                results.push({ url: abs, fileName: name.slice(0, 96), mediaType: c.mediaType, mimeType: c.mimeType, sourceLabel: sourceLabel });
+            }
+            var videos = document.querySelectorAll('video');
+            for (var i = 0; i < videos.length; i++) {
+                var v = videos[i];
+                if (v.currentSrc) addItem(v.currentSrc, 'Video Player', 'video');
+                if (v.src) addItem(v.src, 'Video Tag', 'video');
+                var vs = v.querySelectorAll('source');
+                for (var j = 0; j < vs.length; j++) addItem(vs[j].src, 'Video Source', 'video');
+            }
+            var audios = document.querySelectorAll('audio');
+            for (var k = 0; k < audios.length; k++) {
+                var a = audios[k];
+                if (a.currentSrc) addItem(a.currentSrc, 'Audio Player', 'audio');
+                if (a.src) addItem(a.src, 'Audio Tag', 'audio');
+                var as = a.querySelectorAll('source');
+                for (var m = 0; m < as.length; m++) addItem(as[m].src, 'Audio Source', 'audio');
+            }
+            var links = document.querySelectorAll('a[href]');
+            for (var n = 0; n < links.length; n++) {
+                var href = links[n].getAttribute('href') || '';
+                if (mediaExt.test(href)) addItem(href, 'Page Link', '');
+            }
+            if (window.performance && performance.getEntriesByType) {
+                var entries = performance.getEntriesByType('resource') || [];
+                for (var r = 0; r < entries.length; r++) {
+                    var e = entries[r];
+                    if (e && e.name && (e.initiatorType === 'video' || e.initiatorType === 'audio' || mediaExt.test(e.name))) {
+                        addItem(e.name, 'Network Stream', e.initiatorType === 'audio' ? 'audio' : 'video');
+                    }
+                }
+            }
+            return JSON.stringify(results.slice(0, 40));
+        })();
     """
 
     private const val AMOLED_WEB_JS = """
@@ -702,8 +849,11 @@ object WebViewPool {
             isVerticalScrollBarEnabled = true
             isHorizontalScrollBarEnabled = false
 
+            val initialFlags = extensionFlagsProvider()
             settings.apply {
-                javaScriptEnabled = true
+                javaScriptEnabled = initialFlags.javaScriptEnabled
+                javaScriptCanOpenWindowsAutomatically = !initialFlags.blockPopupsEnabled
+                setSupportMultipleWindows(initialFlags.blockPopupsEnabled)
                 domStorageEnabled = !isIncognito
                 databaseEnabled = !isIncognito
                 loadsImagesAutomatically = true
@@ -721,8 +871,11 @@ object WebViewPool {
                     offscreenPreRaster = true
                 }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    safeBrowsingEnabled = true
+                    safeBrowsingEnabled = initialFlags.safeBrowsingEnabled
                 }
+            }
+            runCatching {
+                CookieManager.getInstance().setAcceptThirdPartyCookies(this, !initialFlags.blockThirdPartyCookies)
             }
 
             if (cachedDefaultUa == null) {
@@ -782,7 +935,7 @@ object WebViewPool {
                         (scheme == "http" || scheme == "https") &&
                         !request.requestHeaders.containsKey("Range")
                     ) {
-                        fetchViaVpnProxy(uri.toString(), request, activeProxy, isIncognito)?.let {
+                        fetchViaVpnProxy(uri.toString(), request, activeProxy, isIncognito, flags.doNotTrackEnabled)?.let {
                             return it
                         }
                     }
@@ -805,6 +958,25 @@ object WebViewPool {
             webChromeClient = object : WebChromeClient() {
                 override fun onProgressChanged(view: WebView?, newProgress: Int) {
                     onMetadataUpdate(view?.title, newProgress < 100, view?.url, newProgress)
+                }
+
+                override fun onCreateWindow(
+                    view: WebView?,
+                    isDialog: Boolean,
+                    isUserGesture: Boolean,
+                    resultMsg: android.os.Message?
+                ): Boolean {
+                    val flags = extensionFlagsProvider()
+                    if (flags.blockPopupsEnabled && !isUserGesture) {
+                        return false
+                    }
+                    // Allow user-initiated window links inside the same tab
+                    val hitTest = view?.hitTestResult
+                    val targetUrl = hitTest?.extra
+                    if (!targetUrl.isNullOrBlank() && (targetUrl.startsWith("http://") || targetUrl.startsWith("https://"))) {
+                        loadUrlWithDnt(view, targetUrl, flags.doNotTrackEnabled)
+                    }
+                    return false
                 }
             }
 
@@ -840,6 +1012,9 @@ object WebViewPool {
         if (flags.darkReaderEnabled) {
             webView.evaluateJavascript(DARK_READER_JS, null)
         }
+        if (flags.forceDarkWebPages) {
+            webView.evaluateJavascript(FORCE_DARK_CSS_JS, null)
+        }
         if (flags.amoledWebEnabled) {
             webView.evaluateJavascript(AMOLED_WEB_JS, null)
         }
@@ -848,6 +1023,9 @@ object WebViewPool {
         }
         if (flags.readerFocusEnabled) {
             webView.evaluateJavascript(READER_FOCUS_JS, null)
+        }
+        if (flags.readerModeActive) {
+            webView.evaluateJavascript(READER_MODE_OVERLAY_JS, null)
         }
         if (flags.videoBoostEnabled) {
             webView.evaluateJavascript(VIDEO_BOOST_JS, null)
@@ -921,8 +1099,28 @@ object WebViewPool {
         }
 
         if (prevConfig != null && prevConfig.extensions != extensions) {
+            if (prevConfig.extensions.javaScriptEnabled != extensions.javaScriptEnabled) {
+                webView.settings.javaScriptEnabled = extensions.javaScriptEnabled
+            }
+            if (prevConfig.extensions.blockPopupsEnabled != extensions.blockPopupsEnabled) {
+                webView.settings.javaScriptCanOpenWindowsAutomatically = !extensions.blockPopupsEnabled
+                webView.settings.setSupportMultipleWindows(extensions.blockPopupsEnabled)
+            }
+            if (prevConfig.extensions.safeBrowsingEnabled != extensions.safeBrowsingEnabled &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+            ) {
+                webView.settings.safeBrowsingEnabled = extensions.safeBrowsingEnabled
+            }
+            if (prevConfig.extensions.blockThirdPartyCookies != extensions.blockThirdPartyCookies) {
+                runCatching {
+                    CookieManager.getInstance().setAcceptThirdPartyCookies(webView, !extensions.blockThirdPartyCookies)
+                }
+            }
             if (prevConfig.extensions.darkReaderEnabled != extensions.darkReaderEnabled) {
                 webView.evaluateJavascript(if (extensions.darkReaderEnabled) DARK_READER_JS else REMOVE_DARK_READER_JS, null)
+            }
+            if (prevConfig.extensions.forceDarkWebPages != extensions.forceDarkWebPages) {
+                webView.evaluateJavascript(if (extensions.forceDarkWebPages) FORCE_DARK_CSS_JS else REMOVE_FORCE_DARK_CSS_JS, null)
             }
             if (prevConfig.extensions.amoledWebEnabled != extensions.amoledWebEnabled) {
                 webView.evaluateJavascript(if (extensions.amoledWebEnabled) AMOLED_WEB_JS else REMOVE_AMOLED_WEB_JS, null)
@@ -932,6 +1130,9 @@ object WebViewPool {
             }
             if (prevConfig.extensions.readerFocusEnabled != extensions.readerFocusEnabled) {
                 webView.evaluateJavascript(if (extensions.readerFocusEnabled) READER_FOCUS_JS else REMOVE_READER_FOCUS_JS, null)
+            }
+            if (prevConfig.extensions.readerModeActive != extensions.readerModeActive) {
+                webView.evaluateJavascript(if (extensions.readerModeActive) READER_MODE_OVERLAY_JS else REMOVE_READER_MODE_OVERLAY_JS, null)
             }
             if (prevConfig.extensions.videoBoostEnabled != extensions.videoBoostEnabled) {
                 webView.evaluateJavascript(if (extensions.videoBoostEnabled) VIDEO_BOOST_JS else REMOVE_VIDEO_BOOST_JS, null)
@@ -1265,7 +1466,58 @@ object WebViewPool {
     }
 
     fun loadUrl(tabId: String, url: String) {
-        pool[tabId]?.loadUrl(url)
+        val wv = pool[tabId] ?: return
+        val dnt = synchronized(appliedConfigs) { appliedConfigs[wv]?.extensions?.doNotTrackEnabled } ?: true
+        loadUrlWithDnt(wv, url, dnt)
+    }
+
+    private fun loadUrlWithDnt(webView: WebView, url: String, doNotTrackEnabled: Boolean) {
+        if (doNotTrackEnabled) {
+            webView.loadUrl(url, mapOf("DNT" to "1"))
+        } else {
+            webView.loadUrl(url)
+        }
+    }
+
+    fun toggleReaderMode(tabId: String, enabled: Boolean) {
+        val wv = pool[tabId] ?: return
+        wv.evaluateJavascript(if (enabled) READER_MODE_OVERLAY_JS else REMOVE_READER_MODE_OVERLAY_JS, null)
+    }
+
+    fun detectMediaItems(tabId: String, onResult: (List<DetectedMediaItem>) -> Unit) {
+        val wv = pool[tabId]
+        if (wv == null) {
+            onResult(emptyList())
+            return
+        }
+        wv.evaluateJavascript(MEDIA_SNIFFER_JS) { raw ->
+            val parsed = parseDetectedMediaJson(raw)
+            onResult(parsed)
+        }
+    }
+
+    private fun parseDetectedMediaJson(raw: String?): List<DetectedMediaItem> {
+        if (raw.isNullOrBlank() || raw == "null") return emptyList()
+        return runCatching {
+            val unquoted = org.json.JSONTokener(raw).nextValue() as? String ?: return emptyList()
+            val arr = JSONArray(unquoted)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val url = o.optString("url").trim()
+                    if (url.isBlank()) continue
+                    add(
+                        DetectedMediaItem(
+                            url = url,
+                            fileName = o.optString("fileName", "media_file"),
+                            mediaType = o.optString("mediaType", "Video"),
+                            mimeType = o.optString("mimeType", "video/mp4"),
+                            sourceLabel = o.optString("sourceLabel", "Web Page")
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
     }
 
     fun destroyTab(tabId: String) {
@@ -1339,7 +1591,8 @@ object WebViewPool {
         targetUrl: String,
         request: WebResourceRequest,
         proxy: Proxy,
-        isIncognito: Boolean
+        isIncognito: Boolean,
+        doNotTrackEnabled: Boolean = true
     ): WebResourceResponse? {
         return try {
             val conn = (URL(targetUrl).openConnection(proxy) as HttpURLConnection).apply {
@@ -1354,6 +1607,9 @@ object WebViewPool {
                 ) {
                     conn.setRequestProperty(key, value)
                 }
+            }
+            if (doNotTrackEnabled && conn.getRequestProperty("DNT").isNullOrBlank()) {
+                conn.setRequestProperty("DNT", "1")
             }
             if (!isIncognito) {
                 runCatching { CookieManager.getInstance()?.getCookie(targetUrl) }

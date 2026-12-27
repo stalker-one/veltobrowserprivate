@@ -175,6 +175,7 @@ data class HistoryItem(
 )
 
 enum class DownloadStatus(val label: String) {
+    QUEUED("Queued"),
     DOWNLOADING("Downloading"),
     PAUSED("Paused"),
     COMPLETED("Completed"),
@@ -184,8 +185,31 @@ enum class DownloadStatus(val label: String) {
 enum class DownloadFilter(val label: String) {
     ALL("All"),
     ACTIVE("Active"),
-    COMPLETED("Completed")
+    COMPLETED("Completed"),
+    QUEUED("Queued"),
+    PAUSED("Paused")
 }
+
+enum class DownloadSortOrder(val label: String) {
+    NEWEST("Newest first"),
+    OLDEST("Oldest first"),
+    NAME_ASC("Name (A-Z)"),
+    NAME_DESC("Name (Z-A)"),
+    SIZE_DESC("Largest size"),
+    SIZE_ASC("Smallest size"),
+    PROGRESS_DESC("Highest progress")
+}
+
+@Immutable
+data class DownloadSettings(
+    val maxConcurrentDownloads: Int = 3,
+    val defaultConnections: Int = 8,
+    val speedLimitKbps: Int = 0, // 0 = Unlimited
+    val wifiOnly: Boolean = false,
+    val pauseOnLowBattery: Boolean = false,
+    val keepScreenAwake: Boolean = false,
+    val autoCategorize: Boolean = true
+)
 
 @Immutable
 data class DownloadItem(
@@ -198,11 +222,22 @@ data class DownloadItem(
     val status: DownloadStatus,
     val fileType: String,
     val speedLabel: String = "",
-    val localFilePath: String? = null
+    val localFilePath: String? = null,
+    val addedAtMs: Long = System.currentTimeMillis(),
+    val category: String = "Other"
 ) {
     val progress: Float
         get() = if (totalMb <= 0f) 0f else (downloadedMb / totalMb).coerceIn(0f, 1f)
 }
+
+@Immutable
+data class DetectedMediaItem(
+    val url: String,
+    val fileName: String,
+    val mediaType: String, // "Video" or "Audio" or "Stream"
+    val mimeType: String,
+    val sourceLabel: String = "Web Page"
+)
 
 @Immutable
 data class ExtensionItem(
@@ -274,9 +309,22 @@ enum class SearchEngine(val label: String, val searchUrlTemplate: String) {
     BING("Bing", "https://www.bing.com/search?q=%s")
 }
 
+enum class AppearanceMode(val label: String) {
+    SYSTEM("System"),
+    LIGHT("Light"),
+    DARK("Dark")
+}
+
+enum class StartupBehavior(val label: String) {
+    START_PAGE("Open Start Page"),
+    HOMEPAGE("Open Homepage"),
+    CONTINUE_LAST("Continue where you left off")
+}
+
 @Immutable
 data class BrowserSettings(
     val isDarkMode: Boolean = false,
+    val appearanceMode: AppearanceMode = AppearanceMode.LIGHT,
     val showBookmarksBar: Boolean = true,
     val zoomPercent: Int = 100,
     val isBottomAddressBar: Boolean = false,
@@ -288,7 +336,16 @@ data class BrowserSettings(
     val wallpaperIndex: Int = 0,
     val themeStyle: ThemeStyle = ThemeStyle.VELTO_OCEAN,
     val fontStyle: FontStyle = FontStyle.INTER_MODERN,
-    val cornerStyle: UiCornerStyle = UiCornerStyle.ROUNDED
+    val cornerStyle: UiCornerStyle = UiCornerStyle.ROUNDED,
+    val searchSuggestionsEnabled: Boolean = true,
+    val doNotTrackEnabled: Boolean = true,
+    val blockThirdPartyCookies: Boolean = true,
+    val safeBrowsingEnabled: Boolean = true,
+    val blockPopupsEnabled: Boolean = true,
+    val forceDarkWebPages: Boolean = false,
+    val javaScriptEnabled: Boolean = true,
+    val homepageUrl: String = "velto://start",
+    val startupBehavior: StartupBehavior = StartupBehavior.START_PAGE
 )
 
 @Immutable

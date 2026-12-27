@@ -88,9 +88,11 @@ import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.R
 import com.example.model.AppUpdateState
+import com.example.model.AppearanceMode
 import com.example.model.FontStyle
 import com.example.model.SearchEngine
 import com.example.model.SettingsSection
+import com.example.model.StartupBehavior
 import com.example.model.ThemeStyle
 import com.example.model.UiCornerStyle
 import com.example.ui.components.VeltoCompassLogo
@@ -130,7 +132,18 @@ fun SettingsScreen(
     onSignOut: () -> Unit,
     onOpenShieldDashboard: () -> Unit = {},
     onExportEncryptedBackup: (Uri, String, Boolean, Boolean, Boolean) -> Unit = { _, _, _, _, _ -> },
-    onImportEncryptedBackup: (Uri, String) -> Unit = { _, _ -> }
+    onImportEncryptedBackup: (Uri, String) -> Unit = { _, _ -> },
+    onSelectAppearanceMode: (AppearanceMode) -> Unit = {},
+    onToggleForceDarkWebPages: () -> Unit = {},
+    onToggleSearchSuggestions: () -> Unit = {},
+    onToggleDoNotTrack: () -> Unit = {},
+    onToggleBlockThirdPartyCookies: () -> Unit = {},
+    onToggleSafeBrowsing: () -> Unit = {},
+    onToggleBlockPopups: () -> Unit = {},
+    onToggleJavaScript: () -> Unit = {},
+    onSelectStartupBehavior: (StartupBehavior) -> Unit = {},
+    onSetHomepageUrl: (String) -> Unit = {},
+    onOpenDownloadSettings: () -> Unit = {}
 ) {
     val settings = uiState.settings
     val isCheckingUpdates by remember(uiState.appUpdateState) {
@@ -258,12 +271,40 @@ fun SettingsScreen(
                         title = "Themes, Fonts & Design Style",
                         modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth()
                     ) {
+                        Text(
+                            text = "Appearance",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            AppearanceMode.entries.forEach { mode ->
+                                FilterChip(
+                                    selected = settings.appearanceMode == mode,
+                                    onClick = { onSelectAppearanceMode(mode) },
+                                    label = { Text(mode.label) },
+                                    modifier = Modifier.testTag("settings_appearance_${mode.name.lowercase()}")
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(6.dp))
                         SettingsSwitchRow(
                             title = "Dark Mode",
                             subtitle = "Switch between light and nocturnal dark surfaces",
                             checked = settings.isDarkMode,
                             onCheckedChange = { onToggleDarkMode() },
                             testTag = "settings_dark_mode_switch"
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+                        SettingsSwitchRow(
+                            title = "Force Dark Web Pages",
+                            subtitle = "Apply automatic dark theme CSS to bright websites",
+                            checked = settings.forceDarkWebPages,
+                            onCheckedChange = { onToggleForceDarkWebPages() },
+                            testTag = "settings_force_dark_web_switch"
                         )
                         HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
 
@@ -444,6 +485,46 @@ fun SettingsScreen(
                             testTag = "settings_https_switch"
                         )
                         HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+                        SettingsSwitchRow(
+                            title = "Safe Browsing",
+                            subtitle = "Warn against known phishing and malware pages via WebView Safe Browsing",
+                            checked = settings.safeBrowsingEnabled,
+                            onCheckedChange = { onToggleSafeBrowsing() },
+                            testTag = "settings_safe_browsing_switch"
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+                        SettingsSwitchRow(
+                            title = "Do Not Track (DNT)",
+                            subtitle = "Send a Do Not Track header with browser page requests",
+                            checked = settings.doNotTrackEnabled,
+                            onCheckedChange = { onToggleDoNotTrack() },
+                            testTag = "settings_dnt_switch"
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+                        SettingsSwitchRow(
+                            title = "Block Third-Party Cookies",
+                            subtitle = "Stop cross-site trackers from storing cookies across websites",
+                            checked = settings.blockThirdPartyCookies,
+                            onCheckedChange = { onToggleBlockThirdPartyCookies() },
+                            testTag = "settings_third_party_cookies_switch"
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+                        SettingsSwitchRow(
+                            title = "Block Pop-ups & Redirects",
+                            subtitle = "Prevent sites from opening unsolicited popup windows",
+                            checked = settings.blockPopupsEnabled,
+                            onCheckedChange = { onToggleBlockPopups() },
+                            testTag = "settings_block_popups_switch"
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+                        SettingsSwitchRow(
+                            title = "JavaScript",
+                            subtitle = "Allow websites to run interactive scripts (recommended)",
+                            checked = settings.javaScriptEnabled,
+                            onCheckedChange = { onToggleJavaScript() },
+                            testTag = "settings_javascript_switch"
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
                         Spacer(Modifier.height(10.dp))
                         Surface(
                             shape = MaterialTheme.shapes.small,
@@ -577,6 +658,54 @@ fun SettingsScreen(
                                 Text(engine.label, style = MaterialTheme.typography.bodyLarge)
                             }
                         }
+                        Spacer(Modifier.height(6.dp))
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+                        SettingsSwitchRow(
+                            title = "Live Search Suggestions",
+                            subtitle = "Show autocomplete queries from your selected search engine while typing",
+                            checked = settings.searchSuggestionsEnabled,
+                            onCheckedChange = { onToggleSearchSuggestions() },
+                            testTag = "settings_search_suggestions_switch"
+                        )
+                    }
+                }
+
+                item(key = "settings_startup_homepage") {
+                    var homeDraft by rememberSaveable(settings.homepageUrl) { mutableStateOf(settings.homepageUrl) }
+                    SettingsGroupCard(
+                        title = "On Startup & Homepage",
+                        modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth()
+                    ) {
+                        StartupBehavior.entries.forEach { behavior ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(MaterialTheme.shapes.small)
+                                    .clickable { onSelectStartupBehavior(behavior) }
+                                    .padding(vertical = 4.dp)
+                            ) {
+                                RadioButton(
+                                    selected = settings.startupBehavior == behavior,
+                                    onClick = { onSelectStartupBehavior(behavior) }
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(behavior.label, style = MaterialTheme.typography.bodyMedium)
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = homeDraft,
+                            onValueChange = { homeDraft = it },
+                            label = { Text("Homepage URL") },
+                            singleLine = true,
+                            trailingIcon = {
+                                TextButton(onClick = { onSetHomepageUrl(homeDraft.trim().ifBlank { "velto://start" }) }) {
+                                    Text("Save")
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        )
                     }
                 }
             }
@@ -588,19 +717,28 @@ fun SettingsScreen(
                         modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth()
                     ) {
                         Text(
-                            text = "Files are saved directly to your device Downloads folder via Android DownloadManager.",
+                            text = "Multi-stream resumable downloads are saved to your device Downloads folder.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Spacer(Modifier.height(12.dp))
-                        OutlinedButton(
-                            onClick = onOpenDeviceDownloads,
-                            shape = MaterialTheme.shapes.small,
-                            modifier = Modifier.testTag("settings_open_system_downloads")
-                        ) {
-                            Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text("Open Device Downloads")
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = onOpenDownloadSettings,
+                                shape = MaterialTheme.shapes.small,
+                                modifier = Modifier.testTag("settings_open_download_engine")
+                            ) {
+                                Text("Engine Settings")
+                            }
+                            OutlinedButton(
+                                onClick = onOpenDeviceDownloads,
+                                shape = MaterialTheme.shapes.small,
+                                modifier = Modifier.testTag("settings_open_system_downloads")
+                            ) {
+                                Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Downloads Folder")
+                            }
                         }
                     }
                 }

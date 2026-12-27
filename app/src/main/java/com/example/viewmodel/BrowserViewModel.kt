@@ -1808,9 +1808,6 @@ class BrowserViewModel(
             it.copy(isSearchingOnlineExtensions = true, onlineExtensionError = null)
         }
         onlineSearchJob = viewModelScope.launch {
-            withContext(Dispatchers.IO) {
-                ensureFirebaseAndAppCheckInitialized(getApplication(), null)
-            }
             repository.suggestOnlineExtensions(query).fold(
                 onSuccess = { suggestions ->
                     _uiState.update {
@@ -2809,7 +2806,7 @@ class BrowserViewModel(
         }
     }
 
-    fun activeAppCheckModeLabel(): String = getAppCheckModeLabel()
+    fun activeAppCheckModeLabel(): String = "Velto Free AI"
 
     fun retryLastAiQuery() {
         val label = lastAiLabel
@@ -2920,13 +2917,10 @@ class BrowserViewModel(
         }
 
         aiJob = viewModelScope.launch {
-            withContext(Dispatchers.IO) {
-                ensureFirebaseAndAppCheckInitialized(getApplication(), null)
-            }
             val accumulated = StringBuilder()
             try {
                 withTimeout(60_000L) {
-                    activeRepo.streamAiResponse(prompt).collect { chunk ->
+                    activeRepo.streamAiResponse(prompt = prompt, fallbackWebQuery = lastAiQuery).collect { chunk ->
                         if (chunk.isNotEmpty()) {
                             accumulated.append(chunk)
                             _uiState.update {

@@ -985,7 +985,7 @@ private fun TapToSearchOverlay(
                         color = MaterialTheme.colorScheme.primary
                     )
                     Text(
-                        text = "Instant Gemini-powered answer without tracking",
+                        text = "Instant free AI answer without tracking or tokens",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

@@ -70,6 +70,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -91,16 +92,21 @@ import com.example.model.NetworkSpeedTestState
 import com.example.model.SpeedTestHistoryEntry
 import com.example.model.SpeedTestPhase
 import com.example.network.NetworkSpeedTestEngine
+import com.example.ui.theme.AmethystLight
 import com.example.ui.theme.DangerRose
 import com.example.ui.theme.ShieldEmerald
+import com.example.ui.theme.VeltoCyanBright
 import com.example.ui.theme.VeltoIndigo
 import com.example.ui.theme.WarningAmber
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 private const val FILTER_ALL_DAYS = "ALL"
 
@@ -600,11 +606,6 @@ private fun NetLabControllerCard(
     onStart: () -> Unit,
     onStop: () -> Unit
 ) {
-    val animatedProgress by animateFloatAsState(
-        targetValue = state.progress.coerceIn(0f, 1f),
-        animationSpec = spring(stiffness = 180f),
-        label = "netlab_progress"
-    )
     val activeStep = when (state.phase) {
         SpeedTestPhase.IDLE -> 0
         SpeedTestPhase.PING -> 1
@@ -614,106 +615,349 @@ private fun NetLabControllerCard(
         SpeedTestPhase.ERROR -> 0
     }
 
-    val barColor by animateColorAsState(
+    val dialTargetFraction = when (state.phase) {
+        SpeedTestPhase.IDLE -> 0f
+        SpeedTestPhase.PING -> ((state.pingMs ?: 0).coerceIn(0, 200) / 200f).coerceIn(0.08f, 0.9f)
+        SpeedTestPhase.DOWNLOAD -> mapMbpsToGaugeFraction(state.liveSpeedMbps)
+        SpeedTestPhase.UPLOAD -> mapMbpsToGaugeFraction(state.liveSpeedMbps)
+        SpeedTestPhase.COMPLETED -> mapMbpsToGaugeFraction(state.downloadMbps ?: 0.0)
+        SpeedTestPhase.ERROR -> 0f
+    }
+    val animatedDialFraction by animateFloatAsState(
+        targetValue = dialTargetFraction.coerceIn(0f, 1f),
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 90f),
+        label = "speedtest_gauge_sweep"
+    )
+
+    val gaugeStartColor by animateColorAsState(
         targetValue = when (state.phase) {
             SpeedTestPhase.PING -> WarningAmber
-            SpeedTestPhase.DOWNLOAD -> MaterialTheme.colorScheme.primary
+            SpeedTestPhase.DOWNLOAD -> VeltoCyanBright
             SpeedTestPhase.UPLOAD -> VeltoIndigo
             SpeedTestPhase.COMPLETED -> ShieldEmerald
             SpeedTestPhase.ERROR -> DangerRose
             SpeedTestPhase.IDLE -> MaterialTheme.colorScheme.primary
         },
-        label = "netlab_bar_color"
+        label = "gauge_start_color"
+    )
+    val gaugeEndColor by animateColorAsState(
+        targetValue = when (state.phase) {
+            SpeedTestPhase.PING -> Color(0xFFFF8F00)
+            SpeedTestPhase.DOWNLOAD -> MaterialTheme.colorScheme.primary
+            SpeedTestPhase.UPLOAD -> AmethystLight
+            SpeedTestPhase.COMPLETED -> VeltoCyanBright
+            SpeedTestPhase.ERROR -> DangerRose
+            SpeedTestPhase.IDLE -> VeltoIndigo
+        },
+        label = "gauge_end_color"
     )
 
+    val centerValueText = when (state.phase) {
+        SpeedTestPhase.IDLE -> "0.0"
+        SpeedTestPhase.PING -> state.pingMs?.toString() ?: "…"
+        SpeedTestPhase.DOWNLOAD -> formatMbps(state.liveSpeedMbps)
+        SpeedTestPhase.UPLOAD -> formatMbps(state.liveSpeedMbps)
+        SpeedTestPhase.COMPLETED -> formatMbps(state.downloadMbps ?: 0.0)
+        SpeedTestPhase.ERROR -> "—"
+    }
+    val centerUnitText = when (state.phase) {
+        SpeedTestPhase.PING -> "ms"
+        SpeedTestPhase.ERROR -> ""
+        else -> "Mbps"
+    }
+
+    val trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
+    val tickInactiveColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.85f)
+    val needleHubColor = MaterialTheme.colorScheme.surface
+
     Surface(
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(24.dp),
         color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 1.dp,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
         modifier = Modifier
             .fillMaxWidth()
             .widthIn(max = 840.dp)
+            .testTag("speedtest_gauge_card")
     ) {
         Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp),
-            modifier = Modifier.padding(16.dp)
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 18.dp)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxWidth()
+            // Classic Speedtest-style Radial Gauge Indicator
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(264.dp)
+                    .testTag("speedtest_gauge_dial")
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = state.phase.label,
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onSurface
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val strokePx = 18.dp.toPx()
+                    val pad = strokePx + 14.dp.toPx()
+                    val arcSize = Size(size.width - pad * 2f, size.height - pad * 2f)
+                    val topLeft = Offset(pad, pad)
+                    val center = Offset(size.width / 2f, size.height / 2f)
+                    val radius = arcSize.width / 2f
+                    val startAngle = 140f
+                    val totalSweep = 260f
+
+                    // Soft outer glow halo
+                    drawArc(
+                        color = gaugeStartColor.copy(alpha = if (state.isRunning) 0.14f else 0.06f),
+                        startAngle = startAngle,
+                        sweepAngle = totalSweep,
+                        useCenter = false,
+                        topLeft = Offset(pad - 6.dp.toPx(), pad - 6.dp.toPx()),
+                        size = Size(arcSize.width + 12.dp.toPx(), arcSize.height + 12.dp.toPx()),
+                        style = Stroke(width = 6.dp.toPx(), cap = StrokeCap.Round)
                     )
-                    Text(
-                        text = when {
-                            state.isRunning -> "Active · ${String.format(Locale.US, "%.1f", state.bytesTransferredMb)} MB transferred"
-                            state.phase == SpeedTestPhase.COMPLETED && isCloudSynced ->
-                                "Result archived locally & synced to cloud"
-                            state.phase == SpeedTestPhase.COMPLETED ->
-                                "Result saved locally · sign in to sync daily to cloud"
-                            else -> "Multi-stream HTTPS benchmark via ${state.serverLabel}"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+
+                    // Background track arc
+                    drawArc(
+                        color = trackColor,
+                        startAngle = startAngle,
+                        sweepAngle = totalSweep,
+                        useCenter = false,
+                        topLeft = topLeft,
+                        size = arcSize,
+                        style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                    )
+
+                    // Active gradient sweep arc
+                    val activeSweep = totalSweep * animatedDialFraction
+                    if (activeSweep > 1f) {
+                        drawArc(
+                            brush = Brush.sweepGradient(
+                                0.0f to gaugeStartColor,
+                                0.5f to gaugeEndColor,
+                                1.0f to gaugeStartColor,
+                                center = center
+                            ),
+                            startAngle = startAngle,
+                            sweepAngle = activeSweep,
+                            useCenter = false,
+                            topLeft = topLeft,
+                            size = arcSize,
+                            style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                        )
+                    }
+
+                    // Precision radial tick marks around inner ring
+                    val totalTicks = 40
+                    val tickOuterR = radius - strokePx * 0.78f
+                    for (i in 0..totalTicks) {
+                        val frac = i.toFloat() / totalTicks.toFloat()
+                        val angleDeg = startAngle + totalSweep * frac
+                        val angleRad = angleDeg * (PI / 180.0)
+                        val isMajor = i % 5 == 0
+                        val tickLen = if (isMajor) 10.dp.toPx() else 5.dp.toPx()
+                        val tickInnerR = tickOuterR - tickLen
+
+                        val pStart = Offset(
+                            x = center.x + (cos(angleRad) * tickInnerR).toFloat(),
+                            y = center.y + (sin(angleRad) * tickInnerR).toFloat()
+                        )
+                        val pEnd = Offset(
+                            x = center.x + (cos(angleRad) * tickOuterR).toFloat(),
+                            y = center.y + (sin(angleRad) * tickOuterR).toFloat()
+                        )
+                        drawLine(
+                            color = if (frac <= animatedDialFraction && animatedDialFraction > 0.01f) {
+                                gaugeStartColor
+                            } else {
+                                tickInactiveColor
+                            },
+                            start = pStart,
+                            end = pEnd,
+                            strokeWidth = if (isMajor) 2.5.dp.toPx() else 1.4.dp.toPx(),
+                            cap = StrokeCap.Round
+                        )
+                    }
+
+                    // Speedtest indicator needle + glowing tip orb
+                    val needleAngleRad = (startAngle + activeSweep) * (PI / 180.0)
+                    val tipR = radius
+                    val tipOffset = Offset(
+                        x = center.x + (cos(needleAngleRad) * tipR).toFloat(),
+                        y = center.y + (sin(needleAngleRad) * tipR).toFloat()
+                    )
+                    val needleStartR = 46.dp.toPx()
+                    val needleEndR = radius - strokePx * 1.15f
+                    if (needleEndR > needleStartR) {
+                        val nStart = Offset(
+                            x = center.x + (cos(needleAngleRad) * needleStartR).toFloat(),
+                            y = center.y + (sin(needleAngleRad) * needleStartR).toFloat()
+                        )
+                        val nEnd = Offset(
+                            x = center.x + (cos(needleAngleRad) * needleEndR).toFloat(),
+                            y = center.y + (sin(needleAngleRad) * needleEndR).toFloat()
+                        )
+                        drawLine(
+                            color = gaugeEndColor.copy(alpha = 0.85f),
+                            start = nStart,
+                            end = nEnd,
+                            strokeWidth = 3.5.dp.toPx(),
+                            cap = StrokeCap.Round
+                        )
+                    }
+
+                    // Glowing orb on the active arc tip
+                    drawCircle(
+                        color = gaugeStartColor.copy(alpha = 0.30f),
+                        radius = 12.dp.toPx(),
+                        center = tipOffset
+                    )
+                    drawCircle(
+                        color = needleHubColor,
+                        radius = 6.5.dp.toPx(),
+                        center = tipOffset
+                    )
+                    drawCircle(
+                        color = gaugeStartColor,
+                        radius = 4.dp.toPx(),
+                        center = tipOffset
                     )
                 }
 
-                if (state.isRunning) {
+                // Scale labels along bottom arc gap
+                Row(
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .padding(horizontal = 38.dp, vertical = 22.dp)
+                ) {
+                    Text(
+                        text = if (state.phase == SpeedTestPhase.PING) "0 ms" else "0",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = if (state.phase == SpeedTestPhase.PING) "200 ms" else "1G",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                // Centered live numeric readout
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
                     Surface(
                         shape = RoundedCornerShape(999.dp),
-                        color = barColor.copy(alpha = 0.14f)
+                        color = gaugeStartColor.copy(alpha = 0.14f)
                     ) {
                         Text(
-                            text = if (state.phase == SpeedTestPhase.PING) {
-                                "${state.pingMs ?: "…"} ms"
-                            } else {
-                                "${formatMbps(state.liveSpeedMbps)} Mbps"
+                            text = when (state.phase) {
+                                SpeedTestPhase.IDLE -> "READY"
+                                SpeedTestPhase.PING -> "PING"
+                                SpeedTestPhase.DOWNLOAD -> "DOWNLOAD"
+                                SpeedTestPhase.UPLOAD -> "UPLOAD"
+                                SpeedTestPhase.COMPLETED -> "COMPLETE"
+                                SpeedTestPhase.ERROR -> "ERROR"
                             },
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontWeight = FontWeight.Bold,
-                                fontFeatureSettings = "tnum"
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = 1.sp
                             ),
-                            color = barColor,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            color = gaugeStartColor,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                        )
+                    }
+
+                    Text(
+                        text = centerValueText,
+                        style = TextStyle(
+                            fontSize = 44.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontFeatureSettings = "tnum"
+                        ),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1
+                    )
+
+                    if (centerUnitText.isNotEmpty()) {
+                        Text(
+                            text = centerUnitText,
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = gaugeStartColor
+                        )
+                    }
+
+                    Text(
+                        text = when {
+                            state.isRunning -> "${String.format(Locale.US, "%.1f", state.bytesTransferredMb)} MB"
+                            state.phase == SpeedTestPhase.COMPLETED && isCloudSynced -> "Saved to cloud"
+                            state.phase == SpeedTestPhase.COMPLETED -> "Saved locally"
+                            else -> "Tap GO below"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            // Signature Speedtest Circular GO / STOP Button
+            Surface(
+                onClick = if (state.isRunning) onStop else onStart,
+                shape = CircleShape,
+                color = if (state.isRunning) DangerRose else MaterialTheme.colorScheme.primary,
+                border = BorderStroke(
+                    width = 3.dp,
+                    color = if (state.isRunning) DangerRose.copy(alpha = 0.35f)
+                    else VeltoCyanBright.copy(alpha = 0.55f)
+                ),
+                shadowElevation = 4.dp,
+                modifier = Modifier
+                    .size(82.dp)
+                    .testTag(if (state.isRunning) "speed_test_stop_button" else "speed_test_start_button")
+            ) {
+                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                    if (state.isRunning) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(
+                                imageVector = Icons.Filled.Stop,
+                                contentDescription = "Stop speed test",
+                                tint = Color.White,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Text(
+                                text = "STOP",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = FontWeight.ExtraBold,
+                                    letterSpacing = 0.8.sp
+                                ),
+                                color = Color.White
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = if (state.phase == SpeedTestPhase.COMPLETED) "AGAIN" else "GO",
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = 1.2.sp
+                            ),
+                            color = MaterialTheme.colorScheme.onPrimary
                         )
                     }
                 }
             }
 
-            // Clean 4-step progress stepper
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(8.dp)
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(MaterialTheme.colorScheme.surfaceContainerHighest)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(if (state.phase == SpeedTestPhase.COMPLETED) 1f else animatedProgress)
-                            .height(8.dp)
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(barColor)
-                    )
-                }
-
-                Row(
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    StepLabel("1. Latency", activeStep == 1, activeStep > 1, WarningAmber)
-                    StepLabel("2. Download", activeStep == 2, activeStep > 2, MaterialTheme.colorScheme.primary)
-                    StepLabel("3. Upload", activeStep == 3, activeStep > 3, VeltoIndigo)
-                    StepLabel("4. Saved", false, activeStep >= 4, ShieldEmerald)
-                }
+            // Compact 4-step status indicator row
+            Row(
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp)
+            ) {
+                StepLabel("1. Ping", activeStep == 1, activeStep > 1, WarningAmber)
+                StepLabel("2. Download", activeStep == 2, activeStep > 2, MaterialTheme.colorScheme.primary)
+                StepLabel("3. Upload", activeStep == 3, activeStep > 3, VeltoIndigo)
+                StepLabel("4. Saved", false, activeStep >= 4, ShieldEmerald)
             }
 
             if (state.errorMessage != null) {
@@ -742,50 +986,24 @@ private fun NetLabControllerCard(
                     }
                 }
             }
-
-            if (state.isRunning) {
-                Button(
-                    onClick = onStop,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = DangerRose,
-                        contentColor = Color.White
-                    ),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(50.dp)
-                        .testTag("speed_test_stop_button")
-                ) {
-                    Icon(Icons.Filled.Stop, contentDescription = null, modifier = Modifier.size(20.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "Stop Diagnostic Test",
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
-                    )
-                }
-            } else {
-                Button(
-                    onClick = onStart,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary
-                    ),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(50.dp)
-                        .testTag("speed_test_start_button")
-                ) {
-                    Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(22.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = if (state.phase == SpeedTestPhase.COMPLETED) "Run New Speed Test" else "Start Speed Test",
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
-                    )
-                }
-            }
         }
     }
+}
+
+private fun mapMbpsToGaugeFraction(mbps: Double): Float {
+    if (mbps <= 0.0) return 0f
+    val knots = doubleArrayOf(0.0, 5.0, 10.0, 25.0, 50.0, 100.0, 250.0, 500.0, 1000.0)
+    val fracs = floatArrayOf(0f, 0.14f, 0.28f, 0.42f, 0.56f, 0.70f, 0.82f, 0.91f, 1f)
+    if (mbps >= knots.last()) return 1f
+    for (i in 0 until knots.size - 1) {
+        val lo = knots[i]
+        val hi = knots[i + 1]
+        if (mbps in lo..hi) {
+            val t = ((mbps - lo) / (hi - lo)).toFloat()
+            return fracs[i] + t * (fracs[i + 1] - fracs[i])
+        }
+    }
+    return 1f
 }
 
 @Composable

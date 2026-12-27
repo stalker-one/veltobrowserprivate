@@ -4,8 +4,6 @@ import android.content.Context
 import android.util.Log
 import com.example.firebase.OperationType
 import com.example.firebase.handleFirestoreError
-import com.example.firebase.isAppCheckErrorMessage
-import com.example.firebase.switchAppCheckProviderAndRefresh
 import com.example.model.BookmarkItem
 import com.example.model.BrowserSettings
 import com.example.model.DownloadItem
@@ -26,16 +24,7 @@ import com.example.model.ThemeStyle
 import com.example.model.UiCornerStyle
 import com.example.model.extractHistoryDomain
 import com.example.model.resolveHistoryGroup
-import com.google.firebase.Firebase
-import com.google.firebase.ai.GenerativeModel
-import com.google.firebase.ai.ai
-import com.google.firebase.ai.type.QuotaExceededException
-import com.google.firebase.ai.type.RequestTimeoutException
-import com.google.firebase.ai.type.Schema
-import com.google.firebase.ai.type.ServerException
-import com.google.firebase.ai.type.ThinkingLevel
-import com.google.firebase.ai.type.generationConfig
-import com.google.firebase.ai.type.thinkingConfig
+import com.example.network.FreeAiClient
 import com.google.firebase.firestore.DocumentSnapshot.ServerTimestampBehavior
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
@@ -44,28 +33,15 @@ import com.google.firebase.firestore.snapshots
 import java.util.Locale
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.TimeoutCancellationException
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emptyFlow
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
-import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONObject
 
 private const val TAG = "BrowserRepository"
-private const val PRIMARY_AI_TIMEOUT_MS = 25_000L
-private const val FALLBACK_AI_TIMEOUT_MS = 35_000L
-private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
-private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
-private val TRANSIENT_PHRASES = listOf(
-    "unavailable", "overloaded", "high demand", "resource exhausted",
-    "resource_exhausted", "quota", "rate limit", "too many requests", "deadline exceeded"
-)
 
 data class UserProfileState(
     val settings: BrowserSettings = BrowserSettings(),
@@ -94,176 +70,19 @@ class BrowserRepository(
     private val shieldStatsDocRef get() = userDocRef?.collection("shieldStats")?.document("summary")
     private val passwordsCol get() = userDocRef?.collection("passwords")
 
-    private fun createAiModel(modelName: String, level: ThinkingLevel): GenerativeModel =
-        Firebase.ai.generativeModel(
-            modelName = modelName,
-            generationConfig = generationConfig {
-                thinkingConfig = thinkingConfig {
-                    thinkingLevel = level
-                }
-            }
-        )
-
-    private val primaryAiModel by lazy {
-        createAiModel("gemini-4-hydrogen", ThinkingLevel.LOW)
-    }
-
-    private val fallbackAiModel by lazy {
-        createAiModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL)
-    }
-
-    private val extensionSuggestionSchema by lazy {
-        Schema.obj(
-            mapOf(
-                "extensions" to Schema.array(
-                    Schema.obj(
-                        mapOf(
-                            "id" to Schema.string(),
-                            "name" to Schema.string(),
-                            "author" to Schema.string(),
-                            "version" to Schema.string(),
-                            "description" to Schema.string(),
-                            "capabilitySummary" to Schema.string(),
-                            "category" to Schema.string(),
-                            "scriptKey" to Schema.string()
-                        )
-                    )
-                )
-            )
-        )
-    }
-
-    private val primaryExtensionAiModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = "gemini-4-hydrogen",
-            generationConfig = generationConfig {
-                thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.LOW }
-                responseMimeType = "application/json"
-                responseSchema = extensionSuggestionSchema
-                maxOutputTokens = 4096
-            }
-        )
-    }
-
-    private val fallbackExtensionAiModel by lazy {
-        Firebase.ai.generativeModel(
-            modelName = "gemini-3.5-flash-lite",
-            generationConfig = generationConfig {
-                thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.MINIMAL }
-                responseMimeType = "application/json"
-                responseSchema = extensionSuggestionSchema
-                maxOutputTokens = 4096
-            }
-        )
-    }
-
-    private fun isTransientAiFailure(e: Exception): Boolean {
-        if (e is RequestTimeoutException || e is QuotaExceededException) return true
-        if (e is ServerException) {
-            val msg = e.message.orEmpty().lowercase()
-            if ("app check" in msg || NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(msg)) {
-                return false
-            }
-            return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(msg) ||
-                TRANSIENT_PHRASES.any { it in msg }
-        }
-        return false
-    }
-
-    fun streamAiResponse(prompt: String): Flow<String> = flow {
-        var emittedAny = false
-        try {
-            withTimeout(PRIMARY_AI_TIMEOUT_MS) {
-                primaryAiModel.generateContentStream(prompt).collect { chunk ->
-                    val txt = chunk.text.orEmpty()
-                    if (txt.isNotEmpty()) {
-                        emittedAny = true
-                        emit(txt)
-                    }
-                }
-            }
-        } catch (e: TimeoutCancellationException) {
-            currentCoroutineContext().ensureActive()
-            if (emittedAny) throw e
-            withTimeout(FALLBACK_AI_TIMEOUT_MS) {
-                fallbackAiModel.generateContentStream(prompt).collect { chunk ->
-                    val txt = chunk.text.orEmpty()
-                    if (txt.isNotEmpty()) emit(txt)
-                }
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            if (!emittedAny && isAppCheckErrorMessage(e.message)) {
-                val refreshed = switchAppCheckProviderAndRefresh(appContext)
-                if (!refreshed.isNullOrBlank()) {
-                    currentCoroutineContext().ensureActive()
-                    withTimeout(PRIMARY_AI_TIMEOUT_MS) {
-                        primaryAiModel.generateContentStream(prompt).collect { chunk ->
-                            val txt = chunk.text.orEmpty()
-                            if (txt.isNotEmpty()) {
-                                emittedAny = true
-                                emit(txt)
-                            }
-                        }
-                    }
-                    return@flow
-                }
-            }
-            if (!emittedAny && isTransientAiFailure(e)) {
-                currentCoroutineContext().ensureActive()
-                withTimeout(FALLBACK_AI_TIMEOUT_MS) {
-                    fallbackAiModel.generateContentStream(prompt).collect { chunk ->
-                        val txt = chunk.text.orEmpty()
-                        if (txt.isNotEmpty()) emit(txt)
-                    }
-                }
-            } else {
-                throw e
-            }
-        }
-    }
+    fun streamAiResponse(prompt: String, fallbackWebQuery: String = ""): Flow<String> =
+        FreeAiClient.streamChat(prompt = prompt, fallbackWebQuery = fallbackWebQuery)
 
     suspend fun suggestOnlineExtensions(query: String): Result<List<OnlineExtensionCatalogItem>> {
         val cleanQuery = query.trim().ifBlank { "youtube adblock sponsorblock themes fonts privacy" }
         val prompt = """
-            Suggest 4 practical browser extensions for an Android mobile/desktop browser based on this search request: "$cleanQuery".
-            For each extension return a clean snake_case id (starting with ext_ai_), concise name, author, version (like 2.1.0),
-            clear 1-2 sentence description, short capabilitySummary (under 36 chars), category (e.g. Video & AdBlock, Themes & Style, Fonts & Design, Privacy),
-            and scriptKey from one of: youtube_total_adblock, sponsorblock_skip, cookie_hider, amoled_web, reader_focus, video_boost, utm_stripper, velvet_polish, dark_reader.
+            Return ONLY valid JSON (no markdown) with key "extensions" containing an array of 4 browser extension objects for this request: "$cleanQuery".
+            Each object must have string keys: id (snake_case starting with ext_ai_), name, author, version, description (1-2 sentences), capabilitySummary (under 36 chars), category, and scriptKey (one of: youtube_total_adblock, sponsorblock_skip, cookie_hider, amoled_web, reader_focus, video_boost, utm_stripper, velvet_polish, dark_reader).
         """.trimIndent()
 
-        suspend fun runModel(model: GenerativeModel, timeoutMs: Long): String {
-            val sb = StringBuilder()
-            withTimeout(timeoutMs) {
-                model.generateContentStream(prompt).collect { chunk ->
-                    sb.append(chunk.text.orEmpty())
-                }
-            }
-            return sb.toString()
-        }
-
         return try {
-            val rawJson = try {
-                runModel(primaryExtensionAiModel, PRIMARY_AI_TIMEOUT_MS)
-            } catch (e: TimeoutCancellationException) {
-                currentCoroutineContext().ensureActive()
-                runModel(fallbackExtensionAiModel, FALLBACK_AI_TIMEOUT_MS)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                if (isAppCheckErrorMessage(e.message) &&
-                    !switchAppCheckProviderAndRefresh(appContext).isNullOrBlank()
-                ) {
-                    currentCoroutineContext().ensureActive()
-                    runModel(primaryExtensionAiModel, PRIMARY_AI_TIMEOUT_MS)
-                } else if (isTransientAiFailure(e)) {
-                    currentCoroutineContext().ensureActive()
-                    runModel(fallbackExtensionAiModel, FALLBACK_AI_TIMEOUT_MS)
-                } else {
-                    throw e
-                }
-            }
+            val rawJson = FreeAiClient.generateJson(prompt)
+                ?: return Result.failure(IllegalStateException("Free AI suggestion service is temporarily unavailable."))
 
             val root = JSONObject(rawJson)
             val arr = root.optJSONArray("extensions") ?: JSONArray()

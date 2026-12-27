@@ -77,7 +77,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -829,40 +828,87 @@ private fun TapToSearchOverlay(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    placeholder = { Text("Search ${uiState.settings.searchEngine.label} or enter URL...") },
-                    singleLine = true,
-                    shape = MaterialTheme.shapes.extraLarge,
-                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                    trailingIcon = {
-                        Row {
-                            IconButton(
-                                onClick = { voiceController.startVoiceSearch() },
-                                modifier = Modifier.testTag("search_overlay_voice_button")
-                            ) {
-                                Icon(
-                                    Icons.Filled.Mic,
-                                    contentDescription = if (voiceController.isListening) "Stop listening" else "Voice Search",
-                                    tint = if (voiceController.isListening) DangerRose else MaterialTheme.colorScheme.primary
-                                )
-                            }
-                            IconButton(
-                                onClick = onOpenQrScanner,
-                                modifier = Modifier.testTag("search_overlay_qr_button")
-                            ) {
-                                Icon(Icons.Filled.QrCodeScanner, contentDescription = "QR Scanner")
-                            }
-                        }
-                    },
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-                    keyboardActions = KeyboardActions(onGo = { onSubmit(query) }),
+                Surface(
+                    shape = RoundedCornerShape(28.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary),
                     modifier = Modifier
                         .weight(1f)
-                        .testTag("search_overlay_input")
-                )
-                Spacer(Modifier.width(8.dp))
+                        .height(54.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(start = 14.dp, end = 4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Search,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        ScrollableUrlTextField(
+                            text = query,
+                            onTextChange = { query = it },
+                            placeholderText = "Search ${uiState.settings.searchEngine.label} or enter URL...",
+                            inputTestTag = "search_overlay_input",
+                            textStyle = MaterialTheme.typography.bodyLarge.copy(
+                                color = MaterialTheme.colorScheme.onSurface
+                            ),
+                            imeAction = ImeAction.Go,
+                            onImeAction = { onSubmit(query) },
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (query.isNotEmpty()) {
+                            IconButton(
+                                onClick = {
+                                    query = ""
+                                    webSuggestions = emptyList()
+                                },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("search_overlay_clear_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Close,
+                                    contentDescription = "Clear URL",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = { voiceController.startVoiceSearch() },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("search_overlay_voice_button")
+                        ) {
+                            Icon(
+                                Icons.Filled.Mic,
+                                contentDescription = if (voiceController.isListening) "Stop listening" else "Voice Search",
+                                tint = if (voiceController.isListening) DangerRose else MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        if (query.isEmpty()) {
+                            IconButton(
+                                onClick = onOpenQrScanner,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("search_overlay_qr_button")
+                            ) {
+                                Icon(
+                                    Icons.Filled.QrCodeScanner,
+                                    contentDescription = "QR Scanner",
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.width(6.dp))
                 IconButton(
                     onClick = {
                         voiceController.stopVoiceSearch()

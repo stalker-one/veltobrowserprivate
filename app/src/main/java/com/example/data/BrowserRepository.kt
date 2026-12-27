@@ -5,7 +5,7 @@ import android.util.Log
 import com.example.firebase.OperationType
 import com.example.firebase.handleFirestoreError
 import com.example.firebase.isAppCheckErrorMessage
-import com.example.firebase.refreshAppCheckToken
+import com.example.firebase.switchAppCheckProviderAndRefresh
 import com.example.model.BookmarkItem
 import com.example.model.BrowserSettings
 import com.example.model.DownloadItem
@@ -193,7 +193,7 @@ class BrowserRepository(
             throw e
         } catch (e: Exception) {
             if (!emittedAny && isAppCheckErrorMessage(e.message)) {
-                val refreshed = refreshAppCheckToken(appContext, forceRefresh = true)
+                val refreshed = switchAppCheckProviderAndRefresh(appContext)
                 if (!refreshed.isNullOrBlank()) {
                     currentCoroutineContext().ensureActive()
                     withTimeout(PRIMARY_AI_TIMEOUT_MS) {
@@ -251,7 +251,7 @@ class BrowserRepository(
                 throw e
             } catch (e: Exception) {
                 if (isAppCheckErrorMessage(e.message) &&
-                    !refreshAppCheckToken(appContext, forceRefresh = true).isNullOrBlank()
+                    !switchAppCheckProviderAndRefresh(appContext).isNullOrBlank()
                 ) {
                     currentCoroutineContext().ensureActive()
                     runModel(primaryExtensionAiModel, PRIMARY_AI_TIMEOUT_MS)

@@ -66,9 +66,10 @@ private fun installDebugProvider(appContext: Context, debugToken: String?) {
             .commit()
         Log.d(TAG, "App Check debug secret from launch Intent saved synchronously.")
     }
-    FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
-        DebugAppCheckProviderFactory.getInstance()
-    )
+    FirebaseAppCheck.getInstance().apply {
+        installAppCheckProviderFactory(DebugAppCheckProviderFactory.getInstance())
+        setTokenAutoRefreshEnabled(true)
+    }
     configuredProviderMode = "debug"
     appCheckConfigured = true
     Log.d(TAG, "DebugAppCheckProviderFactory installed.")
@@ -90,9 +91,10 @@ private fun clearUnregisteredDebugSecret(appContext: Context) {
 
 private fun installRecaptchaProvider(appContext: Context, siteKey: String): Boolean {
     return runCatching {
-        FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
-            RecaptchaAppCheckProviderFactory.getInstance(siteKey)
-        )
+        FirebaseAppCheck.getInstance().apply {
+            installAppCheckProviderFactory(RecaptchaAppCheckProviderFactory.getInstance(siteKey))
+            setTokenAutoRefreshEnabled(true)
+        }
         configuredProviderMode = "recaptcha"
         appCheckConfigured = true
         Log.d(TAG, "RecaptchaAppCheckProviderFactory installed.")
@@ -100,6 +102,12 @@ private fun installRecaptchaProvider(appContext: Context, siteKey: String): Bool
     }.onFailure { e ->
         Log.e(TAG, "Failed to install RecaptchaAppCheckProviderFactory", e)
     }.getOrDefault(false)
+}
+
+fun getAppCheckModeLabel(): String = when (configuredProviderMode) {
+    "recaptcha" -> "reCAPTCHA Enterprise"
+    "debug" -> "Debug Token"
+    else -> "Not Initialized"
 }
 
 fun ensureFirebaseAndAppCheckInitialized(context: Context, debugToken: String? = null): Boolean {
@@ -189,6 +197,31 @@ suspend fun refreshAppCheckToken(context: Context, forceRefresh: Boolean = true)
         Log.w(TAG, "App Check token refresh failed (mode=$configuredProviderMode): ${e.message}")
         null
     }
+}
+
+/**
+ * Attempts to heal an invalid App Check token by forcing a refresh first, and if a debug
+ * token was rejected while a real reCAPTCHA Enterprise key exists, switching to reCAPTCHA
+ * and fetching a fresh token.
+ */
+suspend fun switchAppCheckProviderAndRefresh(context: Context): String? {
+    val appContext = context.applicationContext ?: context
+    refreshAppCheckToken(appContext, forceRefresh = true)?.let { return it }
+
+    val recaptchaSiteKey = resolveRecaptchaSiteKey(appContext)
+    if (configuredProviderMode == "debug" && !recaptchaSiteKey.isNullOrBlank()) {
+        synchronized(appCheckInitLock) {
+            clearUnregisteredDebugSecret(appContext)
+            appContext.getSharedPreferences(META_PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean(META_HAS_INTENT_DEBUG_TOKEN, false)
+                .remove(META_LAST_INTENT_DEBUG_TOKEN)
+                .commit()
+            installRecaptchaProvider(appContext, recaptchaSiteKey)
+        }
+        return refreshAppCheckToken(appContext, forceRefresh = true)
+    }
+    return null
 }
 
 fun isAppCheckErrorMessage(message: String?): Boolean {

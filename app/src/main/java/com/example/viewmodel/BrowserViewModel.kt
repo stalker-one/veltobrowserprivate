@@ -25,7 +25,9 @@ import com.example.data.OnlineExtensionCatalog
 import com.example.data.PasswordVaultStore
 import com.example.data.VeltoBackupManager
 import com.example.firebase.ensureFirebaseAndAppCheckInitialized
+import com.example.firebase.getAppCheckModeLabel
 import com.example.firebase.signOutGoogle
+import com.example.network.LiveWebAssistantClient
 import com.example.model.AiUiState
 import com.example.model.AppUpdateState
 import com.example.model.AppearanceMode
@@ -200,18 +202,40 @@ class BrowserViewModel(
         val isSignedIn: Boolean,
         val settings: BrowserSettings,
         val speedDial: List<SpeedDialItem>,
+        val shieldStats: ShieldStatistics,
         val totalTrackersBlocked: Int
     )
 
-    private val initialBootstrap: CachedBootstrap = CachedBootstrap(
-        userId = userId,
-        displayName = userDisplayName.ifBlank { "Velto User" },
-        email = userEmail,
-        isSignedIn = isSignedIn,
-        settings = BrowserSettings(),
-        speedDial = BrowserRepository.defaultSpeedDial(),
-        totalTrackersBlocked = 0
-    )
+    private val initialBootstrap: CachedBootstrap = run {
+        val cachedSignedIn = userId == "local_device" &&
+            runCatching { authMetaPrefs.getBoolean("cached_is_signed_in", false) }.getOrDefault(false)
+        val cachedUid = if (cachedSignedIn) {
+            runCatching { authMetaPrefs.getString("cached_user_id", null)?.takeIf { it.isNotBlank() } }.getOrNull()
+        } else null
+        val resolvedUid = cachedUid ?: userId
+        val resolvedName = if (cachedUid != null) {
+            runCatching { authMetaPrefs.getString("cached_display_name", null)?.takeIf { it.isNotBlank() } }.getOrNull()
+                ?: "Velto User"
+        } else userDisplayName.ifBlank { "Velto User" }
+        val resolvedEmail = if (cachedUid != null) {
+            runCatching { authMetaPrefs.getString("cached_email", null).orEmpty() }.getOrDefault("")
+        } else userEmail
+        val scopePrefs = runCatching { prefsForScope(resolvedUid) }.getOrNull()
+        val cachedSettings = loadCachedSettings(resolvedUid) ?: BrowserSettings()
+        val cachedSpeedDial = loadCachedSpeedDial(resolvedUid) ?: BrowserRepository.defaultSpeedDial()
+        val cachedShield = loadCachedShieldStats(resolvedUid) ?: ShieldStatistics()
+        val cachedTrackers = scopePrefs?.getInt("cached_trackers_blocked", 0)?.coerceAtLeast(0) ?: 0
+        CachedBootstrap(
+            userId = resolvedUid,
+            displayName = resolvedName,
+            email = resolvedEmail,
+            isSignedIn = if (cachedUid != null) true else isSignedIn,
+            settings = cachedSettings,
+            speedDial = cachedSpeedDial,
+            shieldStats = cachedShield,
+            totalTrackersBlocked = maxOf(cachedTrackers, cachedShield.totalBlocked)
+        )
+    }
 
     @Volatile
     private var repository = BrowserRepository(
@@ -227,6 +251,9 @@ class BrowserViewModel(
     private var downloadPollJob: Job? = null
     private var toastJob: Job? = null
     private var aiJob: Job? = null
+    private var lastAiQuery: String = ""
+    private var lastAiLabel: String = ""
+    private var lastAiPrompt: String = ""
     private var onlineSearchJob: Job? = null
     private var updateCheckJob: Job? = null
     private var modalUpdateJob: Job? = null
@@ -245,6 +272,7 @@ class BrowserViewModel(
             settings = initialBootstrap.settings,
             speedDial = initialBootstrap.speedDial,
             extensions = BrowserRepository.defaultBuiltInExtensions(),
+            shieldStats = initialBootstrap.shieldStats,
             totalTrackersBlocked = initialBootstrap.totalTrackersBlocked
         )
     )
@@ -2611,8 +2639,80 @@ class BrowserViewModel(
         }
     }
 
+    fun activeAppCheckModeLabel(): String = getAppCheckModeLabel()
+
+    fun retryLastAiQuery() {
+        val label = lastAiLabel
+        val prompt = lastAiPrompt
+        if (label.isBlank() || prompt.isBlank()) return
+        launchAiInference(label = label, prompt = prompt)
+    }
+
+    fun lookupLastQueryOnWeb(fallbackTitle: String = "", fallbackUrl: String = "") {
+        val candidate = lastAiQuery.ifBlank {
+            fallbackTitle.ifBlank {
+                PasswordVaultStore.normalizeDomain(fallbackUrl).ifBlank { fallbackUrl }
+            }
+        }
+        if (candidate.isBlank()) {
+            _uiState.update {
+                it.copy(
+                    showAiSheet = true,
+                    aiUiState = AiUiState.Error("Enter a question or open a webpage to look up on the web.")
+                )
+            }
+            return
+        }
+        answerWithLiveWeb(candidate)
+    }
+
+    fun answerWithLiveWeb(query: String) {
+        val trimmed = query.trim().ifEmpty { return }
+        lastAiQuery = trimmed
+        aiJob?.cancel()
+        _uiState.update {
+            it.copy(
+                showAiSheet = true,
+                aiPromptLabel = "Live Web Lookup · \"$trimmed\"",
+                aiUiState = AiUiState.Loading
+            )
+        }
+        aiJob = viewModelScope.launch {
+            val answer = withContext(Dispatchers.IO) {
+                LiveWebAssistantClient.lookup(trimmed)
+            }
+            if (answer != null) {
+                val formatted = buildString {
+                    appendLine(answer.heading)
+                    appendLine()
+                    appendLine(answer.summary)
+                    if (answer.highlights.isNotEmpty()) {
+                        appendLine()
+                        appendLine("Highlights:")
+                        answer.highlights.forEach { point -> appendLine("• $point") }
+                    }
+                    appendLine()
+                    appendLine("Source: ${answer.sourceName}")
+                    if (answer.sourceUrl.isNotBlank()) {
+                        append(answer.sourceUrl)
+                    }
+                }.trim()
+                _uiState.update { it.copy(aiUiState = AiUiState.Success(formatted)) }
+            } else {
+                _uiState.update {
+                    it.copy(
+                        aiUiState = AiUiState.Error(
+                            "No instant answer found for \"$trimmed\". Try a shorter topic, tap \"On-Device Brief\" for the current page, or retry Cloud AI."
+                        )
+                    )
+                }
+            }
+        }
+    }
+
     fun askVeltoAi(query: String) {
         val trimmed = query.trim().ifEmpty { return }
+        lastAiQuery = trimmed
         launchAiInference(
             label = "Velto AI · \"$trimmed\"",
             prompt = """
@@ -2624,6 +2724,7 @@ class BrowserViewModel(
     }
 
     fun summarizePage(pageTitle: String, pageUrl: String) {
+        lastAiQuery = pageTitle.ifBlank { PasswordVaultStore.normalizeDomain(pageUrl) }
         val pageContext = "Page Title: ${pageTitle.ifBlank { "Current Page" }}\nURL: ${pageUrl.ifBlank { "velto://start" }}"
         launchAiInference(
             label = "Velto AI Page Summarizer",
@@ -2637,6 +2738,8 @@ class BrowserViewModel(
 
     private fun launchAiInference(label: String, prompt: String) {
         aiJob?.cancel()
+        lastAiLabel = label
+        lastAiPrompt = prompt
         val activeRepo = repository
         _uiState.update {
             it.copy(

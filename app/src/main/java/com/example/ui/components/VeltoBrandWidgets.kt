@@ -696,10 +696,13 @@ fun VeltoAiSheet(
     promptLabel: String,
     aiUiState: AiUiState,
     currentUrl: String,
+    appCheckModeLabel: String = "",
     onDismiss: () -> Unit,
     onAskPrompt: (String) -> Unit,
     onSummarizePage: () -> Unit,
-    onAnalyzePageLocally: () -> Unit = {}
+    onAnalyzePageLocally: () -> Unit = {},
+    onRetryCloudAi: () -> Unit = {},
+    onLookupLiveWeb: () -> Unit = {}
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var followUpInput by rememberSaveable { mutableStateOf("") }
@@ -775,6 +778,13 @@ fun VeltoAiSheet(
                     Text("On-Device Brief", style = MaterialTheme.typography.labelMedium)
                 }
                 OutlinedButton(
+                    onClick = onLookupLiveWeb,
+                    shape = RoundedCornerShape(20.dp),
+                    modifier = Modifier.testTag("velto_ai_web_lookup_btn")
+                ) {
+                    Text("Web Lookup", style = MaterialTheme.typography.labelMedium)
+                }
+                OutlinedButton(
                     onClick = { onAskPrompt("Explain how Velto Shield stops YouTube ads and tracker fingerprinting") },
                     shape = RoundedCornerShape(20.dp)
                 ) {
@@ -835,6 +845,8 @@ fun VeltoAiSheet(
                             )
                         }
                         is AiUiState.Error -> {
+                            val isAppCheckErr = aiUiState.message.contains("app check", ignoreCase = true) ||
+                                aiUiState.message.contains("token is invalid", ignoreCase = true)
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Row(verticalAlignment = Alignment.Top) {
                                     Icon(
@@ -844,17 +856,46 @@ fun VeltoAiSheet(
                                         modifier = Modifier.size(20.dp)
                                     )
                                     Spacer(Modifier.width(8.dp))
-                                    Text(
-                                        text = aiUiState.message,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = DangerRose
-                                    )
+                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text(
+                                            text = aiUiState.message,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = DangerRose
+                                        )
+                                        if (isAppCheckErr && appCheckModeLabel.isNotBlank()) {
+                                            Text(
+                                                text = "Provider: $appCheckModeLabel · No API key needed",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
                                 }
-                                OutlinedButton(
-                                    onClick = onAnalyzePageLocally,
-                                    shape = RoundedCornerShape(12.dp)
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    Text("Read Current Page On-Device (Offline)")
+                                    OutlinedButton(
+                                        onClick = onRetryCloudAi,
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.testTag("velto_ai_retry_cloud_btn")
+                                    ) {
+                                        Text("Retry Cloud AI")
+                                    }
+                                    OutlinedButton(
+                                        onClick = onLookupLiveWeb,
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.testTag("velto_ai_live_web_btn")
+                                    ) {
+                                        Text("Live Web Answer (No Token)")
+                                    }
+                                    OutlinedButton(
+                                        onClick = onAnalyzePageLocally,
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.testTag("velto_ai_offline_brief_btn")
+                                    ) {
+                                        Text("Read Current Page On-Device (Offline)")
+                                    }
                                 }
                             }
                         }

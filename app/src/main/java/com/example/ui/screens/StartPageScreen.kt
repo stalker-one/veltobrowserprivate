@@ -93,6 +93,7 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.browser.rememberVoiceSearchController
 import com.example.model.SpeedDialItem
+import com.example.ui.components.ScrollableUrlTextField
 import com.example.ui.components.SpeedDialBrandIcon
 import com.example.ui.components.VeltoCompassLogo
 import com.example.ui.theme.DangerRose
@@ -498,126 +499,128 @@ fun StartPageScreen(
                         }
 
                         Column(modifier = Modifier.fillMaxWidth()) {
-                            OutlinedTextField(
-                                value = searchQuery,
-                                onValueChange = { searchQuery = it },
-                                placeholder = {
-                                    Text(
-                                        text = placeholderText,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        style = MaterialTheme.typography.bodyMedium
-                                    )
-                                },
-                                singleLine = true,
-                                maxLines = 1,
+                            var startSearchFocused by remember { mutableStateOf(false) }
+                            Surface(
                                 shape = if (startSuggestions.isNotEmpty()) {
                                     RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp, bottomStart = 12.dp, bottomEnd = 12.dp)
                                 } else {
                                     RoundedCornerShape(28.dp)
                                 },
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedContainerColor = MaterialTheme.colorScheme.surface,
-                                    unfocusedContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
-                                    focusedBorderColor = primaryColor,
-                                    unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.75f)
+                                color = if (startSearchFocused) {
+                                    MaterialTheme.colorScheme.surface
+                                } else {
+                                    MaterialTheme.colorScheme.surface.copy(alpha = 0.96f)
+                                },
+                                border = BorderStroke(
+                                    width = if (startSearchFocused) 1.8.dp else 1.2.dp,
+                                    color = if (startSearchFocused) primaryColor else MaterialTheme.colorScheme.outline.copy(alpha = 0.75f)
                                 ),
-                                leadingIcon = {
+                                shadowElevation = if (startSearchFocused) 3.dp else 1.dp,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(54.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(start = 16.dp, end = 6.dp)
+                                ) {
                                     Icon(
                                         Icons.Filled.Search,
                                         contentDescription = "Search",
                                         tint = primaryColor,
                                         modifier = Modifier.size(21.dp)
                                     )
-                                },
-                                trailingIcon = {
+                                    Spacer(Modifier.width(10.dp))
+                                    ScrollableUrlTextField(
+                                        text = searchQuery,
+                                        onTextChange = { searchQuery = it },
+                                        placeholderText = placeholderText,
+                                        inputTestTag = "start_search_input",
+                                        textStyle = MaterialTheme.typography.bodyLarge.copy(
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        ),
+                                        imeAction = ImeAction.Search,
+                                        onImeAction = {
+                                            if (searchQuery.isNotBlank()) {
+                                                voiceController.stopVoiceSearch()
+                                                val q = searchQuery
+                                                webSuggestions = emptyList()
+                                                onSearchSubmit(q)
+                                            }
+                                        },
+                                        onFocusChanged = { focused -> startSearchFocused = focused },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    if (searchQuery.isNotEmpty()) {
+                                        IconButton(
+                                            onClick = {
+                                                searchQuery = ""
+                                                webSuggestions = emptyList()
+                                            },
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .testTag("start_clear_search_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Close,
+                                                contentDescription = "Clear search",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                    IconButton(
+                                        onClick = { voiceController.startVoiceSearch() },
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("start_voice_search_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Mic,
+                                            contentDescription = if (voiceController.isListening) "Stop voice search" else "Voice search",
+                                            tint = if (voiceController.isListening) DangerRose else primaryColor,
+                                            modifier = Modifier.size(19.dp)
+                                        )
+                                    }
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier.padding(end = 6.dp)
-                                    ) {
-                                        if (searchQuery.isNotEmpty()) {
-                                            IconButton(
-                                                onClick = {
-                                                    searchQuery = ""
-                                                    webSuggestions = emptyList()
-                                                },
-                                                modifier = Modifier
-                                                    .minimumInteractiveComponentSize()
-                                                    .testTag("start_clear_search_button")
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Filled.Close,
-                                                    contentDescription = "Clear search",
-                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    modifier = Modifier.size(18.dp)
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .clip(RoundedCornerShape(22.dp))
+                                            .background(Brush.linearGradient(listOf(primaryColor, secondaryColor)))
+                                            .clickable {
+                                                voiceController.stopVoiceSearch()
+                                                onAskVeltoAi(
+                                                    searchQuery.ifBlank {
+                                                        "What can Velto-Browser help me research today?"
+                                                    }
                                                 )
                                             }
-                                        }
-                                        IconButton(
-                                            onClick = { voiceController.startVoiceSearch() },
-                                            modifier = Modifier
-                                                .minimumInteractiveComponentSize()
-                                                .testTag("start_voice_search_button")
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Filled.Mic,
-                                                contentDescription = if (voiceController.isListening) "Stop voice search" else "Voice search",
-                                                tint = if (voiceController.isListening) DangerRose else primaryColor,
-                                                modifier = Modifier.size(19.dp)
+                                            .padding(
+                                                horizontal = if (isCompactSearchBar) 10.dp else 12.dp,
+                                                vertical = 8.dp
                                             )
-                                        }
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            modifier = Modifier
-                                                .minimumInteractiveComponentSize()
-                                                .clip(RoundedCornerShape(22.dp))
-                                                .background(Brush.linearGradient(listOf(primaryColor, secondaryColor)))
-                                                .clickable {
-                                                    voiceController.stopVoiceSearch()
-                                                    onAskVeltoAi(
-                                                        searchQuery.ifBlank {
-                                                            "What can Velto-Browser help me research today?"
-                                                        }
-                                                    )
-                                                }
-                                                .padding(
-                                                    horizontal = if (isCompactSearchBar) 10.dp else 12.dp,
-                                                    vertical = 8.dp
-                                                )
-                                                .testTag("start_velto_ai_button")
-                                        ) {
-                                            Icon(
-                                                Icons.Filled.AutoAwesome,
-                                                contentDescription = "Velto AI",
-                                                tint = Color.White,
-                                                modifier = Modifier.size(14.dp)
-                                            )
-                                            Spacer(Modifier.width(4.dp))
-                                            Text(
-                                                text = if (isCompactSearchBar) "AI" else "Velto AI",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = Color.White,
-                                                fontWeight = FontWeight.Bold,
-                                                maxLines = 1
-                                            )
-                                        }
+                                            .testTag("start_velto_ai_button")
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.AutoAwesome,
+                                            contentDescription = "Velto AI",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(
+                                            text = if (isCompactSearchBar || searchQuery.isNotEmpty()) "AI" else "Velto AI",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = Color.White,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1
+                                        )
                                     }
-                                },
-                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                                keyboardActions = KeyboardActions(
-                                    onSearch = {
-                                        if (searchQuery.isNotBlank()) {
-                                            voiceController.stopVoiceSearch()
-                                            val q = searchQuery
-                                            webSuggestions = emptyList()
-                                            onSearchSubmit(q)
-                                        }
-                                    }
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("start_search_input")
-                            )
+                                }
+                            }
 
                             AnimatedVisibility(
                                 visible = startSuggestions.isNotEmpty(),

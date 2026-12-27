@@ -324,20 +324,18 @@ fun DesktopBrowserShell(
 
                         Spacer(Modifier.width(10.dp))
 
-                        BasicTextField(
-                            value = omniboxText,
-                            onValueChange = { omniboxText = it },
-                            singleLine = true,
+                        ScrollableUrlTextField(
+                            text = omniboxText,
+                            onTextChange = { omniboxText = it },
+                            placeholderText = "Search or enter URL...",
+                            inputTestTag = "desktop_omnibox_input",
                             textStyle = MaterialTheme.typography.bodyMedium.copy(
                                 color = MaterialTheme.colorScheme.onSurface
                             ),
-                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-                            keyboardActions = KeyboardActions(onGo = { onNavigateInput(omniboxText) }),
-                            modifier = Modifier
-                                .weight(1f)
-                                .onFocusChanged { omniboxFocused = it.isFocused }
-                                .testTag("desktop_omnibox_input")
+                            imeAction = ImeAction.Go,
+                            onImeAction = { onNavigateInput(omniboxText) },
+                            onFocusChanged = { omniboxFocused = it },
+                            modifier = Modifier.weight(1f)
                         )
 
                         IconButton(

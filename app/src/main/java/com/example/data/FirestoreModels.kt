@@ -150,3 +150,26 @@ data class FirestoreDownload(
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
+@Keep
+@IgnoreExtraProperties
+data class FirestoreSpeedTestHistory(
+    @DocumentId val id: String = "",
+    val networkLabel: String = "",
+    val pingMs: Int = 0,
+    val jitterMs: Int = 0,
+    val packetLossPercent: Int = 0,
+    val downloadMbps: Double = 0.0,
+    val uploadMbps: Double = 0.0,
+    val timestampLabel: String = "",
+    val dateKey: String = "",
+    val dateLabel: String = "",
+    val testedAtMs: Long = 0L,
+    val ispName: String = "",
+    val publicIp: String = "",
+    val locationLabel: String = "",
+    val serverLabel: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+

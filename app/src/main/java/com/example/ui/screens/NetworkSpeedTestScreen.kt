@@ -1,25 +1,19 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -28,52 +22,66 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
-import androidx.compose.material.icons.filled.CellTower
-import androidx.compose.material.icons.filled.Dns
-import androidx.compose.material.icons.filled.Equalizer
-import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.LiveTv
+import androidx.compose.material.icons.filled.NetworkCheck
 import androidx.compose.material.icons.filled.NetworkPing
-import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Router
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material.icons.outlined.CloudOff
+import androidx.compose.material.icons.outlined.CloudQueue
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -83,34 +91,35 @@ import com.example.model.NetworkSpeedTestState
 import com.example.model.SpeedTestHistoryEntry
 import com.example.model.SpeedTestPhase
 import com.example.network.NetworkSpeedTestEngine
-import com.example.ui.theme.AmethystLight
 import com.example.ui.theme.DangerRose
 import com.example.ui.theme.ShieldEmerald
-import com.example.ui.theme.VeltoCyanBright
 import com.example.ui.theme.VeltoIndigo
 import com.example.ui.theme.WarningAmber
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
 import java.util.Locale
-import kotlin.math.PI
-import kotlin.math.abs
-import kotlin.math.ln
+import kotlin.math.max
 import kotlin.math.roundToInt
-import kotlin.math.sin
 
-private val PulseSurfaceTop = Color(0xFF0A141C)
-private val PulseSurfaceMid = Color(0xFF0F1F2B)
-private val PulseSurfaceBottom = Color(0xFF081018)
-private val PulseDeckBg = Color(0xFF060E15)
-private val PulseVioletPeak = Color(0xFFC084FC)
-private val PulseCoral = Color(0xFFF87171)
+private const val FILTER_ALL_DAYS = "ALL"
 
-private const val SPECTRUM_BAR_COUNT = 28
+private data class DayHistoryGroup(
+    val dateKey: String,
+    val displayTitle: String,
+    val entries: List<SpeedTestHistoryEntry>
+)
 
 @Composable
 fun NetworkSpeedTestScreen(
+    isCloudSynced: Boolean = false,
+    onDeleteHistoryItem: (String) -> Unit = {},
+    onClearHistory: () -> Unit = {},
     onShowToast: (String) -> Unit
 ) {
     val context = LocalContext.current
     val state by NetworkSpeedTestEngine.state.collectAsStateWithLifecycle()
+    var selectedDateFilter by remember { mutableStateOf(FILTER_ALL_DAYS) }
 
     DisposableEffect(context) {
         NetworkSpeedTestEngine.startLiveObserving(context)
@@ -119,990 +128,461 @@ fun NetworkSpeedTestScreen(
         }
     }
 
-    val phaseAccent by animateColorAsState(
-        targetValue = when (state.phase) {
-            SpeedTestPhase.PING -> WarningAmber
-            SpeedTestPhase.DOWNLOAD -> VeltoCyanBright
-            SpeedTestPhase.UPLOAD -> AmethystLight
-            SpeedTestPhase.COMPLETED -> ShieldEmerald
-            SpeedTestPhase.ERROR -> DangerRose
-            SpeedTestPhase.IDLE -> ShieldEmerald
-        },
-        label = "pulse_phase_accent"
-    )
+    val todayKey = remember { formatDayKey(Date()) }
+    val yesterdayKey = remember {
+        Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, -1) }.let { formatDayKey(it.time) }
+    }
+
+    val dayGroups = remember(state.history, todayKey, yesterdayKey) {
+        groupHistoryByDay(state.history, todayKey, yesterdayKey)
+    }
+
+    val activeFilter = if (selectedDateFilter == FILTER_ALL_DAYS || dayGroups.any { it.dateKey == selectedDateFilter }) {
+        selectedDateFilter
+    } else {
+        FILTER_ALL_DAYS
+    }
+
+    val visibleGroups = remember(dayGroups, activeFilter) {
+        if (activeFilter == FILTER_ALL_DAYS) dayGroups
+        else dayGroups.filter { it.dateKey == activeFilter }
+    }
 
     LazyColumn(
         horizontalAlignment = Alignment.CenterHorizontally,
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
+            .testTag("velto_netlab_screen")
     ) {
-        // ── Velto Pulse Horizontal Spectrum Analyzer Hero ──
-        item(key = "velto_pulse_hero") {
-            VeltoPulseHeroCard(
+        item(key = "netlab_header") {
+            NetLabHeaderCard(
                 state = state,
-                phaseAccent = phaseAccent,
-                onRefreshDiagnostics = { NetworkSpeedTestEngine.refreshNetworkInfo(context) },
+                isCloudSynced = isCloudSynced,
+                onRefreshDiagnostics = { NetworkSpeedTestEngine.refreshNetworkInfo(context) }
+            )
+        }
+
+        item(key = "netlab_metric_strip") {
+            NetLabPrimaryMetricStrip(state = state)
+        }
+
+        item(key = "netlab_controller") {
+            NetLabControllerCard(
+                state = state,
+                isCloudSynced = isCloudSynced,
                 onStart = { NetworkSpeedTestEngine.startTest(context) },
                 onStop = {
                     NetworkSpeedTestEngine.stopTest()
-                    onShowToast("Speed test stopped")
+                    onShowToast("Network test stopped")
                 }
             )
         }
 
-        // ── Bento Metric Cards with Left Accent Bar & Scale Track ──
-        item(key = "velto_pulse_metrics_grid") {
-            PulseBentoGrid(state = state)
+        item(key = "netlab_chart") {
+            NetLabTelemetryChartCard(state = state)
         }
 
-        // ── Real-Time Experience Readiness Matrix ──
-        item(key = "velto_pulse_readiness") {
-            ExperienceReadinessCard(state = state)
+        item(key = "netlab_readiness") {
+            NetLabReadinessCard(state = state)
         }
 
-        // ── Live Connection & Device Diagnostics ──
-        item(key = "velto_pulse_diagnostics") {
-            PulseDiagnosticsCard(state = state)
+        item(key = "netlab_diagnostics") {
+            NetLabDiagnosticsCard(state = state)
         }
 
-        if (state.history.isNotEmpty()) {
-            item(key = "velto_pulse_history_header") {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier
-                        .widthIn(max = 840.dp)
-                        .fillMaxWidth()
-                        .padding(top = 4.dp, start = 4.dp, end = 4.dp)
-                ) {
-                    Text(
-                        text = "PULSE LOG (${state.history.size})",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        letterSpacing = 0.8.sp
-                    )
-                    Text(
-                        text = "Down / Up balance",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+        item(key = "netlab_history_header") {
+            NetLabHistoryHeader(
+                totalCount = state.history.size,
+                dayCount = dayGroups.size,
+                isCloudSynced = isCloudSynced,
+                dayGroups = dayGroups,
+                selectedDateFilter = activeFilter,
+                onSelectDay = { selectedDateFilter = it },
+                onClearAll = {
+                    onClearHistory()
+                    selectedDateFilter = FILTER_ALL_DAYS
+                    onShowToast("Network test history cleared")
                 }
-            }
-
-            items(
-                items = state.history,
-                key = { it.id }
-            ) { entry ->
-                PulseHistoryRow(entry = entry)
-            }
+            )
         }
-    }
-}
 
-@Composable
-private fun VeltoPulseHeroCard(
-    state: NetworkSpeedTestState,
-    phaseAccent: Color,
-    onRefreshDiagnostics: () -> Unit,
-    onStart: () -> Unit,
-    onStop: () -> Unit
-) {
-    val isWifi = state.networkTypeLabel.contains("Wi-Fi", ignoreCase = true)
-    val pulseTransition = rememberInfiniteTransition(label = "velto_pulse_wave")
-    val wavePhase by pulseTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = (2f * PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = if (state.isRunning) 1150 else 2800, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "pulse_wave_phase"
-    )
-    val liveDotAlpha by pulseTransition.animateFloat(
-        initialValue = 0.35f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 700, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "pulse_dot_alpha"
-    )
-
-    val scoreValue = computeConnectionScore(state)
-    val readoutText = when {
-        state.phase == SpeedTestPhase.PING -> state.pingMs?.toString() ?: "…"
-        state.phase == SpeedTestPhase.IDLE && state.downloadMbps != null ->
-            NetworkSpeedTestEngine.formatMbps(state.downloadMbps)
-        state.phase == SpeedTestPhase.IDLE -> "0.0"
-        state.phase == SpeedTestPhase.COMPLETED && state.downloadMbps != null ->
-            NetworkSpeedTestEngine.formatMbps(state.downloadMbps)
-        else -> NetworkSpeedTestEngine.formatMbps(state.liveSpeedMbps)
-    }
-    val readoutUnit = when {
-        state.phase == SpeedTestPhase.PING -> "MS PING"
-        state.phase == SpeedTestPhase.UPLOAD -> "MBPS UP"
-        state.phase == SpeedTestPhase.DOWNLOAD -> "MBPS DOWN"
-        else -> "MBPS"
-    }
-    val statusBadge = when (state.phase) {
-        SpeedTestPhase.PING -> "PROBING LATENCY"
-        SpeedTestPhase.DOWNLOAD -> "DOWNSTREAM ACTIVE"
-        SpeedTestPhase.UPLOAD -> "UPSTREAM ACTIVE"
-        SpeedTestPhase.COMPLETED -> "MEASURED"
-        SpeedTestPhase.ERROR -> "CHECK LINK"
-        SpeedTestPhase.IDLE -> "STANDBY"
-    }
-
-    val dlProgress by animateFloatAsState(
-        targetValue = when {
-            state.phase == SpeedTestPhase.COMPLETED -> 1f
-            state.phase == SpeedTestPhase.UPLOAD -> 1f
-            state.phase == SpeedTestPhase.DOWNLOAD ->
-                (state.downloadSamplesMbps.size / 14f).coerceIn(0.14f, 0.96f)
-            state.downloadMbps != null -> speedToScaleFraction(state.downloadMbps)
-            else -> 0f
-        },
-        animationSpec = spring(stiffness = 220f),
-        label = "dl_channel_progress"
-    )
-    val ulProgress by animateFloatAsState(
-        targetValue = when {
-            state.phase == SpeedTestPhase.COMPLETED -> 1f
-            state.phase == SpeedTestPhase.UPLOAD ->
-                (state.uploadSamplesMbps.size / 12f).coerceIn(0.14f, 0.96f)
-            state.uploadMbps != null -> speedToScaleFraction(state.uploadMbps)
-            else -> 0f
-        },
-        animationSpec = spring(stiffness = 220f),
-        label = "ul_channel_progress"
-    )
-
-    Surface(
-        shape = RoundedCornerShape(26.dp),
-        color = Color.Transparent,
-        border = BorderStroke(1.2.dp, phaseAccent.copy(alpha = 0.4f)),
-        modifier = Modifier
-            .widthIn(max = 840.dp)
-            .fillMaxWidth()
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(
-                    Brush.verticalGradient(
-                        listOf(PulseSurfaceTop, PulseSurfaceMid, PulseSurfaceBottom)
-                    )
-                )
-        ) {
-            // Subtle horizontal scanline glow backdrop (no circles/dials)
-            Canvas(modifier = Modifier.matchParentSize()) {
-                val step = 18.dp.toPx()
-                val lineColor = Color.White.copy(alpha = 0.032f)
-                var y = step
-                while (y < size.height) {
-                    drawLine(lineColor, Offset(0f, y), Offset(size.width, y), strokeWidth = 1f)
-                    y += step
-                }
-                drawRect(
-                    brush = Brush.horizontalGradient(
-                        listOf(
-                            phaseAccent.copy(alpha = 0.14f),
-                            Color.Transparent,
-                            VeltoIndigo.copy(alpha = 0.1f)
-                        )
-                    ),
-                    topLeft = Offset.Zero,
-                    size = Size(size.width, size.height * 0.55f)
-                )
+        if (visibleGroups.isEmpty()) {
+            item(key = "netlab_history_empty") {
+                NetLabEmptyHistoryCard(isCloudSynced = isCloudSynced)
             }
-
-            Column(
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 18.dp, vertical = 18.dp)
-            ) {
-                // ── Top Branded Strip ──
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
+        } else {
+            visibleGroups.forEach { group ->
+                item(key = "day_header_${group.dateKey}") {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.weight(1f)
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .widthIn(max = 840.dp)
+                            .padding(horizontal = 4.dp, vertical = 2.dp)
                     ) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(phaseAccent.copy(alpha = 0.16f))
-                        ) {
-                            Icon(
-                                imageVector = if (isWifi) Icons.Filled.Equalizer else Icons.Filled.CellTower,
-                                contentDescription = "Velto Pulse",
-                                tint = phaseAccent,
-                                modifier = Modifier.size(21.dp)
-                            )
-                        }
-                        Spacer(Modifier.width(10.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    text = "VELTO PULSE",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = Color.White,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    letterSpacing = 1.3.sp
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Box(
-                                    modifier = Modifier
-                                        .size(7.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            if (state.isRunning) phaseAccent.copy(alpha = liveDotAlpha)
-                                            else phaseAccent.copy(alpha = 0.7f)
-                                        )
-                                )
-                            }
-                            Text(
-                                text = "${state.networkTypeLabel} · ${state.ispName}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color.White.copy(alpha = 0.72f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = Color.White.copy(alpha = 0.08f)
-                        ) {
-                            Text(
-                                text = state.publicIp,
-                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                                color = Color.White.copy(alpha = 0.9f),
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
-                            )
-                        }
-                        IconButton(
-                            onClick = onRefreshDiagnostics,
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("speed_test_refresh_info")
-                        ) {
-                            if (state.isFetchingDiagnostics) {
-                                CircularProgressIndicator(
-                                    color = phaseAccent,
-                                    strokeWidth = 2.dp,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Filled.Refresh,
-                                    contentDescription = "Refresh network info",
-                                    tint = Color.White.copy(alpha = 0.85f),
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // ── Horizontal Live Readout + Action Control ──
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = phaseAccent.copy(alpha = 0.16f)
-                        ) {
-                            Text(
-                                text = statusBadge,
-                                fontSize = 9.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = phaseAccent,
-                                letterSpacing = 0.9.sp,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                            )
-                        }
-                        Spacer(Modifier.height(6.dp))
-                        Row(verticalAlignment = Alignment.Bottom) {
-                            Text(
-                                text = readoutText,
-                                fontSize = 48.sp,
-                                lineHeight = 50.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = Color.White,
-                                style = MaterialTheme.typography.displaySmall.copy(fontFeatureSettings = "tnum")
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = readoutUnit,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = phaseAccent,
-                                fontWeight = FontWeight.ExtraBold,
-                                letterSpacing = 0.8.sp,
-                                modifier = Modifier.padding(bottom = 8.dp)
-                            )
-                        }
-                        Text(
-                            text = "${state.serverEdgeNode} · ${NetworkSpeedTestEngine.qualityLabel(state.downloadMbps, state.pingMs)}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color.White.copy(alpha = 0.68f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-
-                    Spacer(Modifier.width(12.dp))
-
-                    if (state.isRunning) {
-                        OutlinedButton(
-                            onClick = onStop,
-                            shape = RoundedCornerShape(16.dp),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = PulseCoral),
-                            border = BorderStroke(1.2.dp, DangerRose),
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                            modifier = Modifier
-                                .height(48.dp)
-                                .testTag("speed_test_stop_button")
-                        ) {
-                            Icon(Icons.Filled.Stop, contentDescription = "Stop", modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("Stop", fontWeight = FontWeight.Bold)
-                        }
-                    } else {
-                        Button(
-                            onClick = onStart,
-                            shape = RoundedCornerShape(16.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = phaseAccent,
-                                contentColor = Color(0xFF041016)
-                            ),
-                            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
-                            modifier = Modifier
-                                .height(48.dp)
-                                .testTag("speed_test_start_button")
-                        ) {
-                            Icon(
-                                imageVector = if (state.phase == SpeedTestPhase.COMPLETED) {
-                                    Icons.Filled.Refresh
-                                } else {
-                                    Icons.Filled.PlayArrow
-                                },
-                                contentDescription = "Start speed test",
-                                modifier = Modifier.size(19.dp)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = if (state.phase == SpeedTestPhase.COMPLETED) "Retest" else "Run Pulse",
-                                fontWeight = FontWeight.ExtraBold
-                            )
-                        }
-                    }
-                }
-
-                // ── 28-Bar Animated Spectrum Equalizer Deck ──
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = PulseDeckBg,
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.09f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp)
-                    ) {
-                        SpectrumEqualizerCanvas(
-                            state = state,
-                            wavePhase = wavePhase,
-                            phaseAccent = phaseAccent,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(112.dp)
-                        )
-
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            modifier = Modifier.fillMaxWidth()
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                DeckLegendChip("Download", VeltoCyanBright)
-                                DeckLegendChip("Upload", AmethystLight)
-                            }
+                            Icon(
+                                imageVector = Icons.Filled.Schedule,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp)
+                            )
                             Text(
-                                text = if (state.bytesTransferredMb > 0.0) {
-                                    String.format(Locale.US, "%.1f MB sampled", state.bytesTransferredMb)
-                                } else {
-                                    "28-band live signal deck"
-                                },
-                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                                color = Color.White.copy(alpha = 0.62f)
+                                text = group.displayTitle,
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer
+                        ) {
+                            Text(
+                                text = if (group.entries.size == 1) "1 test" else "${group.entries.size} tests",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
                             )
                         }
                     }
                 }
 
-                // ── 4-Stage Horizontal Ribbon Bar ──
-                PulseStageRibbon(
-                    phase = state.phase,
-                    pingMs = state.pingMs,
-                    downloadMbps = state.downloadMbps,
-                    uploadMbps = state.uploadMbps,
-                    score = scoreValue,
-                    activeAccent = phaseAccent
-                )
-
-                // ── Dual-Channel Horizontal Progress Track ──
-                Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                    DualChannelTrackRow(
-                        label = "DOWN",
-                        progress = dlProgress,
-                        barColors = listOf(VeltoCyanBright, ShieldEmerald),
-                        badgeText = if (state.peakDownloadMbps > 0.0) {
-                            "Peak ${NetworkSpeedTestEngine.formatMbps(state.peakDownloadMbps)} Mbps"
-                        } else {
-                            "Awaiting sample"
+                items(
+                    items = group.entries,
+                    key = { "netlab_hist_${it.id}" }
+                ) { entry ->
+                    NetLabHistoryRow(
+                        entry = entry,
+                        onDelete = {
+                            onDeleteHistoryItem(entry.id)
+                            onShowToast("Removed test result")
                         }
                     )
-                    DualChannelTrackRow(
-                        label = "UP",
-                        progress = ulProgress,
-                        barColors = listOf(VeltoIndigo, AmethystLight, PulseVioletPeak),
-                        badgeText = if (state.peakUploadMbps > 0.0) {
-                            "Peak ${NetworkSpeedTestEngine.formatMbps(state.peakUploadMbps)} Mbps"
-                        } else {
-                            "Awaiting sample"
-                        }
-                    )
-                }
-
-                if (state.errorMessage != null) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = DangerRose.copy(alpha = 0.16f),
-                        border = BorderStroke(1.dp, DangerRose.copy(alpha = 0.45f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = state.errorMessage,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color(0xFFFCA5A5),
-                            modifier = Modifier.padding(12.dp)
-                        )
-                    }
                 }
             }
+        }
+
+        item(key = "netlab_bottom_space") {
+            Spacer(modifier = Modifier.height(16.dp))
         }
     }
 }
 
 @Composable
-private fun SpectrumEqualizerCanvas(
+private fun NetLabHeaderCard(
     state: NetworkSpeedTestState,
-    wavePhase: Float,
-    phaseAccent: Color,
-    modifier: Modifier = Modifier
+    isCloudSynced: Boolean,
+    onRefreshDiagnostics: () -> Unit
 ) {
-    Canvas(modifier = modifier) {
-        val barCount = SPECTRUM_BAR_COUNT
-        val gapPx = 4.dp.toPx()
-        val totalGap = gapPx * (barCount - 1)
-        val barWidth = ((size.width - totalGap) / barCount).coerceAtLeast(3.dp.toPx())
-        val maxBarHeight = size.height - 10.dp.toPx()
-        val baseY = size.height - 2.dp.toPx()
-        val corner = CornerRadius(3.dp.toPx(), 3.dp.toPx())
-
-        // Subtle horizontal reference gridlines
-        listOf(0.25f, 0.5f, 0.75f).forEach { ratio ->
-            val y = baseY - maxBarHeight * ratio
-            drawLine(
-                color = Color.White.copy(alpha = 0.065f),
-                start = Offset(0f, y),
-                end = Offset(size.width, y),
-                strokeWidth = 1f
-            )
-        }
-
-        val dlSamples = state.downloadSamplesMbps
-        val ulSamples = state.uploadSamplesMbps
-        val maxSample = maxOf(
-            dlSamples.maxOrNull() ?: 0.0,
-            ulSamples.maxOrNull() ?: 0.0,
-            state.liveSpeedMbps,
-            10.0
-        )
-
-        for (i in 0 until barCount) {
-            val x = i * (barWidth + gapPx)
-            val normIndex = i.toFloat() / (barCount - 1).coerceAtLeast(1)
-
-            val (barFraction, topColor, bottomColor, showCap) = when (state.phase) {
-                SpeedTestPhase.PING -> {
-                    val wave = 0.5f + 0.5f * sin(wavePhase - i * 0.42f).toFloat()
-                    val h = 0.14f + wave * 0.48f
-                    SpectrumBarSpec(h, WarningAmber, WarningAmber.copy(alpha = 0.25f), wave > 0.78f)
-                }
-
-                SpeedTestPhase.DOWNLOAD -> {
-                    val sampleVal = sampleAtIndex(dlSamples, i, barCount)
-                    val shimmer = 0.06f * sin(wavePhase + i * 0.5f).toFloat()
-                    val raw = if (sampleVal != null) {
-                        (sampleVal / maxSample).toFloat()
-                    } else {
-                        speedToScaleFraction(state.liveSpeedMbps) * (0.45f + 0.55f * abs(sin(wavePhase + i * 0.35f).toFloat()))
-                    }
-                    val h = (raw + shimmer).coerceIn(0.12f, 0.96f)
-                    SpectrumBarSpec(h, ShieldEmerald, VeltoCyanBright.copy(alpha = 0.35f), true)
-                }
-
-                SpeedTestPhase.UPLOAD -> {
-                    val isRightHalf = i >= barCount / 2
-                    val sampleVal = if (isRightHalf) {
-                        sampleAtIndex(ulSamples, i - barCount / 2, barCount / 2)
-                    } else {
-                        sampleAtIndex(dlSamples, i, barCount / 2)
-                    }
-                    val shimmer = 0.05f * sin(wavePhase + i * 0.55f).toFloat()
-                    val raw = if (sampleVal != null) {
-                        (sampleVal / maxSample).toFloat()
-                    } else if (isRightHalf) {
-                        speedToScaleFraction(state.liveSpeedMbps) * (0.4f + 0.6f * abs(sin(wavePhase + i * 0.4f).toFloat()))
-                    } else {
-                        0.16f
-                    }
-                    val h = (raw + shimmer).coerceIn(0.12f, 0.96f)
-                    if (isRightHalf) {
-                        SpectrumBarSpec(h, PulseVioletPeak, VeltoIndigo.copy(alpha = 0.35f), true)
-                    } else {
-                        SpectrumBarSpec(h, ShieldEmerald.copy(alpha = 0.72f), VeltoCyanBright.copy(alpha = 0.25f), false)
-                    }
-                }
-
-                SpeedTestPhase.COMPLETED -> {
-                    val split = barCount / 2
-                    val isRight = i >= split
-                    val sampleVal = if (isRight) {
-                        sampleAtIndex(ulSamples, i - split, barCount - split)
-                            ?: state.uploadMbps
-                    } else {
-                        sampleAtIndex(dlSamples, i, split)
-                            ?: state.downloadMbps
-                    }
-                    val raw = if (sampleVal != null) (sampleVal / maxSample).toFloat() else 0.12f
-                    val h = raw.coerceIn(0.12f, 0.94f)
-                    if (isRight) {
-                        SpectrumBarSpec(h, PulseVioletPeak, AmethystLight.copy(alpha = 0.3f), true)
-                    } else {
-                        SpectrumBarSpec(h, ShieldEmerald, VeltoCyanBright.copy(alpha = 0.3f), true)
-                    }
-                }
-
-                SpeedTestPhase.ERROR -> {
-                    val wave = 0.5f + 0.5f * sin(wavePhase * 0.5f + i * 0.45f).toFloat()
-                    SpectrumBarSpec(0.1f + wave * 0.18f, DangerRose.copy(alpha = 0.75f), DangerRose.copy(alpha = 0.18f), false)
-                }
-
-                SpeedTestPhase.IDLE -> {
-                    val envelope = 0.45f + 0.55f * sin(normIndex * PI).toFloat()
-                    val breathe = 0.5f + 0.5f * sin(wavePhase + i * 0.34f).toFloat()
-                    val h = (0.10f + envelope * breathe * 0.28f).coerceIn(0.08f, 0.44f)
-                    SpectrumBarSpec(h, phaseAccent.copy(alpha = 0.62f), VeltoCyanBright.copy(alpha = 0.16f), false)
-                }
-            }
-
-            val barH = maxBarHeight * barFraction
-            val barTop = baseY - barH
-
-            drawRoundRect(
-                brush = Brush.verticalGradient(
-                    colors = listOf(topColor, bottomColor),
-                    startY = barTop,
-                    endY = baseY
-                ),
-                topLeft = Offset(x, barTop),
-                size = Size(barWidth, barH),
-                cornerRadius = corner
-            )
-
-            // Floating signal peak cap dash
-            if (showCap) {
-                val capY = (barTop - 5.dp.toPx()).coerceAtLeast(1.dp.toPx())
-                drawRoundRect(
-                    color = topColor.copy(alpha = 0.92f),
-                    topLeft = Offset(x, capY),
-                    size = Size(barWidth, 2.2.dp.toPx()),
-                    cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx())
-                )
-            }
-        }
-    }
-}
-
-private data class SpectrumBarSpec(
-    val fraction: Float,
-    val topColor: Color,
-    val bottomColor: Color,
-    val showCap: Boolean
-)
-
-private fun sampleAtIndex(samples: List<Double>, index: Int, bucketCount: Int): Double? {
-    if (samples.isEmpty()) return null
-    if (samples.size == 1) return samples.first()
-    val pos = (index.toFloat() / (bucketCount - 1).coerceAtLeast(1)) * (samples.size - 1)
-    val lo = pos.toInt().coerceIn(0, samples.lastIndex)
-    val hi = (lo + 1).coerceIn(0, samples.lastIndex)
-    val t = pos - lo
-    return samples[lo] + (samples[hi] - samples[lo]) * t
-}
-
-@Composable
-private fun DeckLegendChip(label: String, color: Color) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(
-            modifier = Modifier
-                .width(10.dp)
-                .height(4.dp)
-                .clip(RoundedCornerShape(3.dp))
-                .background(color)
-        )
-        Spacer(Modifier.width(5.dp))
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = Color.White.copy(alpha = 0.72f)
-        )
-    }
-}
-
-@Composable
-private fun PulseStageRibbon(
-    phase: SpeedTestPhase,
-    pingMs: Int?,
-    downloadMbps: Double?,
-    uploadMbps: Double?,
-    score: Int?,
-    activeAccent: Color
-) {
-    val activeIdx = when (phase) {
-        SpeedTestPhase.PING -> 0
-        SpeedTestPhase.DOWNLOAD -> 1
-        SpeedTestPhase.UPLOAD -> 2
-        SpeedTestPhase.COMPLETED -> 3
-        else -> -1
-    }
-
-    val stages = listOf(
-        StageItem("LATENCY", pingMs?.let { "$it ms" } ?: "—"),
-        StageItem("DOWN", downloadMbps?.let { NetworkSpeedTestEngine.formatMbps(it) } ?: "—"),
-        StageItem("UP", uploadMbps?.let { NetworkSpeedTestEngine.formatMbps(it) } ?: "—"),
-        StageItem("SCORE", score?.let { "$it/100" } ?: "—")
-    )
-
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        modifier = Modifier.fillMaxWidth()
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 1.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .widthIn(max = 840.dp)
     ) {
-        stages.forEachIndexed { idx, item ->
-            val isCurrent = activeIdx == idx && phase != SpeedTestPhase.COMPLETED
-            val isCompleted = activeIdx > idx || phase == SpeedTestPhase.COMPLETED
-            val accent = when {
-                isCurrent -> activeAccent
-                isCompleted -> ShieldEmerald
-                else -> Color.White.copy(alpha = 0.25f)
-            }
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = if (isCurrent) accent.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.055f),
-                border = BorderStroke(
-                    width = if (isCurrent) 1.2.dp else 1.dp,
-                    color = if (isCurrent) accent.copy(alpha = 0.7f) else Color.White.copy(alpha = 0.08f)
-                ),
-                modifier = Modifier.weight(1f)
-            ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp)
-                ) {
-                    Text(
-                        text = item.label,
-                        fontSize = 8.5.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = if (isCurrent || isCompleted) accent else Color.White.copy(alpha = 0.48f),
-                        letterSpacing = 0.6.sp,
-                        maxLines = 1
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(4.dp)
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(
+                                MaterialTheme.colorScheme.primary,
+                                VeltoIndigo,
+                                ShieldEmerald
+                            )
+                        )
                     )
-                    Spacer(Modifier.height(2.dp))
+            )
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.padding(16.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.NetworkCheck,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = "VELTO NETLAB",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = FontWeight.ExtraBold,
+                                        letterSpacing = 0.9.sp
+                                    ),
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (isCloudSynced) ShieldEmerald.copy(alpha = 0.14f)
+                            else MaterialTheme.colorScheme.surfaceContainerHigh
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (isCloudSynced) Icons.Filled.CloudDone else Icons.Outlined.CloudOff,
+                                    contentDescription = if (isCloudSynced) "Cloud sync active" else "Local history only",
+                                    tint = if (isCloudSynced) ShieldEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = if (isCloudSynced) "Cloud Synced" else "Local Only",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = if (isCloudSynced) ShieldEmerald else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+
+                    IconButton(
+                        onClick = onRefreshDiagnostics,
+                        enabled = !state.isFetchingDiagnostics && !state.isRunning,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("speed_test_refresh_info")
+                    ) {
+                        if (state.isFetchingDiagnostics) {
+                            CircularProgressIndicator(
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Filled.Refresh,
+                                contentDescription = "Refresh network details",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(
-                        text = item.value,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (isCurrent || isCompleted) Color.White else Color.White.copy(alpha = 0.58f),
-                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                        text = state.networkTypeLabel,
+                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = listOf(state.ispName, state.locationLabel)
+                            .filter { it.isNotBlank() && it != "Detecting..." }
+                            .joinToString(" · ")
+                            .ifBlank { "Detecting carrier and location..." },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.horizontalScroll(rememberScrollState())
+                ) {
+                    InfoPill(label = "IP", value = state.publicIp)
+                    InfoPill(label = "Edge", value = state.serverEdgeNode)
+                    InfoPill(label = "Proto", value = state.protocolLabel.substringBefore(" ·"))
+                }
             }
         }
     }
 }
 
-private data class StageItem(val label: String, val value: String)
-
 @Composable
-private fun DualChannelTrackRow(
-    label: String,
-    progress: Float,
-    barColors: List<Color>,
-    badgeText: String
-) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        modifier = Modifier.fillMaxWidth()
+private fun InfoPill(label: String, value: String) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
     ) {
-        Text(
-            text = label,
-            fontSize = 9.sp,
-            fontWeight = FontWeight.ExtraBold,
-            color = Color.White.copy(alpha = 0.68f),
-            letterSpacing = 0.7.sp,
-            modifier = Modifier.width(34.dp)
-        )
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .height(7.dp)
-                .clip(RoundedCornerShape(6.dp))
-                .background(Color.White.copy(alpha = 0.09f))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
         ) {
-            if (progress > 0f) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(progress.coerceIn(0f, 1f))
-                        .fillMaxHeight()
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(Brush.horizontalGradient(barColors))
-                )
-            }
-        }
-        Text(
-            text = badgeText,
-            fontSize = 9.5.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = Color.White.copy(alpha = 0.76f),
-            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-            maxLines = 1
-        )
-    }
-}
-
-@Composable
-private fun PulseBentoGrid(state: NetworkSpeedTestState) {
-    val dlFraction = ((state.downloadMbps ?: 0.0) / 150.0).toFloat().coerceIn(0f, 1f)
-    val ulFraction = ((state.uploadMbps ?: 0.0) / 80.0).toFloat().coerceIn(0f, 1f)
-    val pingFraction = state.pingMs?.let { (1f - (it / 220f)).coerceIn(0.1f, 1f) } ?: 0f
-    val jitterFraction = state.jitterMs?.let { (1f - (it / 60f)).coerceIn(0.1f, 1f) } ?: 0f
-
-    BoxWithConstraints(
-        modifier = Modifier
-            .widthIn(max = 840.dp)
-            .fillMaxWidth()
-    ) {
-        val wide = maxWidth >= 680.dp
-        val tiles = listOf(
-            PulseTileData(
-                icon = Icons.Filled.ArrowDownward,
-                label = "DOWNLOAD",
-                value = NetworkSpeedTestEngine.formatMbps(state.downloadMbps),
-                unit = "Mbps",
-                caption = if (state.peakDownloadMbps > 0.0) {
-                    "Peak ${NetworkSpeedTestEngine.formatMbps(state.peakDownloadMbps)}"
-                } else "Downstream rate",
-                fraction = dlFraction,
-                tint = VeltoCyanBright,
-                active = state.phase == SpeedTestPhase.DOWNLOAD
-            ),
-            PulseTileData(
-                icon = Icons.Filled.ArrowUpward,
-                label = "UPLOAD",
-                value = NetworkSpeedTestEngine.formatMbps(state.uploadMbps),
-                unit = "Mbps",
-                caption = if (state.peakUploadMbps > 0.0) {
-                    "Peak ${NetworkSpeedTestEngine.formatMbps(state.peakUploadMbps)}"
-                } else "Upstream rate",
-                fraction = ulFraction,
-                tint = AmethystLight,
-                active = state.phase == SpeedTestPhase.UPLOAD
-            ),
-            PulseTileData(
-                icon = Icons.Filled.NetworkPing,
-                label = "LATENCY",
-                value = state.pingMs?.toString() ?: "—",
-                unit = "ms",
-                caption = "Round-trip RTT",
-                fraction = pingFraction,
-                tint = WarningAmber,
-                active = state.phase == SpeedTestPhase.PING
-            ),
-            PulseTileData(
-                icon = Icons.Filled.GraphicEq,
-                label = "JITTER",
-                value = state.jitterMs?.toString() ?: "—",
-                unit = "ms",
-                caption = "${state.packetLossPercent}% packet loss",
-                fraction = jitterFraction,
-                tint = ShieldEmerald,
-                active = false
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-        )
-
-        if (wide) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                tiles.forEach { data ->
-                    PulseBentoCard(data = data, modifier = Modifier.weight(1f))
-                }
-            }
-        } else {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    PulseBentoCard(data = tiles[0], modifier = Modifier.weight(1f))
-                    PulseBentoCard(data = tiles[1], modifier = Modifier.weight(1f))
-                }
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    PulseBentoCard(data = tiles[2], modifier = Modifier.weight(1f))
-                    PulseBentoCard(data = tiles[3], modifier = Modifier.weight(1f))
-                }
-            }
+            Text(
+                text = value,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Monospace
+                ),
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
 
-private data class PulseTileData(
-    val icon: ImageVector,
-    val label: String,
-    val value: String,
-    val unit: String,
-    val caption: String,
-    val fraction: Float,
-    val tint: Color,
-    val active: Boolean
-)
+@Composable
+private fun NetLabPrimaryMetricStrip(state: NetworkSpeedTestState) {
+    val downloadDisplay = when {
+        state.phase == SpeedTestPhase.DOWNLOAD -> state.liveSpeedMbps
+        state.downloadMbps != null -> state.downloadMbps
+        else -> null
+    }
+    val uploadDisplay = when {
+        state.phase == SpeedTestPhase.UPLOAD -> state.liveSpeedMbps
+        state.uploadMbps != null -> state.uploadMbps
+        else -> null
+    }
+
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .widthIn(max = 840.dp)
+    ) {
+        NetLabMetricTile(
+            label = "Download",
+            value = downloadDisplay?.let { formatMbps(it) } ?: "—",
+            unit = "Mbps",
+            subLabel = if (state.peakDownloadMbps > 0.0) "Peak ${formatMbps(state.peakDownloadMbps)}" else "Waiting",
+            accent = MaterialTheme.colorScheme.primary,
+            isActive = state.phase == SpeedTestPhase.DOWNLOAD,
+            icon = Icons.Filled.ArrowDownward,
+            modifier = Modifier.weight(1f)
+        )
+        NetLabMetricTile(
+            label = "Upload",
+            value = uploadDisplay?.let { formatMbps(it) } ?: "—",
+            unit = "Mbps",
+            subLabel = if (state.peakUploadMbps > 0.0) "Peak ${formatMbps(state.peakUploadMbps)}" else "Waiting",
+            accent = VeltoIndigo,
+            isActive = state.phase == SpeedTestPhase.UPLOAD,
+            icon = Icons.Filled.ArrowUpward,
+            modifier = Modifier.weight(1f)
+        )
+        NetLabMetricTile(
+            label = "Latency",
+            value = state.pingMs?.toString() ?: "—",
+            unit = "ms",
+            subLabel = if (state.jitterMs != null) "Jit ${state.jitterMs} · ${state.packetLossPercent}%" else "Ping RTT",
+            accent = WarningAmber,
+            isActive = state.phase == SpeedTestPhase.PING,
+            icon = Icons.Filled.NetworkPing,
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
 
 @Composable
-private fun PulseBentoCard(
-    data: PulseTileData,
+private fun NetLabMetricTile(
+    label: String,
+    value: String,
+    unit: String,
+    subLabel: String,
+    accent: Color,
+    isActive: Boolean,
+    icon: ImageVector,
     modifier: Modifier = Modifier
 ) {
+    val borderColor by animateColorAsState(
+        targetValue = if (isActive) accent else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+        label = "metric_tile_border"
+    )
     Surface(
         shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(
-            width = if (data.active) 1.5.dp else 1.dp,
-            color = if (data.active) data.tint else MaterialTheme.colorScheme.outlineVariant
-        ),
+        color = if (isActive) accent.copy(alpha = 0.07f) else MaterialTheme.colorScheme.surface,
+        border = BorderStroke(if (isActive) 1.5.dp else 1.dp, borderColor),
         modifier = modifier
     ) {
-        Row(modifier = Modifier.fillMaxWidth()) {
-            // Left vertical accent rail
+        Column(modifier = Modifier.fillMaxWidth()) {
             Box(
                 modifier = Modifier
-                    .width(4.dp)
-                    .height(114.dp)
-                    .background(
-                        if (data.active) data.tint else data.tint.copy(alpha = 0.45f)
-                    )
+                    .fillMaxWidth()
+                    .height(3.5.dp)
+                    .background(accent)
             )
             Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(horizontal = 12.dp, vertical = 12.dp)
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier.fillMaxWidth()
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Text(
-                        text = data.label,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        letterSpacing = 0.6.sp
-                    )
                     Icon(
-                        imageVector = data.icon,
-                        contentDescription = data.label,
-                        tint = data.tint,
-                        modifier = Modifier.size(16.dp)
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = accent,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
-                Spacer(Modifier.height(6.dp))
-                Row(verticalAlignment = Alignment.Bottom) {
+                Row(
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
                     Text(
-                        text = data.value,
-                        style = MaterialTheme.typography.headlineSmall.copy(fontFeatureSettings = "tnum"),
-                        fontWeight = FontWeight.ExtraBold,
-                        color = MaterialTheme.colorScheme.onSurface
+                        text = value,
+                        style = TextStyle(
+                            fontSize = 22.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontFeatureSettings = "tnum"
+                        ),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
-                    Spacer(Modifier.width(4.dp))
                     Text(
-                        text = data.unit,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        text = unit,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = accent,
                         modifier = Modifier.padding(bottom = 3.dp)
                     )
                 }
-                Spacer(Modifier.height(8.dp))
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(5.dp)
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant)
-                ) {
-                    if (data.fraction > 0f) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth(data.fraction)
-                                .height(5.dp)
-                                .clip(RoundedCornerShape(4.dp))
-                                .background(data.tint)
-                        )
-                    }
-                }
-                Spacer(Modifier.height(5.dp))
                 Text(
-                    text = data.caption,
+                    text = subLabel,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -1114,254 +594,49 @@ private fun PulseBentoCard(
 }
 
 @Composable
-private fun ExperienceReadinessCard(state: NetworkSpeedTestState) {
-    val dl = state.downloadMbps
-    val ul = state.uploadMbps
-    val ping = state.pingMs
+private fun NetLabControllerCard(
+    state: NetworkSpeedTestState,
+    isCloudSynced: Boolean,
+    onStart: () -> Unit,
+    onStop: () -> Unit
+) {
+    val animatedProgress by animateFloatAsState(
+        targetValue = state.progress.coerceIn(0f, 1f),
+        animationSpec = spring(stiffness = 180f),
+        label = "netlab_progress"
+    )
+    val activeStep = when (state.phase) {
+        SpeedTestPhase.IDLE -> 0
+        SpeedTestPhase.PING -> 1
+        SpeedTestPhase.DOWNLOAD -> 2
+        SpeedTestPhase.UPLOAD -> 3
+        SpeedTestPhase.COMPLETED -> 4
+        SpeedTestPhase.ERROR -> 0
+    }
 
-    val hasData = dl != null || ping != null
-    val streamGrade = when {
-        dl == null -> "Untested"
-        dl >= 25 -> "Ready"
-        dl >= 8 -> "HD OK"
-        else -> "Slow"
-    }
-    val gamingGrade = when {
-        ping == null -> "Untested"
-        ping <= 45 -> "Low Lag"
-        ping <= 95 -> "Playable"
-        else -> "High Ping"
-    }
-    val callGrade = when {
-        dl == null || ul == null -> "Untested"
-        dl >= 5 && ul >= 3 && (ping ?: 999) <= 120 -> "Smooth"
-        dl >= 2 -> "Fair"
-        else -> "Limited"
-    }
-    val webGrade = when {
-        dl == null -> "Untested"
-        dl >= 10 -> "Instant"
-        dl >= 3 -> "Good"
-        else -> "Basic"
-    }
+    val barColor by animateColorAsState(
+        targetValue = when (state.phase) {
+            SpeedTestPhase.PING -> WarningAmber
+            SpeedTestPhase.DOWNLOAD -> MaterialTheme.colorScheme.primary
+            SpeedTestPhase.UPLOAD -> VeltoIndigo
+            SpeedTestPhase.COMPLETED -> ShieldEmerald
+            SpeedTestPhase.ERROR -> DangerRose
+            SpeedTestPhase.IDLE -> MaterialTheme.colorScheme.primary
+        },
+        label = "netlab_bar_color"
+    )
 
     Surface(
         shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
         modifier = Modifier
-            .widthIn(max = 840.dp)
             .fillMaxWidth()
+            .widthIn(max = 840.dp)
     ) {
         Column(
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier.padding(16.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    text = "CONNECTION READINESS",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    letterSpacing = 0.7.sp
-                )
-                Text(
-                    text = if (hasData) "Live measured" else "Run Pulse to score",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                ReadinessBadge(Icons.Filled.LiveTv, "4K Stream", streamGrade, readinessColor(streamGrade), Modifier.weight(1f))
-                ReadinessBadge(Icons.Filled.SportsEsports, "Gaming", gamingGrade, readinessColor(gamingGrade), Modifier.weight(1f))
-                ReadinessBadge(Icons.Filled.Videocam, "HD Calls", callGrade, readinessColor(callGrade), Modifier.weight(1f))
-                ReadinessBadge(Icons.Filled.Public, "Browsing", webGrade, readinessColor(webGrade), Modifier.weight(1f))
-            }
-        }
-    }
-}
-
-private fun readinessColor(grade: String): Color = when (grade) {
-    "Ready", "Low Lag", "Smooth", "Instant" -> ShieldEmerald
-    "HD OK", "Playable", "Fair", "Good" -> WarningAmber
-    "Untested" -> Color(0xFF94A3B8)
-    else -> DangerRose
-}
-
-@Composable
-private fun ReadinessBadge(
-    icon: ImageVector,
-    label: String,
-    grade: String,
-    color: Color,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = color.copy(alpha = 0.1f),
-        border = BorderStroke(1.dp, color.copy(alpha = 0.25f)),
-        modifier = modifier
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp)
-        ) {
-            Icon(icon, contentDescription = label, tint = color, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = label,
-                fontSize = 10.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = grade,
-                fontSize = 9.sp,
-                fontWeight = FontWeight.Bold,
-                color = color,
-                maxLines = 1
-            )
-        }
-    }
-}
-
-@Composable
-private fun PulseDiagnosticsCard(state: NetworkSpeedTestState) {
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier
-            .widthIn(max = 840.dp)
-            .fillMaxWidth()
-            .testTag("speed_test_diagnostics_card")
-    ) {
-        Column(
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier.padding(16.dp)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(ShieldEmerald)
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = "NETWORK & HARDWARE SPECS",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    letterSpacing = 0.7.sp
-                )
-            }
-
-            PulseSpecRow(
-                icon = Icons.Filled.Dns,
-                label = "Test Endpoint",
-                primaryValue = "${state.serverLabel} (${state.serverEdgeNode})",
-                secondaryValue = "${state.serverHost} · IP ${state.serverIp} · ${state.protocolLabel}",
-                tint = VeltoIndigo
-            )
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-            PulseSpecRow(
-                icon = Icons.Filled.Language,
-                label = "Public & Local IP",
-                primaryValue = "Public: ${state.publicIp}",
-                secondaryValue = "Local: ${state.localIp} · ${state.locationLabel}",
-                tint = VeltoCyanBright
-            )
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-            PulseSpecRow(
-                icon = Icons.Filled.Router,
-                label = "Carrier & Interface",
-                primaryValue = "${state.networkTypeLabel} · ${state.ispName}",
-                secondaryValue = "${state.networkInterfaceName} · DNS ${state.dnsServers} · ${state.linkSpecsLabel}",
-                tint = ShieldEmerald
-            )
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-            PulseSpecRow(
-                icon = Icons.Filled.PhoneAndroid,
-                label = "Client Device",
-                primaryValue = state.deviceName.ifBlank { "Android Device" },
-                secondaryValue = state.deviceOsLabel.ifBlank { "Velto-Browser Native Engine" },
-                tint = AmethystLight
-            )
-        }
-    }
-}
-
-@Composable
-private fun PulseSpecRow(
-    icon: ImageVector,
-    label: String,
-    primaryValue: String,
-    secondaryValue: String,
-    tint: Color
-) {
-    Row(
-        verticalAlignment = Alignment.Top,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .size(34.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(tint.copy(alpha = 0.14f))
-        ) {
-            Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(18.dp))
-        }
-        Spacer(Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontWeight = FontWeight.Bold
-            )
-            Text(
-                text = primaryValue,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Text(
-                text = secondaryValue,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-    }
-}
-
-@Composable
-private fun PulseHistoryRow(entry: SpeedTestHistoryEntry) {
-    val total = (entry.downloadMbps + entry.uploadMbps).coerceAtLeast(0.1)
-    val downWeight = (entry.downloadMbps / total).toFloat().coerceIn(0.08f, 0.92f)
-    val upWeight = (1f - downWeight).coerceAtLeast(0.08f)
-
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier
-            .widthIn(max = 840.dp)
-            .fillMaxWidth()
-    ) {
-        Column(
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -1370,74 +645,830 @@ private fun PulseHistoryRow(entry: SpeedTestHistoryEntry) {
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = entry.networkLabel,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        text = state.phase.label,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = when {
+                            state.isRunning -> "Active · ${String.format(Locale.US, "%.1f", state.bytesTransferredMb)} MB transferred"
+                            state.phase == SpeedTestPhase.COMPLETED && isCloudSynced ->
+                                "Result archived locally & synced to cloud"
+                            state.phase == SpeedTestPhase.COMPLETED ->
+                                "Result saved locally · sign in to sync daily to cloud"
+                            else -> "Multi-stream HTTPS benchmark via ${state.serverLabel}"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Text(
-                        text = "${entry.timestampLabel} · Ping ${entry.pingMs} ms · Jitter ${entry.jitterMs} ms",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                }
+
+                if (state.isRunning) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = barColor.copy(alpha = 0.14f)
+                    ) {
+                        Text(
+                            text = if (state.phase == SpeedTestPhase.PING) {
+                                "${state.pingMs ?: "…"} ms"
+                            } else {
+                                "${formatMbps(state.liveSpeedMbps)} Mbps"
+                            },
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            color = barColor,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
+                    }
+                }
+            }
+
+            // Clean 4-step progress stepper
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(8.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(if (state.phase == SpeedTestPhase.COMPLETED) 1f else animatedProgress)
+                            .height(8.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(barColor)
                     )
                 }
+
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
+                    StepLabel("1. Latency", activeStep == 1, activeStep > 1, WarningAmber)
+                    StepLabel("2. Download", activeStep == 2, activeStep > 2, MaterialTheme.colorScheme.primary)
+                    StepLabel("3. Upload", activeStep == 3, activeStep > 3, VeltoIndigo)
+                    StepLabel("4. Saved", false, activeStep >= 4, ShieldEmerald)
+                }
+            }
+
+            if (state.errorMessage != null) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = DangerRose.copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, DangerRose.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.ErrorOutline,
+                            contentDescription = null,
+                            tint = DangerRose,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = state.errorMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+            }
+
+            if (state.isRunning) {
+                Button(
+                    onClick = onStop,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = DangerRose,
+                        contentColor = Color.White
+                    ),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
+                        .testTag("speed_test_stop_button")
+                ) {
+                    Icon(Icons.Filled.Stop, contentDescription = null, modifier = Modifier.size(20.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "↓ ${NetworkSpeedTestEngine.formatMbps(entry.downloadMbps)}",
-                        style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
-                        color = VeltoCyanBright,
-                        fontWeight = FontWeight.Bold
+                        text = "Stop Diagnostic Test",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
                     )
+                }
+            } else {
+                Button(
+                    onClick = onStart,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    ),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
+                        .testTag("speed_test_start_button")
+                ) {
+                    Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(22.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "↑ ${NetworkSpeedTestEngine.formatMbps(entry.uploadMbps)}",
-                        style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
-                        color = AmethystLight,
-                        fontWeight = FontWeight.Bold
+                        text = if (state.phase == SpeedTestPhase.COMPLETED) "Run New Speed Test" else "Start Speed Test",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun StepLabel(
+    text: String,
+    isActive: Boolean,
+    isDone: Boolean,
+    accent: Color
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        if (isDone) {
+            Icon(
+                imageVector = Icons.Filled.CheckCircle,
+                contentDescription = null,
+                tint = accent,
+                modifier = Modifier.size(12.dp)
+            )
+        }
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontWeight = if (isActive || isDone) FontWeight.Bold else FontWeight.Medium
+            ),
+            color = when {
+                isActive || isDone -> accent
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
+            }
+        )
+    }
+}
+
+@Composable
+private fun NetLabTelemetryChartCard(state: NetworkSpeedTestState) {
+    val downloadColor = MaterialTheme.colorScheme.primary
+    val uploadColor = VeltoIndigo
+    val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+    val downloadSamples = state.downloadSamplesMbps
+    val uploadSamples = state.uploadSamplesMbps
+
+    val maxSample = remember(downloadSamples, uploadSamples) {
+        val peak = max(downloadSamples.maxOrNull() ?: 0.0, uploadSamples.maxOrNull() ?: 0.0)
+        when {
+            peak <= 10.0 -> 20.0
+            peak <= 50.0 -> 60.0
+            peak <= 100.0 -> 120.0
+            else -> (peak * 1.18).roundToInt().toDouble()
+        }
+    }
+
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .widthIn(max = 840.dp)
+    ) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.padding(16.dp)
+        ) {
             Row(
-                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = "Throughput Telemetry",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    ChartLegendChip("DL", downloadColor, downloadSamples.size)
+                    ChartLegendChip("UL", uploadColor, uploadSamples.size)
+                }
+            }
+
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(5.dp)
+                    .height(158.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                    .padding(horizontal = 10.dp, vertical = 12.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .weight(downWeight)
-                        .height(5.dp)
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(VeltoCyanBright)
+                if (downloadSamples.isEmpty() && uploadSamples.isEmpty()) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        Text(
+                            text = "No live samples yet",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = "Dual-series download and upload curves stream here during tests",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
+                        )
+                    }
+                } else {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val w = size.width
+                        val h = size.height
+                        val dash = PathEffect.dashPathEffect(floatArrayOf(8f, 8f), 0f)
+
+                        // Horizontal dashed gridlines
+                        for (i in 0..3) {
+                            val y = h * (i / 3f)
+                            drawLine(
+                                color = gridColor,
+                                start = Offset(0f, y),
+                                end = Offset(w, y),
+                                strokeWidth = 1.dp.toPx(),
+                                pathEffect = if (i == 3) null else dash
+                            )
+                        }
+
+                        fun drawSeries(samples: List<Double>, color: Color) {
+                            if (samples.isEmpty()) return
+                            val stepX = if (samples.size <= 1) w else w / (samples.size - 1).toFloat()
+                            val points = samples.mapIndexed { idx, value ->
+                                val x = if (samples.size == 1) w * 0.5f else idx * stepX
+                                val norm = (value / maxSample).coerceIn(0.0, 1.0).toFloat()
+                                val y = h - (norm * (h - 8f)) - 4f
+                                Offset(x, y)
+                            }
+
+                            val linePath = Path().apply {
+                                moveTo(points.first().x, points.first().y)
+                                for (i in 1 until points.size) {
+                                    val prev = points[i - 1]
+                                    val curr = points[i]
+                                    val midX = (prev.x + curr.x) / 2f
+                                    cubicTo(midX, prev.y, midX, curr.y, curr.x, curr.y)
+                                }
+                            }
+
+                            val areaPath = Path().apply {
+                                addPath(linePath)
+                                lineTo(points.last().x, h)
+                                lineTo(points.first().x, h)
+                                close()
+                            }
+
+                            drawPath(
+                                path = areaPath,
+                                brush = Brush.verticalGradient(
+                                    colors = listOf(color.copy(alpha = 0.24f), Color.Transparent),
+                                    startY = 0f,
+                                    endY = h
+                                )
+                            )
+                            drawPath(
+                                path = linePath,
+                                color = color,
+                                style = Stroke(
+                                    width = 2.6.dp.toPx(),
+                                    cap = StrokeCap.Round,
+                                    join = StrokeJoin.Round
+                                )
+                            )
+
+                            val tip = points.last()
+                            drawCircle(color = color.copy(alpha = 0.22f), radius = 7.dp.toPx(), center = tip)
+                            drawCircle(color = color, radius = 3.5.dp.toPx(), center = tip)
+                        }
+
+                        drawSeries(downloadSamples, downloadColor)
+                        drawSeries(uploadSamples, uploadColor)
+                    }
+
+                    Row(
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .align(Alignment.TopStart)
+                    ) {
+                        Text(
+                            text = "${maxSample.roundToInt()} Mbps",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = "0 Mbps",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChartLegendChip(label: String, color: Color, count: Int) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(8.dp)
+                .clip(CircleShape)
+                .background(color)
+        )
+        Text(
+            text = if (count > 0) "$label ($count)" else label,
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+@Composable
+private fun NetLabReadinessCard(state: NetworkSpeedTestState) {
+    val dl = state.downloadMbps ?: 0.0
+    val ul = state.uploadMbps ?: 0.0
+    val ping = state.pingMs ?: 999
+    val hasResult = state.downloadMbps != null || state.pingMs != null
+
+    val streamingRating = when {
+        !hasResult -> "Pending" to MaterialTheme.colorScheme.onSurfaceVariant
+        dl >= 25.0 -> "Ultra 4K" to ShieldEmerald
+        dl >= 8.0 -> "1080p HD" to WarningAmber
+        else -> "Standard" to DangerRose
+    }
+    val gamingRating = when {
+        !hasResult -> "Pending" to MaterialTheme.colorScheme.onSurfaceVariant
+        ping <= 45 -> "Low Lag" to ShieldEmerald
+        ping <= 95 -> "Playable" to WarningAmber
+        else -> "High Ping" to DangerRose
+    }
+    val videoRating = when {
+        !hasResult -> "Pending" to MaterialTheme.colorScheme.onSurfaceVariant
+        dl >= 5.0 && ul >= 3.0 -> "Crisp HD" to ShieldEmerald
+        dl >= 2.0 && ul >= 1.0 -> "Stable" to WarningAmber
+        else -> "Limited" to DangerRose
+    }
+    val webRating = when {
+        !hasResult -> "Pending" to MaterialTheme.colorScheme.onSurfaceVariant
+        dl >= 10.0 && ping <= 120 -> "Instant" to ShieldEmerald
+        dl >= 2.0 -> "Smooth" to WarningAmber
+        else -> "Slow" to DangerRose
+    }
+
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .widthIn(max = 840.dp)
+    ) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.padding(16.dp)
+        ) {
+            Text(
+                text = "Experience Readiness",
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                ReadinessTile(Icons.Filled.LiveTv, "4K Streaming", streamingRating.first, streamingRating.second, Modifier.weight(1f))
+                ReadinessTile(Icons.Filled.SportsEsports, "Online Gaming", gamingRating.first, gamingRating.second, Modifier.weight(1f))
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                ReadinessTile(Icons.Filled.Videocam, "HD Video Calls", videoRating.first, videoRating.second, Modifier.weight(1f))
+                ReadinessTile(Icons.Filled.Language, "Web Browsing", webRating.first, webRating.second, Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReadinessTile(
+    icon: ImageVector,
+    title: String,
+    rating: String,
+    tint: Color,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = modifier
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.padding(12.dp)
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(tint.copy(alpha = 0.14f))
+            ) {
+                Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
-                Box(
-                    modifier = Modifier
-                        .weight(upWeight)
-                        .height(5.dp)
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(AmethystLight)
+                Text(
+                    text = rating,
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    color = tint,
+                    maxLines = 1
                 )
             }
         }
     }
 }
 
-private fun speedToScaleFraction(mbps: Double): Float {
-    if (mbps <= 0.0) return 0f
-    val maxLog = ln(501.0)
-    return (ln(mbps.coerceAtMost(500.0) + 1.0) / maxLog).toFloat().coerceIn(0f, 1f)
+@Composable
+private fun NetLabDiagnosticsCard(state: NetworkSpeedTestState) {
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .widthIn(max = 840.dp)
+            .testTag("speed_test_diagnostics_card")
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(bottom = 10.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Router,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = "Network & Device Specs",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+
+            SpecRow("Test Endpoint", "${state.serverLabel} (${state.serverHost})")
+            SpecRow("Server IP & Node", "${state.serverIp} · ${state.serverEdgeNode}")
+            SpecRow("Public / Local IP", "${state.publicIp} / ${state.localIp}")
+            SpecRow("Interface & Link", "${state.networkInterfaceName} · ${state.linkSpecsLabel}")
+            SpecRow("DNS Servers", state.dnsServers)
+            SpecRow("Device", listOf(state.deviceName, state.deviceOsLabel).filter { it.isNotBlank() }.joinToString(" · "), showDivider = false)
+        }
+    }
 }
 
-private fun computeConnectionScore(state: NetworkSpeedTestState): Int? {
-    val dl = state.downloadMbps ?: return null
-    val ul = state.uploadMbps ?: return null
-    val ping = state.pingMs ?: return null
-    val dlPts = (speedToScaleFraction(dl) * 55f)
-    val ulPts = (speedToScaleFraction(ul) * 25f)
-    val pingPts = (1f - (ping / 220f)).coerceIn(0f, 1f) * 20f
-    return (dlPts + ulPts + pingPts).roundToInt().coerceIn(0, 100)
+@Composable
+private fun SpecRow(label: String, value: String, showDivider: Boolean = true) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 8.dp)
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.widthIn(min = 104.dp).padding(end = 10.dp)
+            )
+            Text(
+                text = value.ifBlank { "—" },
+                style = MaterialTheme.typography.bodySmall.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    fontFamily = FontFamily.Monospace
+                ),
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+        }
+        if (showDivider) {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+        }
+    }
+}
+
+@Composable
+private fun NetLabHistoryHeader(
+    totalCount: Int,
+    dayCount: Int,
+    isCloudSynced: Boolean,
+    dayGroups: List<DayHistoryGroup>,
+    selectedDateFilter: String,
+    onSelectDay: (String) -> Unit,
+    onClearAll: () -> Unit
+) {
+    Column(
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .widthIn(max = 840.dp)
+            .padding(top = 6.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Daily Network History",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = when {
+                        totalCount == 0 -> if (isCloudSynced) "Every test saves daily to your cloud archive" else "Every test saves daily on this device"
+                        isCloudSynced -> "$totalCount saved across $dayCount day(s) · synced daily to cloud"
+                        else -> "$totalCount saved across $dayCount day(s) · stored locally"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            if (totalCount > 0) {
+                TextButton(
+                    onClick = onClearAll,
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("speed_test_clear_history")
+                ) {
+                    Text(
+                        text = "Clear All",
+                        color = DangerRose,
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
+                    )
+                }
+            }
+        }
+
+        if (dayGroups.isNotEmpty()) {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                item(key = "filter_all") {
+                    FilterChip(
+                        selected = selectedDateFilter == FILTER_ALL_DAYS,
+                        onClick = { onSelectDay(FILTER_ALL_DAYS) },
+                        label = { Text("All Days ($totalCount)") },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                        ),
+                        modifier = Modifier.testTag("netlab_filter_all")
+                    )
+                }
+                items(dayGroups, key = { "filter_${it.dateKey}" }) { group ->
+                    val shortTitle = group.displayTitle.substringBefore(" ·")
+                    FilterChip(
+                        selected = selectedDateFilter == group.dateKey,
+                        onClick = { onSelectDay(group.dateKey) },
+                        label = { Text("$shortTitle (${group.entries.size})") },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                        ),
+                        modifier = Modifier.testTag("netlab_filter_${group.dateKey}")
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NetLabHistoryRow(
+    entry: SpeedTestHistoryEntry,
+    onDelete: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .widthIn(max = 840.dp)
+            .testTag("netlab_history_row_${entry.id}")
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.padding(start = 12.dp, top = 10.dp, bottom = 10.dp, end = 4.dp)
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f))
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Wifi,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(19.dp)
+                )
+            }
+
+            Column(
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = entry.networkLabel,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Icon(
+                        imageVector = if (entry.syncedToCloud) Icons.Filled.CloudDone else Icons.Outlined.CloudQueue,
+                        contentDescription = if (entry.syncedToCloud) "Saved in cloud" else "Saved locally",
+                        tint = if (entry.syncedToCloud) ShieldEmerald else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
+
+                val metaLine = listOf(entry.timestampLabel, entry.ispName, entry.locationLabel)
+                    .filter { it.isNotBlank() && it != "Detecting..." && it != "Unknown ISP" }
+                    .joinToString(" · ")
+                Text(
+                    text = metaLine.ifBlank { entry.publicIp.ifBlank { "Saved speed check" } },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.padding(top = 2.dp)
+                ) {
+                    Text(
+                        text = "↓ ${formatMbps(entry.downloadMbps)} Mbps",
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontFeatureSettings = "tnum"
+                        ),
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = "↑ ${formatMbps(entry.uploadMbps)} Mbps",
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontFeatureSettings = "tnum"
+                        ),
+                        color = VeltoIndigo
+                    )
+                    Text(
+                        text = "${entry.pingMs} ms",
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            fontFeatureSettings = "tnum"
+                        ),
+                        color = WarningAmber
+                    )
+                }
+            }
+
+            IconButton(
+                onClick = onDelete,
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("speed_test_delete_${entry.id}")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.DeleteOutline,
+                    contentDescription = "Delete test result",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun NetLabEmptyHistoryCard(isCloudSynced: Boolean) {
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .widthIn(max = 840.dp)
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.padding(24.dp)
+        ) {
+            Icon(
+                imageVector = if (isCloudSynced) Icons.Filled.CloudDone else Icons.Filled.NetworkCheck,
+                contentDescription = null,
+                tint = if (isCloudSynced) ShieldEmerald else MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(28.dp)
+            )
+            Text(
+                text = "No network tests archived yet",
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = if (isCloudSynced) {
+                    "Run a test above to log download, upload, latency, and carrier details into your daily cloud archive."
+                } else {
+                    "Run a test above to save results by day on this device. Sign in to mirror every run to cloud sync."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+private fun groupHistoryByDay(
+    entries: List<SpeedTestHistoryEntry>,
+    todayKey: String,
+    yesterdayKey: String
+): List<DayHistoryGroup> {
+    if (entries.isEmpty()) return emptyList()
+    return entries
+        .sortedByDescending { it.testedAtMs }
+        .groupBy { entry ->
+            when {
+                entry.dateKey.isNotBlank() -> entry.dateKey
+                entry.testedAtMs > 0L -> formatDayKey(Date(entry.testedAtMs))
+                else -> todayKey
+            }
+        }
+        .toList()
+        .sortedByDescending { it.first }
+        .map { (key, list) ->
+            val fallbackLabel = list.firstOrNull { it.dateLabel.isNotBlank() }?.dateLabel ?: key
+            val title = when (key) {
+                todayKey -> "Today · $fallbackLabel"
+                yesterdayKey -> "Yesterday · $fallbackLabel"
+                else -> fallbackLabel
+            }
+            DayHistoryGroup(
+                dateKey = key,
+                displayTitle = title,
+                entries = list
+            )
+        }
+}
+
+private fun formatDayKey(date: Date): String {
+    return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(date)
+}
+
+private fun formatMbps(value: Double): String {
+    return if (value >= 100.0) {
+        String.format(Locale.US, "%.0f", value)
+    } else {
+        String.format(Locale.US, "%.1f", value)
+    }
 }

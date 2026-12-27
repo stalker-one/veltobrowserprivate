@@ -232,6 +232,43 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "SpeedTestHistoryEntry": {
+      "title": "SpeedTestHistoryEntry",
+      "description": "Daily network speed test telemetry record under /users/{userId}/speedTestHistory/{entryId}.",
+      "type": "object",
+      "properties": {
+        "networkLabel": { "type": "string" },
+        "pingMs": { "type": "integer" },
+        "jitterMs": { "type": "integer" },
+        "packetLossPercent": { "type": "integer" },
+        "downloadMbps": { "type": "number" },
+        "uploadMbps": { "type": "number" },
+        "timestampLabel": { "type": "string" },
+        "dateKey": { "type": "string" },
+        "dateLabel": { "type": "string" },
+        "testedAtMs": { "type": "integer" },
+        "ispName": { "type": "string" },
+        "publicIp": { "type": "string" },
+        "locationLabel": { "type": "string" },
+        "serverLabel": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "networkLabel",
+        "pingMs",
+        "jitterMs",
+        "packetLossPercent",
+        "downloadMbps",
+        "uploadMbps",
+        "timestampLabel",
+        "dateKey",
+        "dateLabel",
+        "testedAtMs",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -280,6 +317,11 @@
         "path": "/users/{userId}/downloads/{dlId}",
         "entity": "DownloadRecord",
         "description": "Owner-only synced download history metadata."
+      },
+      {
+        "path": "/users/{userId}/speedTestHistory/{entryId}",
+        "entity": "SpeedTestHistoryEntry",
+        "description": "Owner-only daily synced network speed test history."
       }
     ]
   }

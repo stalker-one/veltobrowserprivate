@@ -40,6 +40,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import org.json.JSONArray
 import org.json.JSONObject
 
 object NetworkSpeedTestEngine {
@@ -51,6 +52,105 @@ object NetworkSpeedTestEngine {
     private val observerCount = AtomicInteger(0)
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var observedConnectivityManager: ConnectivityManager? = null
+    @Volatile
+    private var onTestCompletedCallback: ((SpeedTestHistoryEntry) -> Unit)? = null
+    @Volatile
+    private var activeHistoryScope: String = "local_device"
+
+    fun setTestCompletedListener(listener: ((SpeedTestHistoryEntry) -> Unit)?) {
+        onTestCompletedCallback = listener
+    }
+
+    fun attachHistoryScope(context: Context, userId: String) {
+        val safeUid = userId.trim().ifBlank { "local_device" }.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+        activeHistoryScope = safeUid
+        val localItems = loadHistoryFromPrefs(context.applicationContext, safeUid)
+        _state.update { it.copy(history = localItems) }
+    }
+
+    fun replaceHistory(items: List<SpeedTestHistoryEntry>) {
+        val sorted = items.distinctBy { it.id }
+            .sortedByDescending { it.testedAtMs }
+            .take(200)
+        _state.update { it.copy(history = sorted) }
+    }
+
+    fun persistHistoryLocally(context: Context, userId: String, items: List<SpeedTestHistoryEntry>) {
+        val safeUid = userId.trim().ifBlank { "local_device" }.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+        saveHistoryToPrefs(context.applicationContext, safeUid, items.take(200))
+    }
+
+    fun removeHistoryEntry(context: Context, userId: String, id: String) {
+        val safeUid = userId.trim().ifBlank { "local_device" }.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+        val updated = _state.value.history.filterNot { it.id == id }
+        _state.update { it.copy(history = updated) }
+        saveHistoryToPrefs(context.applicationContext, safeUid, updated)
+    }
+
+    fun clearAllHistoryLocally(context: Context, userId: String) {
+        val safeUid = userId.trim().ifBlank { "local_device" }.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+        _state.update { it.copy(history = emptyList()) }
+        saveHistoryToPrefs(context.applicationContext, safeUid, emptyList())
+    }
+
+    private fun loadHistoryFromPrefs(appContext: Context, safeUid: String): List<SpeedTestHistoryEntry> {
+        return runCatching {
+            val prefs = appContext.getSharedPreferences("velto_network_history_$safeUid", Context.MODE_PRIVATE)
+            val raw = prefs.getString("entries_json", null) ?: return emptyList()
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { i ->
+                val obj = arr.optJSONObject(i) ?: return@mapNotNull null
+                SpeedTestHistoryEntry(
+                    id = obj.optString("id").takeIf { it.isNotBlank() } ?: return@mapNotNull null,
+                    networkLabel = obj.optString("networkLabel", "Network"),
+                    pingMs = obj.optInt("pingMs", 0),
+                    jitterMs = obj.optInt("jitterMs", 0),
+                    downloadMbps = obj.optDouble("downloadMbps", 0.0),
+                    uploadMbps = obj.optDouble("uploadMbps", 0.0),
+                    timestampLabel = obj.optString("timestampLabel", ""),
+                    dateKey = obj.optString("dateKey", ""),
+                    dateLabel = obj.optString("dateLabel", ""),
+                    testedAtMs = obj.optLong("testedAtMs", 0L),
+                    ispName = obj.optString("ispName", ""),
+                    publicIp = obj.optString("publicIp", ""),
+                    locationLabel = obj.optString("locationLabel", ""),
+                    serverLabel = obj.optString("serverLabel", ""),
+                    packetLossPercent = obj.optInt("packetLossPercent", 0),
+                    syncedToCloud = obj.optBoolean("syncedToCloud", false)
+                )
+            }.sortedByDescending { it.testedAtMs }.take(200)
+        }.getOrDefault(emptyList())
+    }
+
+    private fun saveHistoryToPrefs(appContext: Context, safeUid: String, items: List<SpeedTestHistoryEntry>) {
+        runCatching {
+            val arr = JSONArray()
+            items.take(200).forEach { e ->
+                arr.put(JSONObject().apply {
+                    put("id", e.id)
+                    put("networkLabel", e.networkLabel)
+                    put("pingMs", e.pingMs)
+                    put("jitterMs", e.jitterMs)
+                    put("downloadMbps", e.downloadMbps)
+                    put("uploadMbps", e.uploadMbps)
+                    put("timestampLabel", e.timestampLabel)
+                    put("dateKey", e.dateKey)
+                    put("dateLabel", e.dateLabel)
+                    put("testedAtMs", e.testedAtMs)
+                    put("ispName", e.ispName)
+                    put("publicIp", e.publicIp)
+                    put("locationLabel", e.locationLabel)
+                    put("serverLabel", e.serverLabel)
+                    put("packetLossPercent", e.packetLossPercent)
+                    put("syncedToCloud", e.syncedToCloud)
+                })
+            }
+            appContext.getSharedPreferences("velto_network_history_$safeUid", Context.MODE_PRIVATE)
+                .edit()
+                .putString("entries_json", arr.toString())
+                .apply()
+        }
+    }
 
     private val _state = MutableStateFlow(
         NetworkSpeedTestState(
@@ -347,16 +447,35 @@ object NetworkSpeedTestEngine {
                 }
 
                 val uploadMbps = measureUploadMbps(proxy)
-                val timestamp = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date())
+                val nowMs = System.currentTimeMillis()
+                val nowDate = Date(nowMs)
+                val timestamp = SimpleDateFormat("h:mm a", Locale.getDefault()).format(nowDate)
+                val dateKey = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(nowDate)
+                val dateLabel = SimpleDateFormat("MMM d, yyyy", Locale.getDefault()).format(nowDate)
+                val currentSnap = _state.value
                 val completedEntry = SpeedTestHistoryEntry(
-                    id = UUID.randomUUID().toString().take(8),
+                    id = "st_${nowMs}_${UUID.randomUUID().toString().take(6)}",
                     networkLabel = localNet.transportLabel,
                     pingMs = pingResult.pingMs,
                     jitterMs = pingResult.jitterMs,
                     downloadMbps = downloadResult.finalMbps,
                     uploadMbps = uploadMbps,
-                    timestampLabel = timestamp
+                    timestampLabel = timestamp,
+                    dateKey = dateKey,
+                    dateLabel = dateLabel,
+                    testedAtMs = nowMs,
+                    ispName = currentSnap.ispName.takeUnless { it == "Detecting..." }.orEmpty(),
+                    publicIp = currentSnap.publicIp.takeUnless { it == "Detecting..." }.orEmpty(),
+                    locationLabel = currentSnap.locationLabel.takeUnless { it == "Detecting..." }.orEmpty(),
+                    serverLabel = downloadResult.serverLabel,
+                    packetLossPercent = pingResult.packetLossPercent,
+                    syncedToCloud = false
                 )
+
+                val mergedHistory = (listOf(completedEntry) + currentSnap.history)
+                    .distinctBy { it.id }
+                    .take(200)
+                saveHistoryToPrefs(appContext, activeHistoryScope, mergedHistory)
 
                 _state.update { current ->
                     current.copy(
@@ -365,9 +484,10 @@ object NetworkSpeedTestEngine {
                         liveSpeedMbps = downloadResult.finalMbps,
                         downloadMbps = downloadResult.finalMbps,
                         uploadMbps = uploadMbps,
-                        history = (listOf(completedEntry) + current.history).take(6)
+                        history = mergedHistory
                     )
                 }
+                onTestCompletedCallback?.invoke(completedEntry)
             } catch (_: CancellationException) {
                 _state.update {
                     it.copy(

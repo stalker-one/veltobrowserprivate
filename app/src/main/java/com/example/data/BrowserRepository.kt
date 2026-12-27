@@ -21,6 +21,7 @@ import com.example.model.ShieldBlockCategory
 import com.example.model.ShieldDomainStat
 import com.example.model.ShieldStatistics
 import com.example.model.SpeedDialItem
+import com.example.model.SpeedTestHistoryEntry
 import com.example.model.ThemeStyle
 import com.example.model.UiCornerStyle
 import com.example.model.extractHistoryDomain
@@ -88,6 +89,7 @@ class BrowserRepository(
     private val bookmarksCol get() = userDocRef?.collection("bookmarks")
     private val speedDialCol get() = userDocRef?.collection("speedDial")
     private val historyCol get() = userDocRef?.collection("history")
+    private val speedTestHistoryCol get() = userDocRef?.collection("speedTestHistory")
     private val extensionsCol get() = userDocRef?.collection("extensions")
     private val shieldStatsDocRef get() = userDocRef?.collection("shieldStats")?.document("summary")
     private val passwordsCol get() = userDocRef?.collection("passwords")
@@ -479,7 +481,7 @@ class BrowserRepository(
     fun observeHistory(): Flow<List<HistoryItem>> {
         val col = historyCol ?: return emptyFlow()
         return col.orderBy("createdAt", Query.Direction.DESCENDING)
-            .limit(300)
+            .limit(500)
             .snapshots()
             .map { snapshot ->
                 val nowMs = System.currentTimeMillis()
@@ -509,6 +511,46 @@ class BrowserRepository(
             .catch { error ->
                 if (error is CancellationException) throw error
                 if (error is Exception) handleFirestoreError(error, OperationType.LIST, "users/$userId/history")
+            }
+    }
+
+    fun observeSpeedTestHistory(): Flow<List<SpeedTestHistoryEntry>> {
+        val col = speedTestHistoryCol ?: return emptyFlow()
+        return col.orderBy("testedAtMs", Query.Direction.DESCENDING)
+            .limit(200)
+            .snapshots()
+            .map { snapshot ->
+                snapshot.documents.mapNotNull { doc ->
+                    val dto = doc.toObject(
+                        FirestoreSpeedTestHistory::class.java,
+                        ServerTimestampBehavior.ESTIMATE
+                    ) ?: return@mapNotNull null
+                    val ts = dto.testedAtMs.takeIf { it > 0L }
+                        ?: dto.createdAt?.toDate()?.time
+                        ?: 0L
+                    SpeedTestHistoryEntry(
+                        id = dto.id.ifBlank { doc.id },
+                        networkLabel = dto.networkLabel,
+                        pingMs = dto.pingMs,
+                        jitterMs = dto.jitterMs,
+                        downloadMbps = dto.downloadMbps,
+                        uploadMbps = dto.uploadMbps,
+                        timestampLabel = dto.timestampLabel,
+                        dateKey = dto.dateKey,
+                        dateLabel = dto.dateLabel,
+                        testedAtMs = ts,
+                        ispName = dto.ispName,
+                        publicIp = dto.publicIp,
+                        locationLabel = dto.locationLabel,
+                        serverLabel = dto.serverLabel,
+                        packetLossPercent = dto.packetLossPercent,
+                        syncedToCloud = true
+                    )
+                }
+            }
+            .catch { error ->
+                if (error is CancellationException) throw error
+                if (error is Exception) handleFirestoreError(error, OperationType.LIST, "users/$userId/speedTestHistory")
             }
     }
 
@@ -867,6 +909,75 @@ class BrowserRepository(
         val path = "users/$userId/history/$id"
         return try {
             col.document(id).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun addSpeedTestHistory(entry: SpeedTestHistoryEntry): Result<Unit> {
+        val col = speedTestHistoryCol ?: return Result.success(Unit)
+        val safeId = entry.id.replace(Regex("[^a-zA-Z0-9_.-]"), "_").take(120).ifBlank {
+            "st_${UUID.randomUUID().toString().take(8)}"
+        }
+        val path = "users/$userId/speedTestHistory/$safeId"
+        return try {
+            col.document(safeId).set(
+                mapOf(
+                    "networkLabel" to entry.networkLabel.ifBlank { "Network" }.take(80),
+                    "pingMs" to entry.pingMs.coerceIn(0, 10_000),
+                    "jitterMs" to entry.jitterMs.coerceIn(0, 10_000),
+                    "packetLossPercent" to entry.packetLossPercent.coerceIn(0, 100),
+                    "downloadMbps" to entry.downloadMbps.coerceIn(0.0, 100_000.0),
+                    "uploadMbps" to entry.uploadMbps.coerceIn(0.0, 100_000.0),
+                    "timestampLabel" to entry.timestampLabel.ifBlank { "Now" }.take(64),
+                    "dateKey" to entry.dateKey.ifBlank { "unknown" }.take(24),
+                    "dateLabel" to entry.dateLabel.ifBlank { "Today" }.take(48),
+                    "testedAtMs" to entry.testedAtMs.coerceAtLeast(0L),
+                    "ispName" to entry.ispName.take(120),
+                    "publicIp" to entry.publicIp.take(80),
+                    "locationLabel" to entry.locationLabel.take(120),
+                    "serverLabel" to entry.serverLabel.take(120),
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteSpeedTestHistoryItem(id: String): Result<Unit> {
+        val col = speedTestHistoryCol ?: return Result.success(Unit)
+        val path = "users/$userId/speedTestHistory/$id"
+        return try {
+            col.document(id).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun clearAllSpeedTestHistory(): Result<Unit> {
+        val col = speedTestHistoryCol ?: return Result.success(Unit)
+        val path = "users/$userId/speedTestHistory"
+        return try {
+            val docs = col.get().await().documents
+            docs.chunked(400).forEach { chunk ->
+                val batch = firestore?.batch() ?: return Result.success(Unit)
+                chunk.forEach { batch.delete(it.reference) }
+                batch.commit().await()
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

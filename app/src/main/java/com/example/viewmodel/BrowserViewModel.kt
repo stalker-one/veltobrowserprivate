@@ -50,11 +50,13 @@ import com.example.model.ShieldBlockCategory
 import com.example.model.ShieldDomainStat
 import com.example.model.ShieldStatistics
 import com.example.model.SpeedDialItem
+import com.example.model.SpeedTestHistoryEntry
 import com.example.model.StartupBehavior
 import com.example.model.ThemeStyle
 import com.example.model.UiCornerStyle
 import com.example.model.UpdateDownloadUiState
 import com.example.model.VeltoPage
+import com.example.network.NetworkSpeedTestEngine
 import com.google.firebase.firestore.FirebaseFirestore
 import java.io.File
 import java.text.SimpleDateFormat
@@ -117,6 +119,7 @@ data class BrowserUiState(
     val readerModeActive: Boolean = false,
     val detectedMediaItems: List<DetectedMediaItem> = emptyList(),
     val isScanningMedia: Boolean = false,
+    val speedTestHistory: List<SpeedTestHistoryEntry> = emptyList(),
     val toastMessage: String? = null
 ) {
     val activeDownloadCount: Int
@@ -281,6 +284,10 @@ class BrowserViewModel(
     private var localCachesLoaded = false
 
     init {
+        NetworkSpeedTestEngine.attachHistoryScope(getApplication(), initialBootstrap.userId)
+        NetworkSpeedTestEngine.setTestCompletedListener { entry ->
+            onNetworkSpeedTestCompleted(entry)
+        }
         viewModelScope.launch {
             VeltoDownloadManager.downloadsFlow.collect { liveDownloads ->
                 _uiState.update { it.copy(downloads = liveDownloads) }
@@ -325,6 +332,9 @@ class BrowserViewModel(
 
             VeltoDownloadManager.ensureInitialized(app, resolvedUserId)
             val savedDownloads = VeltoDownloadManager.downloadsFlow.value
+            val cachedHistory = loadCachedHistory(resolvedUserId)
+            NetworkSpeedTestEngine.attachHistoryScope(app, resolvedUserId)
+            val cachedSpeedHistory = NetworkSpeedTestEngine.state.value.history
             val activeRepo = if (resolvedUserId != currentUserId) {
                 BrowserRepository(
                     context = app,
@@ -344,6 +354,10 @@ class BrowserViewModel(
             _uiState.update { cur ->
                 val resolvedShield = cachedShieldStats ?: ShieldStatistics()
                 val resolvedBlockedTotal = maxOf(cachedTrackers, resolvedShield.totalBlocked)
+                val mergedHist = (cur.history + cachedHistory)
+                    .distinctBy { it.id }
+                    .sortedByDescending { it.visitedAtMs }
+                    .take(500)
                 cur.copy(
                     userId = resolvedUserId,
                     userDisplayName = resolvedName,
@@ -351,6 +365,8 @@ class BrowserViewModel(
                     isSignedIn = if (cachedUid != null) true else cur.isSignedIn,
                     settings = cachedSettings ?: BrowserSettings(),
                     speedDial = cachedSpeedDial ?: BrowserRepository.defaultSpeedDial(),
+                    history = mergedHist,
+                    speedTestHistory = cachedSpeedHistory,
                     downloads = savedDownloads,
                     extensions = mergeExtensionsWithLocalCustom(BrowserRepository.defaultBuiltInExtensions(), localCustom),
                     savedPasswords = savedVault,
@@ -618,9 +634,68 @@ class BrowserViewModel(
                 }
             }
             launch {
-                activeRepo.observeHistory().collect { items ->
-                    if (_uiState.value.userId == scopeUserId) {
-                        _uiState.update { it.copy(history = items) }
+                val cachedHist = withContext(Dispatchers.IO) { loadCachedHistory(scopeUserId) }
+                if (cachedHist.isNotEmpty()) {
+                    _uiState.update { state ->
+                        if (state.userId != scopeUserId) state
+                        else state.copy(
+                            history = (state.history + cachedHist)
+                                .distinctBy { it.id }
+                                .sortedByDescending { it.visitedAtMs }
+                                .take(500)
+                        )
+                    }
+                }
+                activeRepo.observeHistory().collect { remoteItems ->
+                    if (_uiState.value.userId != scopeUserId) return@collect
+                    val remoteIds = remoteItems.map { it.id }.toSet()
+                    val localOnly = _uiState.value.history.filterNot { it.id in remoteIds }
+                    val merged = (remoteItems + localOnly)
+                        .distinctBy { it.id }
+                        .sortedByDescending { it.visitedAtMs }
+                        .take(500)
+                    _uiState.update { it.copy(history = merged) }
+                    launch(Dispatchers.IO) {
+                        saveCachedHistory(scopeUserId, merged)
+                        // Automatically backfill today's & previous days' local browser history to cloud
+                        localOnly.take(40).forEach { entry ->
+                            activeRepo.addHistory(entry)
+                        }
+                    }
+                }
+            }
+            launch {
+                withContext(Dispatchers.IO) {
+                    NetworkSpeedTestEngine.attachHistoryScope(app, scopeUserId)
+                }
+                val initialLocal = NetworkSpeedTestEngine.state.value.history
+                _uiState.update { if (it.userId == scopeUserId) it.copy(speedTestHistory = initialLocal) else it }
+                activeRepo.observeSpeedTestHistory().collect { remoteItems ->
+                    if (_uiState.value.userId != scopeUserId) return@collect
+                    val remoteIds = remoteItems.map { it.id }.toSet()
+                    val unsyncedLocal = NetworkSpeedTestEngine.state.value.history
+                        .filterNot { it.id in remoteIds }
+                    val merged = (remoteItems + unsyncedLocal)
+                        .distinctBy { it.id }
+                        .sortedByDescending { it.testedAtMs }
+                        .take(200)
+                    NetworkSpeedTestEngine.replaceHistory(merged)
+                    _uiState.update { it.copy(speedTestHistory = merged) }
+                    launch(Dispatchers.IO) {
+                        NetworkSpeedTestEngine.persistHistoryLocally(app, scopeUserId, merged)
+                        // Push unsynced local network test history entries to Firestore
+                        unsyncedLocal.forEach { entry ->
+                            if (activeRepo.addSpeedTestHistory(entry).isSuccess) {
+                                val updated = NetworkSpeedTestEngine.state.value.history.map { cur ->
+                                    if (cur.id == entry.id) cur.copy(syncedToCloud = true) else cur
+                                }
+                                NetworkSpeedTestEngine.replaceHistory(updated)
+                                NetworkSpeedTestEngine.persistHistoryLocally(app, scopeUserId, updated)
+                                _uiState.update { st ->
+                                    if (st.userId == scopeUserId) st.copy(speedTestHistory = updated) else st
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1195,7 +1270,7 @@ class BrowserViewModel(
         val nowMs = System.currentTimeMillis()
         val formatter = SimpleDateFormat("h:mm a", Locale.getDefault())
         val item = HistoryItem(
-            id = "h_${UUID.randomUUID().toString().take(8)}",
+            id = "h_${nowMs}_${UUID.randomUUID().toString().take(6)}",
             title = title,
             url = url,
             timeLabel = formatter.format(Date(nowMs)),
@@ -1203,23 +1278,113 @@ class BrowserViewModel(
             visitedAtMs = nowMs,
             domain = com.example.model.extractHistoryDomain(url)
         )
+        val uid = _uiState.value.userId
+        var snapshotList: List<HistoryItem> = emptyList()
         _uiState.update { state ->
+            snapshotList = (listOf(item) + state.history).take(500)
             state.copy(
-                history = (listOf(item) + state.history).take(300),
+                history = snapshotList,
                 isLoginFieldFocused = false
             )
         }
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
+            saveCachedHistory(uid, snapshotList)
             repository.addHistory(item)
         }
     }
 
     fun removeHistoryItem(id: String) {
+        val uid = _uiState.value.userId
+        var remaining: List<HistoryItem> = emptyList()
         _uiState.update { state ->
-            state.copy(history = state.history.filterNot { it.id == id })
+            remaining = state.history.filterNot { it.id == id }
+            state.copy(history = remaining)
         }
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
+            saveCachedHistory(uid, remaining)
             repository.deleteHistoryItem(id)
+        }
+    }
+
+    private fun onNetworkSpeedTestCompleted(entry: SpeedTestHistoryEntry) {
+        val uid = _uiState.value.userId
+        val activeRepo = repository
+        val merged = (listOf(entry) + _uiState.value.speedTestHistory)
+            .distinctBy { it.id }
+            .sortedByDescending { it.testedAtMs }
+            .take(200)
+        _uiState.update { it.copy(speedTestHistory = merged) }
+        viewModelScope.launch(Dispatchers.IO) {
+            NetworkSpeedTestEngine.persistHistoryLocally(getApplication(), uid, merged)
+            if (activeRepo.addSpeedTestHistory(entry).isSuccess && _uiState.value.isCloudSynced) {
+                val synced = NetworkSpeedTestEngine.state.value.history.map { cur ->
+                    if (cur.id == entry.id) cur.copy(syncedToCloud = true) else cur
+                }
+                NetworkSpeedTestEngine.replaceHistory(synced)
+                NetworkSpeedTestEngine.persistHistoryLocally(getApplication(), uid, synced)
+                _uiState.update { st ->
+                    if (st.userId == uid) st.copy(speedTestHistory = synced) else st
+                }
+            }
+        }
+    }
+
+    fun deleteSpeedTestHistoryItem(id: String) {
+        val uid = _uiState.value.userId
+        NetworkSpeedTestEngine.removeHistoryEntry(getApplication(), uid, id)
+        _uiState.update { it.copy(speedTestHistory = it.speedTestHistory.filterNot { e -> e.id == id }) }
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.deleteSpeedTestHistoryItem(id)
+        }
+    }
+
+    fun clearAllSpeedTestHistory() {
+        val uid = _uiState.value.userId
+        NetworkSpeedTestEngine.clearAllHistoryLocally(getApplication(), uid)
+        _uiState.update { it.copy(speedTestHistory = emptyList()) }
+        viewModelScope.launch(Dispatchers.IO) {
+            repository.clearAllSpeedTestHistory()
+        }
+        showToast("Network speed test history cleared")
+    }
+
+    private fun loadCachedHistory(uid: String): List<HistoryItem> {
+        return runCatching {
+            val raw = prefsForScope(uid).getString("cached_browser_history_json", null) ?: return emptyList()
+            val arr = JSONArray(raw)
+            val nowMs = System.currentTimeMillis()
+            (0 until arr.length()).mapNotNull { i ->
+                val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                val id = o.optString("id").takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                val url = o.optString("url").takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                val ts = o.optLong("visitedAtMs", nowMs)
+                HistoryItem(
+                    id = id,
+                    title = o.optString("title", url),
+                    url = url,
+                    timeLabel = o.optString("timeLabel", ""),
+                    group = com.example.model.resolveHistoryGroup(ts, nowMs),
+                    visitedAtMs = ts,
+                    domain = o.optString("domain", com.example.model.extractHistoryDomain(url))
+                )
+            }.sortedByDescending { it.visitedAtMs }.take(500)
+        }.getOrDefault(emptyList())
+    }
+
+    private fun saveCachedHistory(uid: String, items: List<HistoryItem>) {
+        runCatching {
+            val arr = JSONArray()
+            items.take(500).forEach { h ->
+                arr.put(JSONObject().apply {
+                    put("id", h.id)
+                    put("title", h.title.take(240))
+                    put("url", h.url.take(2048))
+                    put("timeLabel", h.timeLabel.take(64))
+                    put("visitedAtMs", h.visitedAtMs)
+                    put("domain", h.domain.take(180))
+                })
+            }
+            prefsForScope(uid).edit().putString("cached_browser_history_json", arr.toString()).apply()
         }
     }
 
@@ -1241,15 +1406,20 @@ class BrowserViewModel(
             toDelete = VeltoDownloadManager.clearInactiveDownloads(getApplication())
         }
         if (clearHistory) {
+            val uid = _uiState.value.userId
+            var remaining: List<HistoryItem> = emptyList()
             _uiState.update { state ->
-                val remaining = if (cutoffMs == null) {
+                remaining = if (cutoffMs == null) {
                     emptyList()
                 } else {
                     state.history.filter { it.visitedAtMs in 1 until cutoffMs }
                 }
                 state.copy(history = remaining)
             }
-            viewModelScope.launch { repository.clearHistorySince(cutoffMs) }
+            viewModelScope.launch(Dispatchers.IO) {
+                saveCachedHistory(uid, remaining)
+                repository.clearHistorySince(cutoffMs)
+            }
         }
         if (toDelete.isNotEmpty()) {
             viewModelScope.launch(Dispatchers.IO) {

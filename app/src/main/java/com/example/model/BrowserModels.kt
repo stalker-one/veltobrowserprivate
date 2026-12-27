@@ -485,7 +485,16 @@ data class SpeedTestHistoryEntry(
     val jitterMs: Int,
     val downloadMbps: Double,
     val uploadMbps: Double,
-    val timestampLabel: String
+    val timestampLabel: String,
+    val dateKey: String = "",
+    val dateLabel: String = "",
+    val testedAtMs: Long = 0L,
+    val ispName: String = "",
+    val publicIp: String = "",
+    val locationLabel: String = "",
+    val serverLabel: String = "",
+    val packetLossPercent: Int = 0,
+    val syncedToCloud: Boolean = false
 )
 
 @Immutable

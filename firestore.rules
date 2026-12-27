@@ -315,6 +315,31 @@ service cloud.firestore {
         && data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
+    function isValidSpeedTestHistoryCreate(data) {
+      return data.keys().hasOnly([
+          'networkLabel', 'pingMs', 'jitterMs', 'packetLossPercent',
+          'downloadMbps', 'uploadMbps', 'timestampLabel', 'dateKey',
+          'dateLabel', 'testedAtMs', 'ispName', 'publicIp',
+          'locationLabel', 'serverLabel', 'createdAt', 'updatedAt'
+        ])
+        && isValidStr(data.networkLabel, 1, 80)
+        && data.pingMs is int && data.pingMs >= 0 && data.pingMs <= 10000
+        && data.jitterMs is int && data.jitterMs >= 0 && data.jitterMs <= 10000
+        && data.packetLossPercent is int && data.packetLossPercent >= 0 && data.packetLossPercent <= 100
+        && (data.downloadMbps is float || data.downloadMbps is int) && data.downloadMbps >= 0 && data.downloadMbps <= 100000
+        && (data.uploadMbps is float || data.uploadMbps is int) && data.uploadMbps >= 0 && data.uploadMbps <= 100000
+        && isValidStr(data.timestampLabel, 1, 64)
+        && isValidStr(data.dateKey, 1, 24)
+        && isValidStr(data.dateLabel, 1, 48)
+        && data.testedAtMs is int && data.testedAtMs >= 0
+        && (!('ispName' in data) || isValidStr(data.ispName, 0, 120))
+        && (!('publicIp' in data) || isValidStr(data.publicIp, 0, 80))
+        && (!('locationLabel' in data) || isValidStr(data.locationLabel, 0, 120))
+        && (!('serverLabel' in data) || isValidStr(data.serverLabel, 0, 120))
+        && data.createdAt is timestamp && data.createdAt <= request.time
+        && data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
     match /users/{userId} {
       allow read: if isOwner(userId) && isValidId(userId);
       allow create: if isOwner(userId) && isValidId(userId) && isValidUserProfileCreate(incoming(), userId);
@@ -374,6 +399,13 @@ service cloud.firestore {
         allow read: if isOwner(userId);
         allow create: if isOwner(userId) && isValidId(dlId) && isValidDownloadCreate(incoming());
         allow update: if isOwner(userId) && isValidId(dlId) && isValidDownloadUpdate(incoming());
+        allow delete: if isOwner(userId);
+      }
+
+      match /speedTestHistory/{entryId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(entryId) && isValidSpeedTestHistoryCreate(incoming());
+        allow update: if false;
         allow delete: if isOwner(userId);
       }
     }

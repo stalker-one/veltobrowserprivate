@@ -1138,6 +1138,9 @@ private fun VeltoPageViewport(
             }
             is VeltoPage.SpeedTest -> {
                 NetworkSpeedTestScreen(
+                    isCloudSynced = uiState.isCloudSynced,
+                    onDeleteHistoryItem = viewModel::deleteSpeedTestHistoryItem,
+                    onClearHistory = viewModel::clearAllSpeedTestHistory,
                     onShowToast = viewModel::showToast
                 )
             }

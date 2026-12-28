@@ -27,6 +27,7 @@ public sealed class MainBrowserForm : Form
         public bool Initialized { get; set; }
         public bool IsLoading { get; set; }
         public bool ExpectingInternalRender { get; set; }
+        public bool InternalPageLoaded { get; set; }
         public bool IsPinned { get; set; }
         public bool IsMuted { get; set; }
         public Stack<string> BackHistory { get; } = new();
@@ -1254,7 +1255,6 @@ public sealed class MainBrowserForm : Form
             "--enable-quic",
             "--enable-parallel-downloading",
             "--disk-cache-size=524288000",
-            "--enable-features=BackForwardCache,ParallelDownloading,SmoothScrolling",
             "--disable-background-timer-throttling",
             "--disable-renderer-backgrounding"
         };
@@ -1264,9 +1264,19 @@ public sealed class MainBrowserForm : Form
         }
         else
         {
-            int localPort = VeltoVpnService.LocalProxy.Start();
-            args.Add($"--proxy-server=http://127.0.0.1:{localPort}");
-            args.Add("--proxy-bypass-list=<-loopback>;velto.themes;localhost;127.0.0.1");
+            try
+            {
+                int localPort = VeltoVpnService.LocalProxy.Start();
+                if (localPort > 0)
+                {
+                    args.Add($"--proxy-server=http://127.0.0.1:{localPort}");
+                    args.Add("--proxy-bypass-list=localhost;127.0.0.1;::1;velto.themes;<local>");
+                }
+            }
+            catch
+            {
+                // Fall back to direct WebView2 networking if loopback listener cannot bind
+            }
         }
         envOpts.AdditionalBrowserArguments = string.Join(" ", args);
         _sharedEnv = await CoreWebView2Environment.CreateAsync(null, userDataFolder, envOpts);
@@ -1628,6 +1638,7 @@ public sealed class MainBrowserForm : Form
             if (e.Uri.StartsWith("http", StringComparison.OrdinalIgnoreCase))
             {
                 tab.ExpectingInternalRender = false;
+                tab.InternalPageLoaded = false;
                 if (!string.Equals(tab.CurrentUrl, e.Uri, StringComparison.OrdinalIgnoreCase))
                 {
                     if (!tab.CurrentUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
@@ -1648,6 +1659,26 @@ public sealed class MainBrowserForm : Form
             }
         };
 
+        core.ProcessFailed += (_, e) =>
+        {
+            if (IsDisposed) return;
+            if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessExited ||
+                e.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessUnresponsive ||
+                e.ProcessFailedKind == CoreWebView2ProcessFailedKind.FrameRenderProcessExited)
+            {
+                tab.InternalPageLoaded = false;
+                tab.ExpectingInternalRender = false;
+                string recoverUrl = string.IsNullOrWhiteSpace(tab.CurrentUrl) ? "velto://start" : tab.CurrentUrl;
+                BeginInvoke(async () =>
+                {
+                    if (!IsDisposed && _tabs.Contains(tab))
+                    {
+                        await NavigateTabAsync(tab, recoverUrl, pushHistory: false);
+                    }
+                });
+            }
+        };
+
         core.NavigationCompleted += async (_, _) =>
         {
             tab.IsLoading = false;
@@ -1660,11 +1691,13 @@ public sealed class MainBrowserForm : Form
 
             if (!isInternal && !realUrl.StartsWith("data:", StringComparison.OrdinalIgnoreCase) && !realUrl.StartsWith("about:", StringComparison.OrdinalIgnoreCase))
             {
+                tab.InternalPageLoaded = false;
                 tab.CurrentUrl = realUrl;
                 tab.PageTitle = string.IsNullOrWhiteSpace(core.DocumentTitle) ? tab.CurrentUrl : core.DocumentTitle;
             }
             else if (tab.CurrentUrl.StartsWith("velto://", StringComparison.OrdinalIgnoreCase))
             {
+                tab.InternalPageLoaded = true;
                 string r = InternalPagesRenderer.NormalizeRoute(tab.CurrentUrl);
                 tab.PageTitle = InternalPagesRenderer.BuildPageTitle(r, tab.IsIncognito);
                 if (_showUpdateModal)
@@ -4316,16 +4349,28 @@ public sealed class MainBrowserForm : Form
             tab.PageTitle = InternalPagesRenderer.BuildPageTitle(route, tab.IsIncognito);
             tab.IsLoading = false;
             bool canInstantSwitch = tab.Initialized &&
+                                    tab.InternalPageLoaded &&
                                     !tab.ExpectingInternalRender &&
                                     previousUrl.StartsWith("velto://", StringComparison.OrdinalIgnoreCase) &&
                                     tab.WebView.CoreWebView2 != null;
+            bool switched = false;
             if (canInstantSwitch)
             {
-                string stateJson = InternalPagesRenderer.SerializeForScript(BuildInternalState(route, tab.IsIncognito));
-                await tab.WebView.CoreWebView2!.ExecuteScriptAsync($"if(window.veltoSwitchRoute) window.veltoSwitchRoute({JsonSerializer.Serialize(route)}, {stateJson});");
+                try
+                {
+                    string stateJson = InternalPagesRenderer.SerializeForScript(BuildInternalState(route, tab.IsIncognito));
+                    string res = await tab.WebView.CoreWebView2!.ExecuteScriptAsync(
+                        $"(() => {{ if (typeof window.veltoSwitchRoute === 'function') {{ window.veltoSwitchRoute({JsonSerializer.Serialize(route)}, {stateJson}); return 'OK'; }} return 'MISS'; }})()");
+                    switched = res != null && res.Contains("OK", StringComparison.Ordinal);
+                }
+                catch
+                {
+                    switched = false;
+                }
             }
-            else
+            if (!switched)
             {
+                tab.InternalPageLoaded = false;
                 tab.ExpectingInternalRender = true;
                 tab.WebView.NavigateToString(InternalPagesRenderer.BuildHtml(BuildInternalState(route, tab.IsIncognito)));
             }
@@ -4339,6 +4384,7 @@ public sealed class MainBrowserForm : Form
         }
         else
         {
+            tab.InternalPageLoaded = false;
             tab.ExpectingInternalRender = false;
             tab.IsLoading = true;
             tab.WebView.CoreWebView2?.Navigate(url);

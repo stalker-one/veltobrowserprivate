@@ -502,12 +502,16 @@ public sealed class VeltoLocalProxyServer : IDisposable
 
     private static async Task RelayBidirectionalAsync(Stream a, Stream b, CancellationToken ct)
     {
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var t1 = CopySafeAsync(a, b, linked.Token);
-        var t2 = CopySafeAsync(b, a, linked.Token);
-        await Task.WhenAny(t1, t2).ConfigureAwait(false);
-        linked.Cancel();
-        try { await Task.WhenAll(t1, t2).ConfigureAwait(false); } catch { }
+        var t1 = CopySafeAsync(a, b, ct);
+        var t2 = CopySafeAsync(b, a, ct);
+        try
+        {
+            await Task.WhenAll(t1, t2).ConfigureAwait(false);
+        }
+        catch
+        {
+            // Expected on tunnel close
+        }
     }
 
     private static async Task CopySafeAsync(Stream src, Stream dst, CancellationToken ct)
@@ -520,6 +524,10 @@ public sealed class VeltoLocalProxyServer : IDisposable
                 int read = await src.ReadAsync(buffer, ct).ConfigureAwait(false);
                 if (read <= 0) break;
                 await dst.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
+            }
+            if (dst is NetworkStream ns)
+            {
+                try { ns.Socket.Shutdown(SocketShutdown.Send); } catch { }
             }
         }
         catch

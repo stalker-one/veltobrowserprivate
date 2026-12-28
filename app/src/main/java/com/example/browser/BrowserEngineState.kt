@@ -227,6 +227,69 @@ class BrowserEngineState(
         return true
     }
 
+    fun moveTab(tabId: String, delta: Int) {
+        val currentIndex = tabs.indexOfFirst { it.id == tabId }
+        if (currentIndex < 0) return
+        val targetIndex = (currentIndex + delta).coerceIn(0, tabs.lastIndex)
+        if (targetIndex == currentIndex) return
+        val mutable = tabs.toMutableList()
+        val moved = mutable.removeAt(currentIndex)
+        mutable.add(targetIndex, moved)
+        tabs = mutable
+    }
+
+    fun duplicateTab(tabId: String) {
+        val source = tabs.firstOrNull { it.id == tabId } ?: return
+        val copy = source.copy(
+            id = "tab_${UUID.randomUUID().toString().take(8)}",
+            isLoading = false,
+            loadProgress = 100
+        )
+        val idx = tabs.indexOfFirst { it.id == tabId }
+        val mutable = tabs.toMutableList()
+        mutable.add((idx + 1).coerceAtMost(mutable.size), copy)
+        tabs = mutable
+        activeTabId = copy.id
+    }
+
+    fun closeAllTabs(incognitoOnly: Boolean = false): Int {
+        val toClose = if (incognitoOnly) tabs.filter { it.isIncognito } else tabs
+        if (toClose.isEmpty()) return 0
+        val archivable = toClose.filter {
+            !it.isIncognito &&
+                !it.url.equals("velto://start", ignoreCase = true) &&
+                !it.url.equals("velto://tabs", ignoreCase = true)
+        }
+        if (archivable.isNotEmpty()) {
+            recentlyClosedTabs = (archivable.reversed() + recentlyClosedTabs).take(10)
+        }
+        toClose.forEach { closing ->
+            WebViewPool.destroyTab(closing.id)
+            _tabLoadProgress.remove(closing.id)
+            _savedWebBundles.remove(closing.id)
+        }
+        val remaining = if (incognitoOnly) tabs.filterNot { it.isIncognito } else emptyList()
+        if (remaining.isEmpty()) {
+            val fallback = BrowserTab(
+                id = "tab_${UUID.randomUUID().toString().take(8)}",
+                url = "velto://start",
+                title = "Start Page"
+            )
+            tabs = listOf(fallback)
+            activeTabId = fallback.id
+        } else {
+            tabs = remaining
+            if (remaining.none { it.id == activeTabId }) {
+                activeTabId = remaining.last().id
+            }
+        }
+        showFindInPage = false
+        findQuery = ""
+        findActiveOrdinal = 0
+        findTotalMatches = 0
+        return toClose.size
+    }
+
     fun navigateToInput(
         rawInput: String,
         searchEngine: SearchEngine,

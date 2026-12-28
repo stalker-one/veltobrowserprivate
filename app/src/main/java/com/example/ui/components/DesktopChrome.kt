@@ -1,5 +1,10 @@
 package com.example.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -51,6 +56,7 @@ import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.ViewSidebar
 import androidx.compose.material.icons.filled.VpnLock
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.DarkMode
@@ -136,6 +142,7 @@ fun DesktopBrowserShell(
     onFindInPage: () -> Unit,
     onPrintOrPdf: () -> Unit,
     onSummarizeAi: () -> Unit,
+    onAskVeltoAi: (String) -> Unit = {},
     onOpenQrScanner: () -> Unit = {},
     onOpenShieldDashboard: () -> Unit = {},
     onAutofillCredential: (SavedPasswordItem) -> Unit = {},
@@ -145,6 +152,8 @@ fun DesktopBrowserShell(
     var omniboxText by rememberSaveable(activeTab.id, activeTab.url) { mutableStateOf(activeTab.url) }
     var omniboxFocused by remember { mutableStateOf(false) }
     var showDesktopVaultMenu by remember { mutableStateOf(false) }
+    var showRightPanel by rememberSaveable { mutableStateOf(true) }
+    var selectedRightPanelTab by rememberSaveable { mutableStateOf(DesktopPanelTab.VPN) }
     val context = LocalContext.current
     val speedState by NetworkSpeedTestEngine.state.collectAsStateWithLifecycle()
     val vpnState by VpnManager.state.collectAsStateWithLifecycle()
@@ -609,6 +618,21 @@ fun DesktopBrowserShell(
                         )
                     }
 
+                    // Right-Side Panel Toggle (Velto Deck: VPN / Net / AI / Bookmarks)
+                    IconButton(
+                        onClick = { showRightPanel = !showRightPanel },
+                        modifier = Modifier
+                            .size(40.dp)
+                            .testTag("desktop_right_panel_toggle")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.ViewSidebar,
+                            contentDescription = if (showRightPanel) "Hide side panel" else "Show side panel",
+                            tint = if (showRightPanel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+
                     // 3-dot Desktop Menu
                     Box {
                         IconButton(
@@ -864,9 +888,28 @@ fun DesktopBrowserShell(
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f))
 
-            // 4. Page Viewport
-            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                content()
+            // 4. Page Viewport + Collapsible Right-Side Utility Panel
+            Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                    content()
+                }
+                AnimatedVisibility(
+                    visible = showRightPanel && windowWidth >= 680.dp,
+                    enter = expandHorizontally(expandFrom = Alignment.End) + fadeIn(),
+                    exit = shrinkHorizontally(shrinkTowards = Alignment.End) + fadeOut()
+                ) {
+                    DesktopRightSidePanel(
+                        selectedTab = selectedRightPanelTab,
+                        onSelectTab = { selectedRightPanelTab = it },
+                        onClosePanel = { showRightPanel = false },
+                        onNavigateUrl = onNavigateUrl,
+                        onSummarizeAi = onSummarizeAi,
+                        onAskVeltoAi = onAskVeltoAi,
+                        onOpenShieldDashboard = onOpenShieldDashboard,
+                        bookmarks = uiState.bookmarks,
+                        shieldStats = uiState.shieldStats
+                    )
+                }
             }
         }
     }

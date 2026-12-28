@@ -19,4 +19,12 @@
     <string name="backup_section_subtitle">Export or restore bookmarks, history, and passwords with AES-256-GCM encryption</string>
     <string name="backup_export_action">Export Backup</string>
     <string name="backup_restore_action">Restore Backup</string>
+    <string name="widget_search_desc">Chrome-style search bar with Voice, QR scanner &amp; Velto AI</string>
+    <string name="widget_quick_actions_desc">Quick dock for New Tab, Private, Bookmarks &amp; History</string>
+    <string name="widget_shield_desc">Live blocked trackers and bandwidth saved counter</string>
+    <string name="widget_vpn_desc">Quick Velto VPN connection status and country node</string>
+    <string name="widget_speedtest_desc">Last network speed test result with 1-tap GO launch</string>
+    <string name="widget_bookmarks_desc">2x2 quick-launch grid for your favorite bookmarks</string>
+    <string name="widget_ai_desc">Ask Velto AI anything directly from your home screen</string>
+    <string name="widget_hub_desc">All-in-one Velto command hub with search, shield &amp; tools</string>
 </resources>

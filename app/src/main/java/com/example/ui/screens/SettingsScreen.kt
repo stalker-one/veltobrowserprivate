@@ -108,6 +108,7 @@ import com.example.ui.theme.ShieldEmerald
 import com.example.ui.theme.WarningAmber
 import com.example.ui.theme.fontFamilyFor
 import com.example.viewmodel.BrowserUiState
+import com.example.widgets.VeltoWidgetHelper
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -456,6 +457,79 @@ fun SettingsScreen(
                                 IconButton(onClick = { onAdjustZoom(10) }) {
                                     Icon(Icons.Filled.Add, "Zoom in")
                                 }
+                            }
+                        }
+                    }
+                }
+
+                item(key = "settings_home_widgets") {
+                    val context = LocalContext.current
+                    SettingsGroupCard(
+                        title = "Home Screen Widgets (8 Styles)",
+                        modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Add Chrome & Google-style Velto widgets to your Android home screen for instant search, VPN, Speed Test, Shield stats, Bookmarks, and AI.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        VeltoWidgetHelper.catalog.forEachIndexed { idx, item ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = item.title,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = item.sizeLabel,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f))
+                                                .padding(horizontal = 6.dp, vertical = 1.dp)
+                                        )
+                                    }
+                                    Text(
+                                        text = item.subtitle,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Button(
+                                    onClick = {
+                                        val ok = VeltoWidgetHelper.requestPinWidget(context, item.providerClass)
+                                        val msg = if (!ok) {
+                                            "Long-press home screen -> Widgets -> Velto-Browser to add ${item.title}"
+                                        } else {
+                                            "Pin request sent for ${item.title}"
+                                        }
+                                        android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.testTag("settings_pin_widget_${item.id}")
+                                ) {
+                                    Text("Pin")
+                                }
+                            }
+                            if (idx < VeltoWidgetHelper.catalog.lastIndex) {
+                                Spacer(Modifier.height(8.dp))
                             }
                         }
                     }

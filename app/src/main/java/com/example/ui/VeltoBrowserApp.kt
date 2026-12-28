@@ -95,6 +95,12 @@ import com.example.model.SettingsSection
 import com.example.model.StartupBehavior
 import com.example.model.UpdateDownloadUiState
 import com.example.model.VeltoPage
+import com.example.model.VpnConnectionStatus
+import com.example.network.NetworkSpeedTestEngine
+import com.example.vpn.VpnManager
+import com.example.widgets.VeltoWidgetHelper
+import android.app.Activity
+import android.speech.RecognizerIntent
 import com.example.ui.components.AddBookmarkDialog
 import com.example.ui.components.AndroidBrowserShell
 import com.example.ui.components.ClearBrowsingDataDialog
@@ -299,6 +305,51 @@ private fun AuthenticatedVeltoBrowser(
         }
     }
 
+    val voiceWidgetLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val spoken = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
+            if (!spoken.isNullOrBlank()) {
+                engineState.navigateToInput(
+                    rawInput = spoken,
+                    searchEngine = latestUiState.settings.searchEngine,
+                    httpsOnlyEnabled = latestUiState.settings.httpsOnlyEnabled,
+                    stripTrackingParams = latestUiState.utmStripperEnabled,
+                    onRecordHistory = viewModel::recordHistory
+                )
+            }
+        }
+    }
+
+    val vpnStateSnapshot by VpnManager.state.collectAsStateWithLifecycle()
+    val speedStateSnapshot by NetworkSpeedTestEngine.state.collectAsStateWithLifecycle()
+
+    LaunchedEffect(
+        uiState.shieldStats.totalBlocked,
+        uiState.shieldStats.savedBytes,
+        uiState.bookmarks.size,
+        vpnStateSnapshot.status,
+        vpnStateSnapshot.selectedCountry.code,
+        speedStateSnapshot.downloadMbps,
+        speedStateSnapshot.uploadMbps,
+        speedStateSnapshot.pingMs
+    ) {
+        VeltoWidgetHelper.saveSnapshotAndRefresh(
+            context = context,
+            blockedCount = uiState.shieldStats.totalBlocked,
+            dataSavedMb = uiState.shieldStats.savedBytes / (1024.0 * 1024.0),
+            vpnConnected = vpnStateSnapshot.status == VpnConnectionStatus.CONNECTED,
+            vpnConnecting = vpnStateSnapshot.status == VpnConnectionStatus.CONNECTING,
+            vpnCountryCode = vpnStateSnapshot.selectedCountry.code,
+            vpnCountryName = vpnStateSnapshot.selectedCountry.countryName,
+            downloadMbps = speedStateSnapshot.downloadMbps,
+            uploadMbps = speedStateSnapshot.uploadMbps,
+            pingMs = speedStateSnapshot.pingMs,
+            bookmarks = uiState.bookmarks
+        )
+    }
+
     LaunchedEffect(notificationNavigationRequest?.requestNonce) {
         val req = notificationNavigationRequest ?: return@LaunchedEffect
         val externalUrl = req.openExternalUrl?.takeIf { it.isNotBlank() }
@@ -307,10 +358,52 @@ private fun AuthenticatedVeltoBrowser(
             onConsumeNotificationNavigation()
             return@LaunchedEffect
         }
+        val widgetAction = req.widgetAction?.takeIf { it.isNotBlank() }
+        if (widgetAction != null) {
+            when (widgetAction) {
+                VeltoWidgetHelper.ACTION_FOCUS_SEARCH -> {
+                    engineState.navigateToUrl(
+                        url = "velto://start",
+                        httpsOnlyEnabled = latestUiState.settings.httpsOnlyEnabled
+                    )
+                    engineState.setSearchOverlayVisible(true)
+                }
+                VeltoWidgetHelper.ACTION_NEW_TAB -> {
+                    engineState.createNewTab(url = "velto://start", isIncognito = false)
+                }
+                VeltoWidgetHelper.ACTION_NEW_INCOGNITO -> {
+                    engineState.createNewTab(url = "velto://incognito", isIncognito = true)
+                }
+                VeltoWidgetHelper.ACTION_OPEN_QR -> {
+                    engineState.setQrScannerDialogVisible(true)
+                }
+                VeltoWidgetHelper.ACTION_OPEN_AI -> {
+                    viewModel.askVeltoAi("How can you help me browse and research today?")
+                }
+                VeltoWidgetHelper.ACTION_OPEN_VOICE -> {
+                    runCatching {
+                        val speechIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                            putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to search with Velto")
+                        }
+                        voiceWidgetLauncher.launch(speechIntent)
+                    }.onFailure {
+                        engineState.setSearchOverlayVisible(true)
+                    }
+                }
+            }
+            onConsumeNotificationNavigation()
+            return@LaunchedEffect
+        }
         val targetPage = req.navigatePage?.takeIf { it.isNotBlank() } ?: "velto://downloads"
+        if (targetPage.equals("velto://shield", ignoreCase = true)) {
+            viewModel.openShieldDashboard()
+            onConsumeNotificationNavigation()
+            return@LaunchedEffect
+        }
         engineState.navigateToUrl(
             url = targetPage,
-            customTitle = "Downloads",
+            customTitle = if (targetPage == "velto://downloads") "Downloads" else null,
             httpsOnlyEnabled = latestUiState.settings.httpsOnlyEnabled
         )
         req.openDownloadId?.takeIf { it.isNotBlank() }?.let { downloadId ->
@@ -563,6 +656,7 @@ private fun AuthenticatedVeltoBrowser(
                             onFindInPage = onOpenFindInPage,
                             onPrintOrPdf = onPrintOrPdf,
                             onSummarizeAi = onSummarizeActivePage,
+                            onAskVeltoAi = viewModel::askVeltoAi,
                             onOpenQrScanner = {
                                 engineState.setQrScannerDialogVisible(true)
                             },
@@ -1008,6 +1102,7 @@ private fun VeltoPageViewport(
                 TabSwitcherScreen(
                     tabs = engineState.tabs,
                     activeTabId = engineState.activeTabId,
+                    canReopenClosedTab = engineState.canReopenClosedTab,
                     onSelectTab = remember(engineState, uiState.settings.httpsOnlyEnabled) {
                         { tabId: String ->
                             engineState.selectTab(tabId)
@@ -1025,7 +1120,23 @@ private fun VeltoPageViewport(
                     },
                     onNewIncognitoTab = remember(engineState) {
                         { engineState.createNewTab(url = "velto://incognito", isIncognito = true) }
-                    }
+                    },
+                    onReopenClosedTab = {
+                        if (!engineState.reopenLastClosedTab()) {
+                            viewModel.showToast("No recently closed tabs")
+                        }
+                    },
+                    onCloseAllTabs = { incognitoOnly ->
+                        val closedCount = engineState.closeAllTabs(incognitoOnly)
+                        if (closedCount > 0) {
+                            viewModel.showToast(
+                                if (incognitoOnly) "Closed $closedCount incognito tabs"
+                                else "Closed $closedCount tabs"
+                            )
+                        }
+                    },
+                    onMoveTab = engineState::moveTab,
+                    onDuplicateTab = engineState::duplicateTab
                 )
             }
             is VeltoPage.Incognito -> {

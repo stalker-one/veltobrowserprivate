@@ -12,9 +12,11 @@ import com.example.browser.VeltoDownloadNotifications
 import com.example.firebase.configureAppCheck
 import com.example.firebase.extractAppCheckDebugToken
 import com.example.ui.VeltoBrowserApp
+import com.example.widgets.VeltoWidgetHelper
 
 data class NotificationNavigationRequest(
     val navigatePage: String? = null,
+    val widgetAction: String? = null,
     val openDownloadId: String? = null,
     val shareDownloadId: String? = null,
     val openExternalUrl: String? = null,
@@ -56,6 +58,7 @@ class MainActivity : ComponentActivity() {
     private fun extractNotificationNavigation(intent: Intent?): NotificationNavigationRequest? {
         if (intent == null) return null
         val page = intent.getStringExtra(VeltoDownloadNotifications.EXTRA_NAVIGATE_PAGE)
+        val widgetAction = intent.getStringExtra(VeltoWidgetHelper.EXTRA_WIDGET_ACTION)
         val openId = intent.getStringExtra(VeltoDownloadNotifications.EXTRA_OPEN_DOWNLOAD_ID)
         val shareId = intent.getStringExtra(VeltoDownloadNotifications.EXTRA_SHARE_DOWNLOAD_ID)
         val externalUrl = if (intent.action == Intent.ACTION_VIEW) {
@@ -66,11 +69,17 @@ class MainActivity : ComponentActivity() {
         } else {
             null
         }
-        if (page.isNullOrBlank() && openId.isNullOrBlank() && shareId.isNullOrBlank() && externalUrl.isNullOrBlank()) {
+        if (page.isNullOrBlank() &&
+            widgetAction.isNullOrBlank() &&
+            openId.isNullOrBlank() &&
+            shareId.isNullOrBlank() &&
+            externalUrl.isNullOrBlank()
+        ) {
             return null
         }
         return NotificationNavigationRequest(
             navigatePage = page,
+            widgetAction = widgetAction,
             openDownloadId = openId,
             shareDownloadId = shareId,
             openExternalUrl = externalUrl,

@@ -80,6 +80,103 @@
                 <data android:scheme="https" />
             </intent-filter>
         </activity>
+
+        <!-- Home Screen Widgets (8 Types) -->
+        <receiver
+            android:name=".widgets.VeltoSearchWidgetProvider"
+            android:exported="true"
+            android:label="Velto Search Bar">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_search_bar_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widgets.VeltoQuickActionsWidgetProvider"
+            android:exported="true"
+            android:label="Velto Quick Dock">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_quick_actions_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widgets.VeltoShieldWidgetProvider"
+            android:exported="true"
+            android:label="Velto Privacy Shield">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_shield_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widgets.VeltoVpnWidgetProvider"
+            android:exported="true"
+            android:label="Velto VPN Status">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_vpn_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widgets.VeltoSpeedTestWidgetProvider"
+            android:exported="true"
+            android:label="Velto Speed Test">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_speedtest_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widgets.VeltoBookmarksWidgetProvider"
+            android:exported="true"
+            android:label="Velto Bookmarks">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_bookmarks_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widgets.VeltoAiWidgetProvider"
+            android:exported="true"
+            android:label="Velto AI Ask Bar">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_ai_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widgets.VeltoHubWidgetProvider"
+            android:exported="true"
+            android:label="Velto Command Hub">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_hub_info" />
+        </receiver>
     </application>
 
 </manifest>

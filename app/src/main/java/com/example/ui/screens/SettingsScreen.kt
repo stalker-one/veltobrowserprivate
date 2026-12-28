@@ -41,6 +41,7 @@ import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Remove
@@ -79,14 +80,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.BuildConfig
 import com.example.R
+import com.example.browser.DefaultBrowserHelper
 import com.example.model.AppUpdateState
 import com.example.model.AppearanceMode
 import com.example.model.FontStyle
@@ -635,6 +642,112 @@ fun SettingsScreen(
             }
 
             if (showAll || selectedSection == SettingsSection.SEARCH) {
+                item(key = "settings_default_browser") {
+                    val context = LocalContext.current
+                    val lifecycleOwner = LocalLifecycleOwner.current
+                    var isDefaultBrowser by remember {
+                        mutableStateOf(DefaultBrowserHelper.isDefaultBrowser(context))
+                    }
+                    val defaultBrowserLauncher = rememberLauncherForActivityResult(
+                        contract = ActivityResultContracts.StartActivityForResult()
+                    ) {
+                        isDefaultBrowser = DefaultBrowserHelper.isDefaultBrowser(context)
+                    }
+                    DisposableEffect(lifecycleOwner, context) {
+                        val observer = LifecycleEventObserver { _, event ->
+                            if (event == Lifecycle.Event.ON_RESUME) {
+                                isDefaultBrowser = DefaultBrowserHelper.isDefaultBrowser(context)
+                            }
+                        }
+                        lifecycleOwner.lifecycle.addObserver(observer)
+                        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+                    }
+
+                    SettingsGroupCard(
+                        title = "Default Browser",
+                        modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth()
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(
+                                        if (isDefaultBrowser) ShieldEmerald.copy(alpha = 0.14f)
+                                        else MaterialTheme.colorScheme.primaryContainer
+                                    )
+                            ) {
+                                Icon(
+                                    imageVector = if (isDefaultBrowser) Icons.Filled.CheckCircle else Icons.Filled.OpenInBrowser,
+                                    contentDescription = null,
+                                    tint = if (isDefaultBrowser) ShieldEmerald else MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (isDefaultBrowser) "Velto-Browser is your default browser"
+                                    else "Set Velto-Browser as default",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = if (isDefaultBrowser) {
+                                        "Web links from other apps open directly in Velto-Browser."
+                                    } else {
+                                        "Open web links from messages and other apps in Velto-Browser automatically."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Button(
+                                onClick = {
+                                    runCatching {
+                                        defaultBrowserLauncher.launch(
+                                            DefaultBrowserHelper.createRequestDefaultBrowserIntent(context)
+                                        )
+                                    }.onFailure {
+                                        runCatching {
+                                            context.startActivity(DefaultBrowserHelper.createDefaultAppsSettingsIntent())
+                                        }
+                                    }
+                                },
+                                enabled = !isDefaultBrowser,
+                                shape = MaterialTheme.shapes.small,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("settings_set_default_browser_button")
+                            ) {
+                                Text(if (isDefaultBrowser) "Default Active" else "Set as Default")
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    runCatching {
+                                        context.startActivity(DefaultBrowserHelper.createDefaultAppsSettingsIntent())
+                                    }
+                                },
+                                shape = MaterialTheme.shapes.small,
+                                modifier = Modifier.testTag("settings_default_apps_button")
+                            ) {
+                                Text("System Apps")
+                            }
+                        }
+                    }
+                }
+
                 item(key = "settings_search") {
                     SettingsGroupCard(
                         title = "Search Engine",

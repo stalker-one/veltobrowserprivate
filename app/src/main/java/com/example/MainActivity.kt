@@ -17,6 +17,7 @@ data class NotificationNavigationRequest(
     val navigatePage: String? = null,
     val openDownloadId: String? = null,
     val shareDownloadId: String? = null,
+    val openExternalUrl: String? = null,
     val requestNonce: Long = System.nanoTime()
 )
 
@@ -57,13 +58,22 @@ class MainActivity : ComponentActivity() {
         val page = intent.getStringExtra(VeltoDownloadNotifications.EXTRA_NAVIGATE_PAGE)
         val openId = intent.getStringExtra(VeltoDownloadNotifications.EXTRA_OPEN_DOWNLOAD_ID)
         val shareId = intent.getStringExtra(VeltoDownloadNotifications.EXTRA_SHARE_DOWNLOAD_ID)
-        if (page.isNullOrBlank() && openId.isNullOrBlank() && shareId.isNullOrBlank()) {
+        val externalUrl = if (intent.action == Intent.ACTION_VIEW) {
+            intent.dataString?.trim()?.takeIf {
+                it.startsWith("http://", ignoreCase = true) ||
+                    it.startsWith("https://", ignoreCase = true)
+            }
+        } else {
+            null
+        }
+        if (page.isNullOrBlank() && openId.isNullOrBlank() && shareId.isNullOrBlank() && externalUrl.isNullOrBlank()) {
             return null
         }
         return NotificationNavigationRequest(
             navigatePage = page,
             openDownloadId = openId,
             shareDownloadId = shareId,
+            openExternalUrl = externalUrl,
             requestNonce = System.nanoTime()
         )
     }

@@ -301,6 +301,12 @@ private fun AuthenticatedVeltoBrowser(
 
     LaunchedEffect(notificationNavigationRequest?.requestNonce) {
         val req = notificationNavigationRequest ?: return@LaunchedEffect
+        val externalUrl = req.openExternalUrl?.takeIf { it.isNotBlank() }
+        if (externalUrl != null) {
+            engineState.createNewTab(url = externalUrl, isIncognito = false)
+            onConsumeNotificationNavigation()
+            return@LaunchedEffect
+        }
         val targetPage = req.navigatePage?.takeIf { it.isNotBlank() } ?: "velto://downloads"
         engineState.navigateToUrl(
             url = targetPage,

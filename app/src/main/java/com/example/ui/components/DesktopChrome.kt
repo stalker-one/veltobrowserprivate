@@ -51,6 +51,7 @@ import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.VpnLock
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.FindInPage
@@ -94,6 +95,7 @@ import com.example.model.BookmarkItem
 import com.example.model.BrowserTab
 import com.example.model.SavedPasswordItem
 import com.example.model.SpeedTestPhase
+import com.example.model.VpnConnectionStatus
 import com.example.network.NetworkSpeedTestEngine
 import com.example.ui.theme.IncognitoAccent
 import com.example.ui.theme.ShieldEmerald
@@ -101,6 +103,7 @@ import com.example.ui.theme.VeltoBlue
 import com.example.ui.theme.VeltoCyan
 import com.example.ui.theme.WarningAmber
 import com.example.viewmodel.BrowserUiState
+import com.example.vpn.VpnManager
 
 @Composable
 fun DesktopBrowserShell(
@@ -144,6 +147,7 @@ fun DesktopBrowserShell(
     var showDesktopVaultMenu by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val speedState by NetworkSpeedTestEngine.state.collectAsStateWithLifecycle()
+    val vpnState by VpnManager.state.collectAsStateWithLifecycle()
 
     if (showDesktopMenu) {
         DisposableEffect(context) {
@@ -382,6 +386,59 @@ fun DesktopBrowserShell(
                     }
 
                     Spacer(Modifier.width(6.dp))
+
+                    // Live Velto VPN Pill Button on Desktop Toolbar
+                    val vpnConnected = vpnState.status == VpnConnectionStatus.CONNECTED
+                    val vpnConnecting = vpnState.status == VpnConnectionStatus.CONNECTING
+                    val vpnTint = when {
+                        vpnConnected -> ShieldEmerald
+                        vpnConnecting -> WarningAmber
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                    Surface(
+                        onClick = { onNavigateUrl("velto://vpn") },
+                        shape = RoundedCornerShape(18.dp),
+                        color = if (vpnConnected || vpnConnecting) vpnTint.copy(alpha = 0.14f)
+                        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = if (vpnConnected || vpnConnecting) vpnTint.copy(alpha = 0.55f)
+                            else MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
+                        ),
+                        modifier = Modifier
+                            .height(36.dp)
+                            .testTag("desktop_vpn_button")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.VpnLock,
+                                contentDescription = if (vpnConnected) {
+                                    "Velto VPN Connected to ${vpnState.selectedCountry.countryName}"
+                                } else {
+                                    "Open Velto VPN"
+                                },
+                                tint = vpnTint,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = when {
+                                    vpnConnected -> vpnState.selectedCountry.code
+                                    vpnConnecting -> "VPN..."
+                                    else -> "VPN"
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = vpnTint,
+                                maxLines = 1
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.width(4.dp))
 
                     // Encrypted Password Vault & 1-Click Autofill
                     Box {
@@ -714,6 +771,42 @@ fun DesktopBrowserShell(
                                     }
                                 )
                             }
+                            DropdownMenuItem(
+                                text = {
+                                    val vpnSubtitle = when (vpnState.status) {
+                                        VpnConnectionStatus.CONNECTED -> "Connected · ${vpnState.selectedCountry.countryName}"
+                                        VpnConnectionStatus.CONNECTING -> "Connecting..."
+                                        VpnConnectionStatus.DISCONNECTED -> "Disconnected · Tap to protect"
+                                    }
+                                    Column {
+                                        Text("Velto VPN & IP")
+                                        Text(
+                                            text = vpnSubtitle,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (vpnState.status == VpnConnectionStatus.CONNECTED) ShieldEmerald
+                                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Filled.VpnLock,
+                                        null,
+                                        tint = when (vpnState.status) {
+                                            VpnConnectionStatus.CONNECTED -> ShieldEmerald
+                                            VpnConnectionStatus.CONNECTING -> WarningAmber
+                                            VpnConnectionStatus.DISCONNECTED -> MaterialTheme.colorScheme.onSurfaceVariant
+                                        }
+                                    )
+                                },
+                                onClick = {
+                                    onToggleDesktopMenu(false)
+                                    onNavigateUrl("velto://vpn")
+                                },
+                                modifier = Modifier.testTag("desktop_menu_vpn_item")
+                            )
                             DropdownMenuItem(
                                 text = {
                                     val dl = when {

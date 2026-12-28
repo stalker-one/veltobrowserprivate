@@ -57,6 +57,7 @@ public sealed class VeltoInternalStatePayload
     public List<DownloadRecord> Downloads { get; init; } = new();
     public NetworkDiagnosticsInfo Diagnostics { get; init; } = VeltoSpeedTestService.GetLocalDiagnostics();
     public SpeedTestSnapshot SpeedTest { get; init; } = new("Ready to test connection to Cloudflare Edge", 0, 0, 0, 0, 0, false, false, null);
+    public VpnStateSnapshot Vpn { get; init; } = VpnStateSnapshot.CreateInitial();
     public ReleaseCheckResult? ReleaseInfo { get; init; }
     public CloudAccountState Account { get; init; } = new();
     public ShieldStatsData ShieldStats { get; init; } = new();
@@ -89,6 +90,7 @@ public static class InternalPagesRenderer
             "downloads" => "downloads",
             "bookmarks" => "bookmarks",
             "history" => "history",
+            "vpn" => "vpn",
             "speedtest" => "speedtest",
             "settings" => "settings",
             _ => "start"
@@ -104,6 +106,7 @@ public static class InternalPagesRenderer
         "downloads" => "Downloads",
         "bookmarks" => "Bookmarks",
         "history" => "History",
+        "vpn" => "Velto VPN & IP",
         "speedtest" => "Network Speed Test",
         "settings" => "Settings",
         _ => incognito ? "Velto Incognito" : "New Tab"
@@ -1820,6 +1823,7 @@ public static class InternalPagesRenderer
       { id: "downloads", label: "Downloads", icon: "dl", badge: state.downloads.length || "" },
       { id: "bookmarks", label: "Bookmarks", icon: "bm", badge: state.bookmarks.length || "" },
       { id: "history", label: "History", icon: "hist", badge: state.history.length || "" },
+      { id: "vpn", label: "Velto VPN", icon: "shield", badge: (state.vpn && state.vpn.status === "connected") ? state.vpn.countryCode : "" },
       { id: "speedtest", label: "Speed Test", icon: "speed", badge: "" },
       { id: "settings", label: "Settings", icon: "gear", badge: "" }
     ];
@@ -2910,6 +2914,74 @@ public static class InternalPagesRenderer
     `;
   };
 
+  const renderVpn = () => {
+    const v = state.vpn || { status: "disconnected", countryCode: "US", countryName: "United States", city: "New York", dnsPrimary: "1.1.1.1", dnsSecondary: "1.0.0.1", latencyMs: 34, customProxyHost: "", customProxyPort: "", publicIp: "Checking...", ipLocation: "Detecting...", isp: "—", statusNote: "", isBusy: false, servers: [] };
+    const isConnected = v.status === "connected";
+    const isConnecting = v.status === "connecting";
+    const statusColor = isConnected ? "var(--emerald)" : isConnecting ? "#f59e0b" : "var(--muted)";
+    const statusLabel = isConnected ? "Connected" : isConnecting ? "Connecting..." : "Disconnected";
+    const serverCards = (v.servers || []).map(s => {
+      const selected = s.code === v.countryCode;
+      return `
+        <button class="quick-card" style="text-align:left;cursor:pointer;border-color:${selected ? "var(--emerald)" : "var(--border)"};background:${selected ? "rgba(16,185,129,0.10)" : "var(--card)"}" onclick="send('velto_vpn_select_country',{code:'${esc(s.code)}'})">
+          <div style="display:flex;align-items:center;justify-content:space-between;width:100%">
+            <span style="font-weight:800;font-size:13px">${esc(s.code)} · ${esc(s.countryName)}</span>
+            <span style="font-size:11px;font-weight:700;color:${selected ? "var(--emerald)" : "var(--muted)"}">${s.latencyMs} ms</span>
+          </div>
+          <div style="font-size:11.5px;color:var(--muted);margin-top:3px">${esc(s.city)} · DNS ${esc(s.dnsPrimary)}</div>
+        </button>
+      `;
+    }).join("");
+
+    return `
+      <div class="page-header">
+        <div>
+          <h1 class="page-title">Velto VPN &amp; IP</h1>
+          <p class="page-sub">Choose a global server profile, inspect your live public IP, or route through a custom HTTP/SOCKS proxy.</p>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center">
+          <button class="btn-soft" onclick="send('velto_vpn_refresh_ip')">Refresh IP</button>
+          ${isConnected
+            ? `<button class="btn-danger" onclick="send('velto_vpn_disconnect')">Disconnect VPN</button>`
+            : `<button class="btn-primary" onclick="send('velto_vpn_connect',{code:'${esc(v.countryCode)}',proxyHost:(document.getElementById('vpn-proxy-host')?.value||''),proxyPort:(document.getElementById('vpn-proxy-port')?.value||'')})">${isConnecting ? "Connecting..." : "Connect VPN"}</button>`}
+        </div>
+      </div>
+
+      <div class="metrics-grid" style="margin-bottom:14px">
+        <div class="metric-box">
+          <div class="metric-lbl">Tunnel Status</div>
+          <div class="metric-val" style="color:${statusColor}">${statusLabel}</div>
+        </div>
+        <div class="metric-box">
+          <div class="metric-lbl">Selected Server</div>
+          <div class="metric-val" style="font-size:18px">${esc(v.countryCode)} · ${esc(v.countryName)}</div>
+        </div>
+        <div class="metric-box">
+          <div class="metric-lbl">Live Public IP</div>
+          <div class="metric-val" style="font-size:17px">${esc(v.publicIp)}</div>
+        </div>
+        <div class="metric-box">
+          <div class="metric-lbl">ISP / Location</div>
+          <div class="metric-val" style="font-size:13px">${esc(v.ipLocation)} · ${esc(v.isp)}</div>
+        </div>
+      </div>
+
+      <div class="card" style="margin-bottom:14px;padding:16px">
+        <div style="font-weight:700;font-size:14px;margin-bottom:6px">Status</div>
+        <div style="font-size:12.5px;color:var(--muted);margin-bottom:12px">${esc(v.statusNote || "Ready to connect.")}</div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap">
+          <input id="vpn-proxy-host" class="input" style="flex:2;min-width:180px" placeholder="Custom Proxy Host (optional, e.g. 127.0.0.1)" value="${esc(v.customProxyHost || "")}" />
+          <input id="vpn-proxy-port" class="input" style="flex:1;min-width:110px" placeholder="Port (e.g. 8080)" value="${esc(v.customProxyPort || "")}" />
+        </div>
+      </div>
+
+      <div style="font-weight:700;font-size:14px;margin:10px 0 8px">Global Server Locations (${(v.servers || []).length})</div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px">
+        ${serverCards}
+      </div>
+    `;
+  };
+
   const renderThemeStudioBody = (compact = false) => {
     const presetCards = THEME_PRESETS.map(p => `
       <button class="theme-option ${state.themeId === p.id ? "active" : ""}" onclick="send('velto_theme_select',{themeId:'${p.id}'})">
@@ -3455,6 +3527,7 @@ public static class InternalPagesRenderer
       else if (state.route === "downloads") body = renderDownloads();
       else if (state.route === "bookmarks") body = renderBookmarks();
       else if (state.route === "history") body = renderHistory();
+      else if (state.route === "vpn") body = renderVpn();
       else if (state.route === "speedtest") body = renderSpeedTest();
       else if (state.route === "settings") body = renderSettings();
       mainContent = `<main class="main-pane">${body}</main>`;
@@ -4136,6 +4209,11 @@ public static class InternalPagesRenderer
         : `<button class="btn-primary" onclick="send('velto_speedtest_start')">${iconSvg("speed", 15, "#fff")} Run Speed Test</button>`;
     }
     drawSpeedGauge(s.gaugeMbps || 0, document.body.classList.contains("dark"));
+  };
+
+  window.veltoUpdateVpn = (vpn) => {
+    if (vpn) state.vpn = vpn;
+    if (state.route === "vpn") render();
   };
 
   window.veltoSyncUpdateModal = (showUpdateModal, isCheckingUpdate, releaseInfo, updateDownload) => {

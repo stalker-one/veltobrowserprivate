@@ -387,23 +387,21 @@ fun DesktopBrowserShell(
 
                     Spacer(Modifier.width(6.dp))
 
-                    // Live Velto VPN Pill Button on Desktop Toolbar
+                    // Live Velto VPN Pill Button on Desktop Toolbar (always visible in Desktop Mode)
                     val vpnConnected = vpnState.status == VpnConnectionStatus.CONNECTED
                     val vpnConnecting = vpnState.status == VpnConnectionStatus.CONNECTING
                     val vpnTint = when {
                         vpnConnected -> ShieldEmerald
                         vpnConnecting -> WarningAmber
-                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        else -> MaterialTheme.colorScheme.primary
                     }
                     Surface(
                         onClick = { onNavigateUrl("velto://vpn") },
                         shape = RoundedCornerShape(18.dp),
-                        color = if (vpnConnected || vpnConnecting) vpnTint.copy(alpha = 0.14f)
-                        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                        color = vpnTint.copy(alpha = if (vpnConnected || vpnConnecting) 0.16f else 0.10f),
                         border = BorderStroke(
                             width = 1.dp,
-                            color = if (vpnConnected || vpnConnecting) vpnTint.copy(alpha = 0.55f)
-                            else MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
+                            color = vpnTint.copy(alpha = if (vpnConnected || vpnConnecting) 0.65f else 0.40f)
                         ),
                         modifier = Modifier
                             .height(36.dp)
@@ -412,7 +410,7 @@ fun DesktopBrowserShell(
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            modifier = Modifier.padding(horizontal = 10.dp)
+                            modifier = Modifier.padding(horizontal = if (windowWidth >= 600.dp) 10.dp else 8.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.VpnLock,
@@ -424,17 +422,19 @@ fun DesktopBrowserShell(
                                 tint = vpnTint,
                                 modifier = Modifier.size(16.dp)
                             )
-                            Text(
-                                text = when {
-                                    vpnConnected -> vpnState.selectedCountry.code
-                                    vpnConnecting -> "VPN..."
-                                    else -> "VPN"
-                                },
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = vpnTint,
-                                maxLines = 1
-                            )
+                            if (windowWidth >= 560.dp || vpnConnected || vpnConnecting) {
+                                Text(
+                                    text = when {
+                                        vpnConnected -> vpnState.selectedCountry.code
+                                        vpnConnecting -> "..."
+                                        else -> "VPN"
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = vpnTint,
+                                    maxLines = 1
+                                )
+                            }
                         }
                     }
 

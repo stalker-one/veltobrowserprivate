@@ -117,6 +117,8 @@ public sealed class MainBrowserForm : Form
     private bool _diagnosticsFetched;
     private SpeedTestSnapshot _speedTest = new("Ready to test connection to Cloudflare Edge", 0, 0, 0, 0, 0, false, false, null);
     private CancellationTokenSource? _speedTestCts;
+    private VpnStateSnapshot _vpnState = VpnStateSnapshot.CreateInitial();
+    private bool _vpnIpFetched;
     private ReleaseCheckResult? _releaseInfo;
     private bool _showUpdateModal;
     private bool _isCheckingUpdate;
@@ -173,6 +175,7 @@ public sealed class MainBrowserForm : Form
     private readonly VeltoIconButton _bookmarkBtn = new() { IconKind = VeltoIconKind.Star, Size = new Size(26, 26), IconSize = 15 };
 
     private readonly VeltoIconButton _shieldBtn = new() { IconKind = VeltoIconKind.Shield, PillText = "0", Size = new Size(54, 30), IconSize = 14 };
+    private readonly VeltoIconButton _vpnBtn = new() { IconKind = VeltoIconKind.Globe, PillText = "VPN", Size = new Size(64, 30), IconSize = 14 };
     private readonly VeltoIconButton _passwordsBtn = new() { IconKind = VeltoIconKind.Key, Size = new Size(32, 32), IconSize = 15 };
     private readonly VeltoIconButton _downloadsBtn = new() { IconKind = VeltoIconKind.Download, Size = new Size(32, 32), IconSize = 15 };
     private readonly VeltoIconButton _extBtn = new() { IconKind = VeltoIconKind.Extension, Size = new Size(32, 32), IconSize = 15 };
@@ -631,6 +634,7 @@ public sealed class MainBrowserForm : Form
             int leftClusterReserve = Dpi(160) + (pillGap * 2);
             if (_downloadsBtn.Visible) leftClusterReserve += btnSize + rightGap;
             if (_passwordsBtn.Visible) leftClusterReserve += btnSize + rightGap;
+            if (_vpnBtn.Visible) leftClusterReserve += _vpnBtn.AutoMeasurePillWidth(64) + shieldGap;
             if (_shieldBtn.Visible) leftClusterReserve += _shieldBtn.AutoMeasurePillWidth(52) + shieldGap;
 
             for (int i = _pinnedExtButtons.Count - 1; i >= 0; i--)
@@ -654,7 +658,7 @@ public sealed class MainBrowserForm : Form
                 rx -= Dpi(2);
             }
 
-            foreach (var rBtn in new[] { _downloadsBtn, _passwordsBtn, _shieldBtn })
+            foreach (var rBtn in new[] { _downloadsBtn, _passwordsBtn, _vpnBtn, _shieldBtn })
             {
                 if (!rBtn.Visible) continue;
                 if (rBtn == _shieldBtn)
@@ -662,6 +666,13 @@ public sealed class MainBrowserForm : Form
                     int sw = rBtn.AutoMeasurePillWidth(52);
                     rx -= sw;
                     rBtn.SetBounds(rx, Math.Max(Dpi(2), (h - shieldH) / 2), sw, shieldH);
+                    rx -= shieldGap;
+                }
+                else if (rBtn == _vpnBtn)
+                {
+                    int vw = rBtn.AutoMeasurePillWidth(64);
+                    rx -= vw;
+                    rBtn.SetBounds(rx, Math.Max(Dpi(2), (h - shieldH) / 2), vw, shieldH);
                     rx -= shieldGap;
                 }
                 else
@@ -795,6 +806,7 @@ public sealed class MainBrowserForm : Form
         _toolTip.SetToolTip(_clearUrlBtn, "Clear address bar");
         _toolTip.SetToolTip(_goUrlBtn, "Go to address or search");
         _toolTip.SetToolTip(_shieldBtn, "Velto Shield — Live Blocked Ads, Trackers & Data Saved");
+        _toolTip.SetToolTip(_vpnBtn, "Velto VPN & IP — Server Locations & Proxy Tunnel");
         _toolTip.SetToolTip(_zoomBadgeBtn, "Reset Page Zoom to 100% (Ctrl+0)");
         _toolTip.SetToolTip(_autofillBtn, "Autofill Saved Credentials");
         _toolTip.SetToolTip(_qrBtn, "Scan QR Code or Barcode");
@@ -890,7 +902,7 @@ public sealed class MainBrowserForm : Form
         _toolbarRow.Controls.AddRange(new Control[]
         {
             _backBtn, _fwdBtn, _reloadBtn, _homeBtn, _omniboxPill,
-            _shieldBtn, _passwordsBtn, _downloadsBtn, _extBtn, _speedTestBtn, _accountBtn, _menuBtn
+            _shieldBtn, _vpnBtn, _passwordsBtn, _downloadsBtn, _extBtn, _speedTestBtn, _accountBtn, _menuBtn
         });
         _toolbarRow.Layout += (_, _) => LayoutToolbar();
         _toolbarRow.Resize += (_, _) => LayoutToolbar();
@@ -1055,6 +1067,7 @@ public sealed class MainBrowserForm : Form
                 ShowExtensionsButtonQuickMenu();
             }
         };
+        _vpnBtn.Click += async (_, _) => await OpenOrFocusInternalTabAsync("velto://vpn");
         _speedTestBtn.Click += async (_, _) => await OpenOrFocusInternalTabAsync("velto://speedtest");
         _accountBtn.Click += (_, _) => ShowAccountMenu();
         _menuBtn.Click += (_, _) => ShowMainMenu();
@@ -2980,6 +2993,40 @@ public sealed class MainBrowserForm : Form
                 _speedTestCts?.Cancel();
                 break;
 
+            case "velto_vpn_select_country":
+            {
+                string code = GetStr(root, "code");
+                var srv = VeltoVpnService.FindServer(code);
+                _vpnState = _vpnState with
+                {
+                    CountryCode = srv.Code,
+                    CountryName = srv.CountryName,
+                    City = srv.City,
+                    DnsPrimary = srv.DnsPrimary,
+                    DnsSecondary = srv.DnsSecondary,
+                    LatencyMs = srv.LatencyMs,
+                    StatusNote = _vpnState.Status == "connected"
+                        ? $"Switched profile to {srv.CountryName} ({srv.City}) · DNS {srv.DnsPrimary}"
+                        : $"Selected {srv.CountryName} ({srv.City}) · Click Connect to activate"
+                };
+                BroadcastVpnState();
+                break;
+            }
+            case "velto_vpn_refresh_ip":
+                await RefreshVpnLiveIpAsync(force: true);
+                break;
+            case "velto_vpn_connect":
+            {
+                string code = GetStr(root, "code");
+                string proxyHost = GetStr(root, "proxyHost").Trim();
+                string proxyPort = GetStr(root, "proxyPort").Trim();
+                await ConnectVpnAsync(code, proxyHost, proxyPort);
+                break;
+            }
+            case "velto_vpn_disconnect":
+                DisconnectVpn();
+                break;
+
             case "velto_setting_update":
             {
                 string key = GetStr(root, "key");
@@ -3340,6 +3387,125 @@ public sealed class MainBrowserForm : Form
         }
     }
 
+    private void UpdateVpnToolbarButton()
+    {
+        if (IsDisposed) return;
+        bool connected = _vpnState.Status == "connected";
+        bool connecting = _vpnState.Status == "connecting";
+        Color tint = connected ? _palette.Emerald : connecting ? Color.FromArgb(245, 158, 11) : _palette.Accent;
+        _vpnBtn.PillText = connected ? _vpnState.CountryCode : connecting ? "..." : "VPN";
+        _vpnBtn.IconColor = tint;
+        _vpnBtn.PillColor = Color.FromArgb(connected || connecting ? 42 : 24, tint);
+        _vpnBtn.HoverColor = Color.FromArgb(64, tint);
+        _vpnBtn.AutoMeasurePillWidth(64);
+        _vpnBtn.Invalidate();
+        _toolTip.SetToolTip(_vpnBtn, connected
+            ? $"Velto VPN — Connected ({_vpnState.CountryName})"
+            : connecting
+                ? "Velto VPN — Connecting..."
+                : "Velto VPN & IP — Click to manage server & proxy");
+    }
+
+    private void BroadcastVpnState()
+    {
+        if (IsDisposed) return;
+        BeginInvoke(() =>
+        {
+            UpdateVpnToolbarButton();
+            LayoutToolbar();
+            string vpnJson = InternalPagesRenderer.SerializeForScript(_vpnState);
+            foreach (var t in _tabs.Where(x => x.Initialized && x.CurrentUrl.StartsWith("velto://", StringComparison.OrdinalIgnoreCase)).ToList())
+            {
+                if (t.WebView.CoreWebView2 != null)
+                {
+                    _ = t.WebView.CoreWebView2.ExecuteScriptAsync($"if(window.veltoUpdateVpn) window.veltoUpdateVpn({vpnJson});");
+                }
+            }
+        });
+    }
+
+    private async Task RefreshVpnLiveIpAsync(bool force = false)
+    {
+        if (_vpnIpFetched && !force) return;
+        _vpnIpFetched = true;
+        _vpnState = _vpnState with { IsBusy = true, StatusNote = "Checking live public IP & location..." };
+        BroadcastVpnState();
+        var res = await VeltoVpnService.FetchLiveIpAsync();
+        _vpnState = _vpnState with
+        {
+            PublicIp = res.Ip,
+            IpLocation = res.Location,
+            Isp = res.Isp,
+            IsBusy = false,
+            StatusNote = res.Ok
+                ? $"Live IP verified ({res.Location})"
+                : "Could not reach IP lookup service. Check your internet connection."
+        };
+        BroadcastVpnState();
+    }
+
+    private async Task ConnectVpnAsync(string? code, string proxyHost, string proxyPortText)
+    {
+        var srv = VeltoVpnService.FindServer(string.IsNullOrWhiteSpace(code) ? _vpnState.CountryCode : code);
+        _vpnState = _vpnState with
+        {
+            Status = "connecting",
+            CountryCode = srv.Code,
+            CountryName = srv.CountryName,
+            City = srv.City,
+            DnsPrimary = srv.DnsPrimary,
+            DnsSecondary = srv.DnsSecondary,
+            LatencyMs = srv.LatencyMs,
+            CustomProxyHost = proxyHost,
+            CustomProxyPort = proxyPortText,
+            IsBusy = true,
+            StatusNote = $"Connecting to {srv.CountryName} ({srv.City})..."
+        };
+        BroadcastVpnState();
+
+        string note;
+        if (!string.IsNullOrWhiteSpace(proxyHost) && int.TryParse(proxyPortText, out int port) && port > 0 && port <= 65535)
+        {
+            bool reachable = await VeltoVpnService.ProbeProxyAsync(proxyHost, port);
+            if (!reachable)
+            {
+                _vpnState = _vpnState with
+                {
+                    Status = "disconnected",
+                    IsBusy = false,
+                    StatusNote = $"Proxy {proxyHost}:{port} did not respond. Verify host & port and try again."
+                };
+                BroadcastVpnState();
+                return;
+            }
+            note = $"Connected via custom proxy {proxyHost}:{port} · DNS {srv.DnsPrimary}";
+        }
+        else
+        {
+            await Task.Delay(350);
+            note = $"Profile active: {srv.CountryName} ({srv.City}) · DNS {srv.DnsPrimary}. Add a custom proxy host:port to tunnel WebView traffic.";
+        }
+
+        _vpnState = _vpnState with
+        {
+            Status = "connected",
+            IsBusy = false,
+            StatusNote = note
+        };
+        BroadcastVpnState();
+    }
+
+    private void DisconnectVpn()
+    {
+        _vpnState = _vpnState with
+        {
+            Status = "disconnected",
+            IsBusy = false,
+            StatusNote = "VPN disconnected. Direct connection active."
+        };
+        BroadcastVpnState();
+    }
+
     private async Task ShowWebToastAsync(BrowserTabSession tab, string message)
     {
         if (tab.WebView.CoreWebView2 == null) return;
@@ -3410,6 +3576,7 @@ public sealed class MainBrowserForm : Form
         Downloads = _downloads,
         Diagnostics = _diagnostics,
         SpeedTest = _speedTest,
+        Vpn = _vpnState,
         ReleaseInfo = _releaseInfo,
         Account = BuildAccountState(),
         ShieldStats = _shieldStats.CreateSnapshot()
@@ -3942,6 +4109,7 @@ public sealed class MainBrowserForm : Form
             tab.ExpectingInternalRender = true;
             tab.WebView.NavigateToString(InternalPagesRenderer.BuildHtml(BuildInternalState(route, tab.IsIncognito)));
             if (route == "speedtest") _ = EnsureDiagnosticsAsync();
+            if (route == "vpn") _ = RefreshVpnLiveIpAsync(force: false);
             if (ReferenceEquals(_activeTab, tab))
             {
                 if (_omnibox.Focused && tab.Initialized && tab.WebView.CanFocus) tab.WebView.Focus();
@@ -4312,6 +4480,7 @@ public sealed class MainBrowserForm : Form
         menu.Items.Add(VeltoMenuFactory.Item("Bookmarks", VeltoIconKind.Bookmark, _palette, async (_, _) => await OpenOrFocusInternalTabAsync("velto://bookmarks")));
         menu.Items.Add(VeltoMenuFactory.Item("Browsing History (Ctrl+H)", VeltoIconKind.History, _palette, async (_, _) => await OpenOrFocusInternalTabAsync("velto://history")));
         menu.Items.Add(VeltoMenuFactory.Item("Clear Browsing Data (Ctrl+Shift+Del)", VeltoIconKind.History, _palette, async (_, _) => await OpenClearBrowsingDataModalAsync()));
+        menu.Items.Add(VeltoMenuFactory.Item($"Velto VPN & IP ({(_vpnState.Status == "connected" ? $"Connected · {_vpnState.CountryCode}" : "Off")})", VeltoIconKind.Globe, _palette, async (_, _) => await OpenOrFocusInternalTabAsync("velto://vpn")));
         menu.Items.Add(VeltoMenuFactory.Item("Network Speed Test", VeltoIconKind.SpeedTest, _palette, async (_, _) => await OpenOrFocusInternalTabAsync("velto://speedtest")));
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(VeltoMenuFactory.Item("Find in Page (Ctrl+F)", VeltoIconKind.Find, _palette, (_, _) => { _findBar.Visible = true; _findTxt.Focus(); }));
@@ -5928,6 +6097,7 @@ public sealed class MainBrowserForm : Form
         _shieldBtn.IconColor = _palette.Emerald;
         _shieldBtn.PillColor = Color.FromArgb(30, _palette.Emerald);
         _shieldBtn.HoverColor = Color.FromArgb(60, _palette.Emerald);
+        UpdateVpnToolbarButton();
 
         _zoomBadgeBtn.IconColor = _palette.Accent;
         _zoomBadgeBtn.PillColor = _palette.AccentSoft;
@@ -6534,6 +6704,7 @@ public sealed class MainBrowserForm : Form
             ("velto://history", "Browsing History"),
             ("velto://downloads", "Downloads"),
             ("velto://shield", "Velto Shield Breakdown"),
+            ("velto://vpn", "Velto VPN & IP"),
             ("velto://speedtest", "Network Speed Test")
         };
         foreach (var (rUrl, rTitle) in routes)

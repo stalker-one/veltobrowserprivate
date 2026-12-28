@@ -272,6 +272,7 @@ public static class InternalPagesRenderer
   }
 
   * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
   html, body {
     margin: 0;
     padding: 0;
@@ -283,6 +284,28 @@ public static class InternalPagesRenderer
     font-variant-numeric: tabular-nums;
     overflow-x: hidden;
   }
+  ::-webkit-scrollbar { width: 9px; height: 9px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb {
+    background: rgba(148,163,184,0.28);
+    border-radius: 999px;
+    border: 2px solid transparent;
+    background-clip: content-box;
+  }
+  ::-webkit-scrollbar-thumb:hover { background: rgba(148,163,184,0.48); background-clip: content-box; }
+  @keyframes veltoPageIn {
+    from { opacity: 0; transform: translate3d(0, 8px, 0); }
+    to { opacity: 1; transform: translate3d(0, 0, 0); }
+  }
+  @keyframes veltoPulseRing {
+    0%, 100% { box-shadow: 0 0 0 0 rgba(52,211,153,0.42); }
+    50% { box-shadow: 0 0 0 10px rgba(52,211,153,0); }
+  }
+  @keyframes veltoAmberPulse {
+    0%, 100% { box-shadow: 0 0 0 0 rgba(245,158,11,0.45); }
+    50% { box-shadow: 0 0 0 10px rgba(245,158,11,0); }
+  }
+  .velto-enter { animation: veltoPageIn .2s cubic-bezier(.22,1,.36,1) both; }
   button, input, textarea, select { font-family: inherit; }
   select, select option { background-color: var(--bg-elevated); color: var(--text); }
 
@@ -393,8 +416,8 @@ public static class InternalPagesRenderer
     height: 100vh;
     flex-shrink: 0;
     background: var(--sidebar);
-    backdrop-filter: blur(22px);
     border-right: 1px solid var(--border);
+    box-shadow: 1px 0 0 rgba(255,255,255,0.03);
     display: flex;
     flex-direction: column;
     padding: 14px 10px;
@@ -636,7 +659,6 @@ public static class InternalPagesRenderer
     gap: 10px;
     width: 100%;
     background: var(--card);
-    backdrop-filter: blur(18px);
     border: 1px solid var(--border);
     border-radius: 999px;
     padding: 7px 8px 7px 20px;
@@ -652,8 +674,7 @@ public static class InternalPagesRenderer
     left: 14px;
     right: 14px;
     top: calc(100% + 8px);
-    background: var(--card);
-    backdrop-filter: blur(26px);
+    background: var(--bg-elevated);
     border: 1px solid var(--border-strong);
     border-radius: 18px;
     padding: 6px;
@@ -745,7 +766,6 @@ public static class InternalPagesRenderer
   .quick-card {
     border: 1px solid var(--border);
     background: var(--card);
-    backdrop-filter: blur(22px);
     color: var(--text);
     border-radius: 16px;
     padding: 15px 10px 13px;
@@ -803,7 +823,6 @@ public static class InternalPagesRenderer
     font-size: 11.5px;
     font-weight: 700;
     background: var(--card);
-    backdrop-filter: blur(18px);
     border: 1px solid var(--border);
     color: var(--text);
     box-shadow: var(--inset-highlight);
@@ -819,7 +838,6 @@ public static class InternalPagesRenderer
   .dial-tile {
     position: relative;
     background: var(--card);
-    backdrop-filter: blur(22px);
     border: 1px solid var(--border);
     border-radius: 18px;
     padding: 17px 12px 14px;
@@ -1057,7 +1075,9 @@ public static class InternalPagesRenderer
     gap: 14px;
     margin-bottom: 10px;
     box-shadow: var(--shadow), var(--inset-highlight);
-    transition: border-color .15s;
+    content-visibility: auto;
+    contain-intrinsic-size: auto 72px;
+    transition: border-color .15s, transform .14s;
   }
   .row-card:hover { border-color: var(--border-strong); }
 
@@ -1122,21 +1142,69 @@ public static class InternalPagesRenderer
   /* SPEED TEST */
   .speed-hero {
     display: grid;
-    grid-template-columns: minmax(290px, 390px) 1fr;
+    grid-template-columns: minmax(320px, 410px) 1fr;
     gap: 20px;
     align-items: stretch;
   }
   .gauge-card {
     background: var(--card);
     border: 1px solid var(--border);
-    border-radius: 22px;
-    padding: 24px;
+    border-radius: 24px;
+    padding: 26px 22px 22px;
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
     text-align: center;
     box-shadow: var(--shadow), var(--inset-highlight);
+    position: relative;
+  }
+  .st-gauge-wrap {
+    position: relative;
+    width: 310px;
+    height: 244px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .st-center-readout {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 132px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    pointer-events: none;
+  }
+  .st-phase-steps {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    margin-top: 14px;
+    flex-wrap: wrap;
+  }
+  .st-step {
+    font-size: 10.5px;
+    font-weight: 800;
+    letter-spacing: 0.06em;
+    padding: 4px 10px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--card-soft);
+    color: var(--muted);
+    transition: background .16s, color .16s, border-color .16s;
+  }
+  .st-step.active {
+    background: rgba(59,130,246,0.16);
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  .st-step.done {
+    background: rgba(16,185,129,0.14);
+    border-color: rgba(16,185,129,0.42);
+    color: var(--emerald);
   }
   .metrics-grid {
     display: grid;
@@ -1151,8 +1219,8 @@ public static class InternalPagesRenderer
     padding: 15px 18px;
     box-shadow: var(--shadow), var(--inset-highlight);
   }
-  .metric-lbl { font-size: 12px; font-weight: 700; color: var(--muted); }
-  .metric-val { font-size: 25px; font-weight: 800; margin-top: 5px; letter-spacing: -0.02em; }
+  .metric-lbl { font-size: 11.5px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+  .metric-val { font-size: 24px; font-weight: 800; margin-top: 5px; letter-spacing: -0.02em; }
   .diag-list {
     background: var(--card);
     border: 1px solid var(--border);
@@ -1163,15 +1231,102 @@ public static class InternalPagesRenderer
     gap: 12px 18px;
     box-shadow: var(--shadow), var(--inset-highlight);
   }
-  .diag-item small { display: block; font-size: 11px; color: var(--muted); font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; }
+  .diag-item small { display: block; font-size: 10.5px; color: var(--muted); font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; }
   .diag-item strong { font-size: 13.5px; word-break: break-word; }
+
+  /* VELTO VPN TUNNEL COMMAND UI */
+  .vpn-hero {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 18px;
+    padding: 22px 24px;
+    border-radius: 22px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    box-shadow: var(--shadow), var(--inset-highlight);
+    margin-bottom: 16px;
+  }
+  .vpn-hero.connected {
+    border-color: rgba(16,185,129,0.48);
+    background: linear-gradient(135deg, rgba(16,185,129,0.12), var(--card) 58%);
+  }
+  .vpn-hero.connecting {
+    border-color: rgba(245,158,11,0.46);
+    background: linear-gradient(135deg, rgba(245,158,11,0.10), var(--card) 58%);
+  }
+  .vpn-hero.error {
+    border-color: rgba(244,63,94,0.46);
+    background: linear-gradient(135deg, rgba(244,63,94,0.10), var(--card) 58%);
+  }
+  .vpn-orb {
+    width: 60px;
+    height: 60px;
+    border-radius: 18px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    background: var(--card-soft);
+    border: 1px solid var(--border);
+  }
+  .vpn-orb.connected { background: rgba(16,185,129,0.18); border-color: rgba(16,185,129,0.52); animation: veltoPulseRing 2.2s infinite; }
+  .vpn-orb.connecting { background: rgba(245,158,11,0.18); border-color: rgba(245,158,11,0.52); animation: veltoAmberPulse 1.5s infinite; }
+  .vpn-orb.error { background: rgba(244,63,94,0.16); border-color: rgba(244,63,94,0.48); }
+  .vpn-compare {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 12px;
+    margin-bottom: 16px;
+  }
+  .vpn-server-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(215px, 1fr));
+    gap: 10px;
+  }
+  .vpn-server-card {
+    border: 1px solid var(--border);
+    background: var(--card);
+    color: var(--text);
+    border-radius: 15px;
+    padding: 13px 15px;
+    text-align: left;
+    cursor: pointer;
+    box-shadow: var(--inset-highlight);
+    transition: border-color .15s, transform .14s, background .15s;
+  }
+  .vpn-server-card:hover { border-color: var(--accent); transform: translateY(-2px); }
+  .vpn-server-card.selected {
+    border-color: var(--emerald);
+    background: rgba(16,185,129,0.10);
+  }
+  .vpn-cc-pill {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 34px;
+    height: 24px;
+    padding: 0 7px;
+    border-radius: 8px;
+    background: var(--card-soft);
+    border: 1px solid var(--border);
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+  }
+  .vpn-server-card.selected .vpn-cc-pill {
+    background: rgba(16,185,129,0.20);
+    border-color: rgba(16,185,129,0.45);
+    color: var(--emerald);
+  }
 
   /* MODALS */
   .modal-backdrop {
     position: fixed;
     inset: 0;
     background: rgba(3, 7, 18, 0.65);
-    backdrop-filter: blur(12px);
+    backdrop-filter: blur(8px);
     display: none;
     align-items: center;
     justify-content: center;
@@ -1228,7 +1383,6 @@ public static class InternalPagesRenderer
     background: var(--card);
     border: 1px solid var(--border);
     box-shadow: var(--inset-highlight);
-    backdrop-filter: blur(18px);
   }
   .ui-pill-btn {
     border: none;
@@ -1341,7 +1495,6 @@ public static class InternalPagesRenderer
     border-radius: 999px;
     background: var(--card);
     border: 1px solid var(--border);
-    backdrop-filter: blur(22px);
     box-shadow: var(--shadow), var(--inset-highlight);
   }
   .zen-dock-btn {
@@ -1386,7 +1539,6 @@ public static class InternalPagesRenderer
   }
   .cockpit-panel {
     background: var(--card);
-    backdrop-filter: blur(22px);
     border: 1px solid var(--border);
     border-radius: 13px;
     padding: 18px 20px;
@@ -1823,7 +1975,7 @@ public static class InternalPagesRenderer
       { id: "downloads", label: "Downloads", icon: "dl", badge: state.downloads.length || "" },
       { id: "bookmarks", label: "Bookmarks", icon: "bm", badge: state.bookmarks.length || "" },
       { id: "history", label: "History", icon: "hist", badge: state.history.length || "" },
-      { id: "vpn", label: "Velto VPN", icon: "shield", badge: (state.vpn && state.vpn.status === "connected") ? state.vpn.countryCode : "" },
+      { id: "vpn", label: "Velto VPN", icon: "shield", badge: (state.vpn && state.vpn.status === "connected" && state.vpn.isExitRelayActive) ? state.vpn.countryCode : "" },
       { id: "speedtest", label: "Speed Test", icon: "speed", badge: "" },
       { id: "settings", label: "Settings", icon: "gear", badge: "" }
     ];
@@ -2819,50 +2971,117 @@ public static class InternalPagesRenderer
     if (!canvas) return;
     const ctx = canvas.getContext("2d");
     const dpr = window.devicePixelRatio || 1;
-    const W = 290, H = 196;
+    const W = 310, H = 244;
     canvas.width = W * dpr;
     canvas.height = H * dpr;
     ctx.scale(dpr, dpr);
     ctx.clearRect(0, 0, W, H);
 
-    const cx = W / 2, cy = 152, r = 108;
-    const startA = Math.PI * 0.82;
-    const endA = Math.PI * 2.18;
-    const sweep = endA - startA;
+    const cx = W / 2, cy = 148, r = 112;
+    const startA = Math.PI * (140 / 180);
+    const sweep = Math.PI * (260 / 180);
+    const endA = startA + sweep;
 
+    // Background track
     ctx.lineCap = "round";
     ctx.lineWidth = 14;
-    ctx.strokeStyle = isDark ? "rgba(148,163,184,0.16)" : "rgba(15,23,42,0.09)";
+    ctx.strokeStyle = isDark ? "rgba(148,163,184,0.14)" : "rgba(15,23,42,0.08)";
     ctx.beginPath();
     ctx.arc(cx, cy, r, startA, endA);
     ctx.stroke();
 
-    const maxScale = Math.max(100, Math.ceil(mbps / 50) * 50);
-    const pct = Math.min(1, Math.max(0, mbps / maxScale));
-    if (pct > 0.005) {
-      const grad = ctx.createLinearGradient(cx - r, cy, cx + r, cy);
+    // 40 radial ticks (Speedtest-style)
+    const ticks = 40;
+    const maxScale = Math.max(100, Math.ceil((mbps || 0) / 50) * 50);
+    const pct = Math.min(1, Math.max(0, (mbps || 0) / maxScale));
+    for (let i = 0; i <= ticks; i++) {
+      const f = i / ticks;
+      const a = startA + sweep * f;
+      const major = i % 10 === 0;
+      const rIn = major ? r - 25 : r - 19;
+      const rOut = r - 11;
+      ctx.strokeStyle = f <= pct
+        ? (isDark ? "rgba(56,189,248,0.92)" : "rgba(37,99,235,0.88)")
+        : (isDark ? "rgba(148,163,184,0.22)" : "rgba(15,23,42,0.16)");
+      ctx.lineWidth = major ? 2.2 : 1.2;
+      ctx.beginPath();
+      ctx.moveTo(cx + rIn * Math.cos(a), cy + rIn * Math.sin(a));
+      ctx.lineTo(cx + rOut * Math.cos(a), cy + rOut * Math.sin(a));
+      ctx.stroke();
+
+      if (major) {
+        const lbl = Math.round(maxScale * f);
+        const lx = cx + (r - 40) * Math.cos(a);
+        const ly = cy + (r - 40) * Math.sin(a);
+        ctx.fillStyle = isDark ? "rgba(148,163,184,0.72)" : "rgba(71,85,105,0.78)";
+        ctx.font = "700 10.5px 'Segoe UI', system-ui, sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(String(lbl), lx, ly);
+      }
+    }
+
+    // Glowing active sweep arc
+    if (pct > 0.004) {
+      const grad = ctx.createLinearGradient(cx - r, cy + 40, cx + r, cy - 40);
       grad.addColorStop(0, "#2563eb");
-      grad.addColorStop(1, "#06d6f2");
+      grad.addColorStop(0.55, "#06d6f2");
+      grad.addColorStop(1, "#34d399");
+      ctx.save();
       ctx.strokeStyle = grad;
+      ctx.lineWidth = 14;
+      ctx.lineCap = "round";
+      ctx.shadowColor = "rgba(6,214,242,0.45)";
+      ctx.shadowBlur = 14;
       ctx.beginPath();
       ctx.arc(cx, cy, r, startA, startA + sweep * pct);
       ctx.stroke();
+      ctx.restore();
     }
 
+    // Tapered needle + glowing tip orb
     const needleA = startA + sweep * pct;
-    const nx = cx + (r - 22) * Math.cos(needleA);
-    const ny = cy + (r - 22) * Math.sin(needleA);
-    ctx.strokeStyle = isDark ? "#f8fafc" : "#0f172a";
-    ctx.lineWidth = 3.5;
+    const perpA = needleA + Math.PI / 2;
+    const tipX = cx + (r - 12) * Math.cos(needleA);
+    const tipY = cy + (r - 12) * Math.sin(needleA);
+    ctx.fillStyle = isDark ? "rgba(248,250,252,0.92)" : "rgba(15,23,42,0.88)";
     ctx.beginPath();
-    ctx.moveTo(cx, cy);
-    ctx.lineTo(nx, ny);
-    ctx.stroke();
-
-    ctx.fillStyle = "#3b82f6";
-    ctx.beginPath();
-    ctx.arc(cx, cy, 7.5, 0, Math.PI * 2);
+    ctx.moveTo(cx + 4.5 * Math.cos(perpA), cy + 4.5 * Math.sin(perpA));
+    ctx.lineTo(tipX, tipY);
+    ctx.lineTo(cx - 4.5 * Math.cos(perpA), cy - 4.5 * Math.sin(perpA));
+    ctx.closePath();
     ctx.fill();
+
+    ctx.fillStyle = "#06d6f2";
+    ctx.beginPath();
+    ctx.arc(tipX, tipY, 4.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Center hub ring
+    ctx.fillStyle = isDark ? "#0f172a" : "#ffffff";
+    ctx.strokeStyle = "#3b82f6";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  };
+
+  const renderPhaseSteps = (s) => {
+    const p = String(s.phase || "").toLowerCase();
+    const isErr = !!s.errorMessage;
+    const step = p.includes("ping") || p.includes("latency") ? 1
+      : p.includes("down") ? 2
+      : p.includes("up") ? 3
+      : (p.includes("done") || p.includes("complete") || (!s.isRunning && s.uploadMbps > 0 && !isErr)) ? 4
+      : 0;
+    const cls = (idx) => step > idx || step === 4 ? "done" : (step === idx ? "active" : "");
+    return `
+      <span class="st-step ${cls(1)}">PING</span>
+      <span class="st-step ${cls(2)}">DOWNLOAD</span>
+      <span class="st-step ${cls(3)}">UPLOAD</span>
+      <span class="st-step ${step === 4 ? "done" : ""}">COMPLETE</span>
+    `;
   };
 
   const renderDiagnosticsGrid = (d) => `
@@ -2882,7 +3101,7 @@ public static class InternalPagesRenderer
       <div class="page-header">
         <div>
           <h1 class="page-title">Network Speed Test</h1>
-          <p class="page-sub">Native Cloudflare Anycast multi-stream throughput &amp; interface diagnostics.</p>
+          <p class="page-sub">Live Cloudflare Anycast multi-stream throughput, jitter &amp; interface diagnostics.</p>
         </div>
         <div id="st-action-wrap">
           ${s.isRunning
@@ -2893,9 +3112,15 @@ public static class InternalPagesRenderer
 
       <div class="speed-hero">
         <div class="gauge-card">
-          <canvas id="speed-canvas" style="width:290px;height:196px"></canvas>
-          <div id="st-mbps" style="font-size:36px;font-weight:800;margin-top:-18px">${s.gaugeMbps > 0 ? s.gaugeMbps.toFixed(1) : "0.0"} <span style="font-size:15px;color:var(--muted);font-weight:600">Mbps</span></div>
-          <div id="st-phase" style="font-size:13px;font-weight:700;color:${s.errorMessage ? 'var(--rose)' : 'var(--accent)'};margin-top:8px">${esc(s.errorMessage ? s.errorMessage : s.phase)}</div>
+          <div class="st-gauge-wrap">
+            <canvas id="speed-canvas" style="width:310px;height:244px"></canvas>
+            <div class="st-center-readout">
+              <div id="st-mbps" style="font-size:38px;font-weight:800;line-height:1;letter-spacing:-0.03em">${s.gaugeMbps > 0 ? s.gaugeMbps.toFixed(1) : "0.0"}</div>
+              <div style="font-size:12px;color:var(--muted);font-weight:700;letter-spacing:0.06em;margin-top:4px">MBPS</div>
+            </div>
+          </div>
+          <div id="st-phase" style="font-size:13px;font-weight:700;color:${s.errorMessage ? 'var(--rose)' : 'var(--accent)'};margin-top:4px">${esc(s.errorMessage ? s.errorMessage : (s.phase || "Ready to measure"))}</div>
+          <div id="st-steps" class="st-phase-steps">${renderPhaseSteps(s)}</div>
         </div>
 
         <div>
@@ -2915,20 +3140,29 @@ public static class InternalPagesRenderer
   };
 
   const renderVpn = () => {
-    const v = state.vpn || { status: "disconnected", countryCode: "US", countryName: "United States", city: "New York", dnsPrimary: "1.1.1.1", dnsSecondary: "1.0.0.1", latencyMs: 34, customProxyHost: "", customProxyPort: "", publicIp: "Checking...", ipLocation: "Detecting...", isp: "—", statusNote: "", isBusy: false, servers: [] };
-    const isConnected = v.status === "connected";
+    const v = state.vpn || { status: "disconnected", countryCode: "US", countryName: "United States", city: "New York", dnsPrimary: "1.1.1.1", dnsSecondary: "1.0.0.1", latencyMs: 34, customProxyHost: "", customProxyPort: "", publicIp: "Checking...", directIp: "", ipLocation: "Detecting...", isp: "—", statusNote: "", protocolLabel: "Direct", activeRelayCount: 0, localProxyPort: 0, isExitRelayActive: false, isError: false, isBusy: false, servers: [] };
+    const isConnected = v.status === "connected" && !!v.isExitRelayActive;
     const isConnecting = v.status === "connecting";
-    const statusColor = isConnected ? "var(--emerald)" : isConnecting ? "#f59e0b" : "var(--muted)";
-    const statusLabel = isConnected ? "Connected" : isConnecting ? "Connecting..." : "Disconnected";
+    const isError = !!v.isError && !isConnected && !isConnecting;
+    const stateCls = isConnected ? "connected" : isConnecting ? "connecting" : isError ? "error" : "";
+    const statusColor = isConnected ? "var(--emerald)" : isConnecting ? "#f59e0b" : isError ? "var(--rose)" : "var(--muted)";
+    const statusLabel = isConnected ? "Tunneled & IP Verified" : isConnecting ? "Verifying Exit Relay..." : isError ? "Relay Unavailable" : "Direct Connection";
+    const directLabel = v.directIp || (!isConnected && v.publicIp && v.publicIp !== "Checking..." ? v.publicIp : "Detecting...");
+    const exitLabel = isConnected ? (v.publicIp || "Verified") : "Not Active";
+    const ipChanged = isConnected && v.directIp && v.publicIp && v.directIp !== v.publicIp;
+
     const serverCards = (v.servers || []).map(s => {
       const selected = s.code === v.countryCode;
       return `
-        <button class="quick-card" style="text-align:left;cursor:pointer;border-color:${selected ? "var(--emerald)" : "var(--border)"};background:${selected ? "rgba(16,185,129,0.10)" : "var(--card)"}" onclick="send('velto_vpn_select_country',{code:'${esc(s.code)}'})">
-          <div style="display:flex;align-items:center;justify-content:space-between;width:100%">
-            <span style="font-weight:800;font-size:13px">${esc(s.code)} · ${esc(s.countryName)}</span>
+        <button class="vpn-server-card ${selected ? "selected" : ""}" onclick="send('velto_vpn_select_country',{code:'${esc(s.code)}'})">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%">
+            <span style="display:inline-flex;align-items:center;gap:8px;min-width:0">
+              <span class="vpn-cc-pill">${esc(s.code)}</span>
+              <span style="font-weight:800;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(s.countryName)}</span>
+            </span>
             <span style="font-size:11px;font-weight:700;color:${selected ? "var(--emerald)" : "var(--muted)"}">${s.latencyMs} ms</span>
           </div>
-          <div style="font-size:11.5px;color:var(--muted);margin-top:3px">${esc(s.city)} · DNS ${esc(s.dnsPrimary)}</div>
+          <div style="font-size:11.5px;color:var(--muted);margin-top:6px">${esc(s.city)} · DNS ${esc(s.dnsPrimary)}</div>
         </button>
       `;
     }).join("");
@@ -2936,47 +3170,75 @@ public static class InternalPagesRenderer
     return `
       <div class="page-header">
         <div>
-          <h1 class="page-title">Velto VPN &amp; IP</h1>
-          <p class="page-sub">Choose a global server profile, inspect your live public IP, or route through a custom HTTP/SOCKS proxy.</p>
+          <h1 class="page-title">Velto VPN Tunnel</h1>
+          <p class="page-sub">Real loopback HTTP/SOCKS5 routing for all WebView2 tabs — only shows Connected when your exit IP actually changes.</p>
         </div>
-        <div style="display:flex;gap:8px;align-items:center">
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
           <button class="btn-soft" onclick="send('velto_vpn_refresh_ip')">Refresh IP</button>
+          <button class="btn-soft" onclick="send('velto_vpn_reload_active')">Reload Open Tabs</button>
+        </div>
+      </div>
+
+      <div class="vpn-hero ${stateCls}">
+        <div style="display:flex;align-items:center;gap:16px;min-width:0;flex:1">
+          <div class="vpn-orb ${stateCls}">
+            ${iconSvg("shield", 26, isConnected ? "#34d399" : isConnecting ? "#f59e0b" : isError ? "#fb7185" : "var(--accent)")}
+          </div>
+          <div style="min-width:0">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+              <span style="font-size:20px;font-weight:800;color:${statusColor}">${statusLabel}</span>
+              <span class="pill ${isConnected ? "ok" : isError ? "bad" : "accent"}">${esc(v.protocolLabel || "Direct")}</span>
+              ${v.activeRelayCount > 0 ? `<span class="pill ok">${v.activeRelayCount} Relay${v.activeRelayCount === 1 ? "" : "s"}</span>` : ""}
+            </div>
+            <div style="font-size:12.5px;color:var(--muted);margin-top:5px;line-height:1.45">${esc(v.statusNote || "Click Auto Fastest Relay or choose a country to verify and activate a real proxy tunnel.")}</div>
+          </div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
           ${isConnected
-            ? `<button class="btn-danger" onclick="send('velto_vpn_disconnect')">Disconnect VPN</button>`
-            : `<button class="btn-primary" onclick="send('velto_vpn_connect',{code:'${esc(v.countryCode)}',proxyHost:(document.getElementById('vpn-proxy-host')?.value||''),proxyPort:(document.getElementById('vpn-proxy-port')?.value||'')})">${isConnecting ? "Connecting..." : "Connect VPN"}</button>`}
+            ? `<button class="btn-danger" onclick="send('velto_vpn_disconnect')">Disconnect</button>`
+            : `<button class="btn-primary" ${isConnecting ? "disabled" : ""} onclick="send('velto_vpn_connect',{code:'${esc(v.countryCode)}',proxyHost:(document.getElementById('vpn-proxy-host')?.value||''),proxyPort:(document.getElementById('vpn-proxy-port')?.value||'')})">${isConnecting ? "Verifying..." : "Connect " + esc(v.countryCode)}</button>`}
+          <button class="btn-soft" ${isConnecting ? "disabled" : ""} onclick="send('velto_vpn_connect_auto')">Auto Fastest Relay</button>
         </div>
       </div>
 
-      <div class="metrics-grid" style="margin-bottom:14px">
+      <div class="vpn-compare">
         <div class="metric-box">
-          <div class="metric-lbl">Tunnel Status</div>
-          <div class="metric-val" style="color:${statusColor}">${statusLabel}</div>
+          <div class="metric-lbl">Direct (Real) IP</div>
+          <div class="metric-val" style="font-size:19px">${esc(directLabel)}</div>
+          <div style="font-size:11.5px;color:var(--muted);margin-top:4px">${isConnected ? "Hidden from websites while tunneled" : esc(v.ipLocation)}</div>
+        </div>
+        <div class="metric-box" style="border-color:${isConnected ? "rgba(16,185,129,0.45)" : "var(--border)"}">
+          <div class="metric-lbl">WebView2 Exit IP</div>
+          <div class="metric-val" style="font-size:19px;color:${isConnected ? "var(--emerald)" : "var(--muted)"}">${esc(exitLabel)}</div>
+          <div style="font-size:11.5px;color:${ipChanged ? "var(--emerald)" : "var(--muted)"};margin-top:4px">${ipChanged ? "Verified different from your real IP" : (isConnected ? esc(v.ipLocation) : "Websites see your direct IP")}</div>
         </div>
         <div class="metric-box">
-          <div class="metric-lbl">Selected Server</div>
-          <div class="metric-val" style="font-size:18px">${esc(v.countryCode)} · ${esc(v.countryName)}</div>
-        </div>
-        <div class="metric-box">
-          <div class="metric-lbl">Live Public IP</div>
-          <div class="metric-val" style="font-size:17px">${esc(v.publicIp)}</div>
-        </div>
-        <div class="metric-box">
-          <div class="metric-lbl">ISP / Location</div>
-          <div class="metric-val" style="font-size:13px">${esc(v.ipLocation)} · ${esc(v.isp)}</div>
+          <div class="metric-lbl">Active Location / ISP</div>
+          <div class="metric-val" style="font-size:15px">${esc(v.ipLocation)}</div>
+          <div style="font-size:11.5px;color:var(--muted);margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(v.isp)}</div>
         </div>
       </div>
 
-      <div class="card" style="margin-bottom:14px;padding:16px">
-        <div style="font-weight:700;font-size:14px;margin-bottom:6px">Status</div>
-        <div style="font-size:12.5px;color:var(--muted);margin-bottom:12px">${esc(v.statusNote || "Ready to connect.")}</div>
-        <div style="display:flex;gap:10px;flex-wrap:wrap">
-          <input id="vpn-proxy-host" class="input" style="flex:2;min-width:180px" placeholder="Custom Proxy Host (optional, e.g. 127.0.0.1)" value="${esc(v.customProxyHost || "")}" />
-          <input id="vpn-proxy-port" class="input" style="flex:1;min-width:110px" placeholder="Port (e.g. 8080)" value="${esc(v.customProxyPort || "")}" />
+      <div class="card" style="margin-bottom:16px">
+        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px">
+          <div>
+            <div style="font-weight:800;font-size:14px">Custom HTTP / SOCKS5 Proxy (Optional)</div>
+            <div style="font-size:12px;color:var(--muted);margin-top:2px">Free public relays can be slow or drop occasionally. Paste your own <code style="color:var(--accent)">socks5://host:port</code> or <code style="color:var(--accent)">http://host:port</code> for rock-solid speed.</div>
+          </div>
+          ${v.localProxyPort > 0 ? `<span class="pill accent">Local Forwarder 127.0.0.1:${v.localProxyPort}</span>` : ""}
+        </div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:4px">
+          <input id="vpn-proxy-host" class="input-field" style="flex:2;min-width:210px" placeholder="e.g. socks5://185.199.108.42:1080 or 185.199.108.42" value="${esc(v.customProxyHost || "")}" />
+          <input id="vpn-proxy-port" class="input-field" style="flex:1;min-width:110px" placeholder="Port (if omitted)" value="${esc(v.customProxyPort || "")}" />
+          <button class="btn-primary" ${isConnecting ? "disabled" : ""} onclick="send('velto_vpn_connect',{code:'${esc(v.countryCode)}',proxyHost:(document.getElementById('vpn-proxy-host')?.value||''),proxyPort:(document.getElementById('vpn-proxy-port')?.value||'')})">Test &amp; Connect</button>
         </div>
       </div>
 
-      <div style="font-weight:700;font-size:14px;margin:10px 0 8px">Global Server Locations (${(v.servers || []).length})</div>
-      <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin:10px 0 10px">
+        <div style="font-weight:800;font-size:13.5px;letter-spacing:0.01em">Global Relay Regions (${(v.servers || []).length})</div>
+        <div style="font-size:11.5px;color:var(--muted)">Select a region and click Connect to verify live relays</div>
+      </div>
+      <div class="vpn-server-grid">
         ${serverCards}
       </div>
     `;
@@ -3514,9 +3776,10 @@ public static class InternalPagesRenderer
     um.onclick = (e) => { if (e.target === um) send("velto_update_dismiss"); };
   };
 
-  const render = () => {
+  const render = (animate = false) => {
     applyBodyClass();
     let mainContent = "";
+    const animCls = animate ? " velto-enter" : "";
     if (state.route === "start" || state.route === "incognito") {
       mainContent = renderStartPage();
     } else {
@@ -3530,7 +3793,7 @@ public static class InternalPagesRenderer
       else if (state.route === "vpn") body = renderVpn();
       else if (state.route === "speedtest") body = renderSpeedTest();
       else if (state.route === "settings") body = renderSettings();
-      mainContent = `<main class="main-pane">${body}</main>`;
+      mainContent = `<main class="main-pane${animCls}">${body}</main>`;
     }
     const html = `<div class="velto-shell ${isSidebarExpanded() ? "sb-expanded" : ""}">${renderUnifiedSidebar()}${mainContent}</div>`;
     document.getElementById("app").innerHTML = html;
@@ -3538,6 +3801,15 @@ public static class InternalPagesRenderer
     if (state.route === "speedtest") {
       drawSpeedGauge(state.speedTest.gaugeMbps || 0, document.body.classList.contains("dark"));
     }
+  };
+
+  window.veltoSwitchRoute = (route, nextState) => {
+    if (nextState) state = { ...state, ...nextState };
+    state.route = route || state.route;
+    extDetailId = null;
+    window.__hideStartSuggest && window.__hideStartSuggest();
+    render(true);
+    window.scrollTo({ top: 0, behavior: "auto" });
   };
 
   window.__setUiLayout = (layoutId) => {
@@ -4193,10 +4465,12 @@ public static class InternalPagesRenderer
       return;
     }
 
-    mbpsEl.innerHTML = `${s.gaugeMbps > 0 ? s.gaugeMbps.toFixed(1) : "0.0"} <span style="font-size:15px;color:var(--muted);font-weight:600">Mbps</span>`;
+    mbpsEl.textContent = s.gaugeMbps > 0 ? s.gaugeMbps.toFixed(1) : "0.0";
+    const stepsEl = document.getElementById("st-steps");
+    if (stepsEl) stepsEl.innerHTML = renderPhaseSteps(s);
     if (phaseEl) {
       phaseEl.style.color = s.errorMessage ? "var(--rose)" : "var(--accent)";
-      phaseEl.textContent = s.errorMessage ? s.errorMessage : s.phase;
+      phaseEl.textContent = s.errorMessage ? s.errorMessage : (s.phase || "Ready to measure");
     }
     if (pingEl) pingEl.textContent = s.pingMs > 0 ? s.pingMs.toFixed(0) + " ms" : "-- ms";
     if (jitterEl) jitterEl.textContent = s.jitterMs > 0 ? s.jitterMs.toFixed(1) + " ms" : "-- ms";
@@ -4212,8 +4486,34 @@ public static class InternalPagesRenderer
   };
 
   window.veltoUpdateVpn = (vpn) => {
-    if (vpn) state.vpn = vpn;
-    if (state.route === "vpn") render();
+    if (!vpn) return;
+    state.vpn = vpn;
+    const badge = document.getElementById("sb-badge-vpn");
+    if (badge) {
+      const ok = vpn.status === "connected" && !!vpn.isExitRelayActive;
+      badge.textContent = ok ? (vpn.countryCode || "ON") : "";
+      badge.style.display = ok ? "" : "none";
+    }
+    if (state.route === "vpn") {
+      const hEl = document.getElementById("vpn-proxy-host");
+      const pEl = document.getElementById("vpn-proxy-port");
+      const savedHost = hEl ? hEl.value : null;
+      const savedPort = pEl ? pEl.value : null;
+      const focusId = document.activeElement ? document.activeElement.id : "";
+      render(false);
+      if (savedHost !== null) {
+        const nh = document.getElementById("vpn-proxy-host");
+        if (nh && !nh.value) nh.value = savedHost;
+      }
+      if (savedPort !== null) {
+        const np = document.getElementById("vpn-proxy-port");
+        if (np && !np.value) np.value = savedPort;
+      }
+      if (focusId === "vpn-proxy-host" || focusId === "vpn-proxy-port") {
+        const fe = document.getElementById(focusId);
+        if (fe) fe.focus();
+      }
+    }
   };
 
   window.veltoSyncUpdateModal = (showUpdateModal, isCheckingUpdate, releaseInfo, updateDownload) => {

@@ -1253,12 +1253,20 @@ public sealed class MainBrowserForm : Form
             "--enable-zero-copy",
             "--enable-quic",
             "--enable-parallel-downloading",
+            "--disk-cache-size=524288000",
+            "--enable-features=BackForwardCache,ParallelDownloading,SmoothScrolling",
             "--disable-background-timer-throttling",
             "--disable-renderer-backgrounding"
         };
         if (!string.IsNullOrWhiteSpace(_settings.CustomProxyAddress))
         {
             args.Add($"--proxy-server={_settings.CustomProxyAddress}");
+        }
+        else
+        {
+            int localPort = VeltoVpnService.LocalProxy.Start();
+            args.Add($"--proxy-server=http://127.0.0.1:{localPort}");
+            args.Add("--proxy-bypass-list=<-loopback>;velto.themes;localhost;127.0.0.1");
         }
         envOpts.AdditionalBrowserArguments = string.Join(" ", args);
         _sharedEnv = await CoreWebView2Environment.CreateAsync(null, userDataFolder, envOpts);
@@ -3005,9 +3013,10 @@ public sealed class MainBrowserForm : Form
                     DnsPrimary = srv.DnsPrimary,
                     DnsSecondary = srv.DnsSecondary,
                     LatencyMs = srv.LatencyMs,
-                    StatusNote = _vpnState.Status == "connected"
-                        ? $"Switched profile to {srv.CountryName} ({srv.City}) · DNS {srv.DnsPrimary}"
-                        : $"Selected {srv.CountryName} ({srv.City}) · Click Connect to activate"
+                    IsError = false,
+                    StatusNote = _vpnState.IsExitRelayActive
+                        ? $"Selected {srv.CountryName} ({srv.City}). Click Connect to switch exit tunnel."
+                        : $"Selected {srv.CountryName} ({srv.City}) · Click Connect to route traffic through a verified {srv.Code} relay."
                 };
                 BroadcastVpnState();
                 break;
@@ -3023,6 +3032,12 @@ public sealed class MainBrowserForm : Form
                 await ConnectVpnAsync(code, proxyHost, proxyPort);
                 break;
             }
+            case "velto_vpn_connect_auto":
+                await ConnectAutoFastVpnAsync();
+                break;
+            case "velto_vpn_reload_active":
+                ReloadExternalTabs(onlyIpCheckSites: false);
+                break;
             case "velto_vpn_disconnect":
                 DisconnectVpn();
                 break;
@@ -3390,20 +3405,23 @@ public sealed class MainBrowserForm : Form
     private void UpdateVpnToolbarButton()
     {
         if (IsDisposed) return;
-        bool connected = _vpnState.Status == "connected";
+        bool connected = _vpnState.Status == "connected" && _vpnState.IsExitRelayActive;
         bool connecting = _vpnState.Status == "connecting";
-        Color tint = connected ? _palette.Emerald : connecting ? Color.FromArgb(245, 158, 11) : _palette.Accent;
+        bool hasError = _vpnState.IsError && !connected && !connecting;
+        Color tint = connected ? _palette.Emerald : connecting ? Color.FromArgb(245, 158, 11) : hasError ? _palette.Rose : _palette.Accent;
         _vpnBtn.PillText = connected ? _vpnState.CountryCode : connecting ? "..." : "VPN";
         _vpnBtn.IconColor = tint;
-        _vpnBtn.PillColor = Color.FromArgb(connected || connecting ? 42 : 24, tint);
+        _vpnBtn.PillColor = Color.FromArgb(connected || connecting || hasError ? 42 : 24, tint);
         _vpnBtn.HoverColor = Color.FromArgb(64, tint);
         _vpnBtn.AutoMeasurePillWidth(64);
         _vpnBtn.Invalidate();
         _toolTip.SetToolTip(_vpnBtn, connected
-            ? $"Velto VPN — Connected ({_vpnState.CountryName})"
+            ? $"Velto VPN — Tunneled ({_vpnState.CountryName} · {_vpnState.PublicIp})"
             : connecting
-                ? "Velto VPN — Connecting..."
-                : "Velto VPN & IP — Click to manage server & proxy");
+                ? "Velto VPN — Verifying exit relay..."
+                : hasError
+                    ? $"Velto VPN — {_vpnState.StatusNote}"
+                    : "Velto VPN & IP — Direct connection (Click to tunnel)");
     }
 
     private void BroadcastVpnState()
@@ -3428,20 +3446,163 @@ public sealed class MainBrowserForm : Form
     {
         if (_vpnIpFetched && !force) return;
         _vpnIpFetched = true;
-        _vpnState = _vpnState with { IsBusy = true, StatusNote = "Checking live public IP & location..." };
+        bool throughProxy = VeltoVpnService.LocalProxy.IsRelayActive;
+        _vpnState = _vpnState with
+        {
+            IsBusy = true,
+            IsError = false,
+            LocalProxyPort = VeltoVpnService.LocalProxy.Port,
+            ActiveRelayCount = VeltoVpnService.LocalProxy.ActiveRelayCount,
+            IsExitRelayActive = throughProxy,
+            StatusNote = throughProxy ? "Verifying masked exit IP through tunnel..." : "Checking direct public IP & ISP..."
+        };
         BroadcastVpnState();
-        var res = await VeltoVpnService.FetchLiveIpAsync();
+
+        var res = await VeltoVpnService.FetchLiveIpAsync(useLocalProxy: throughProxy);
+        string directIp = !throughProxy && res.Ok ? res.Ip : _vpnState.DirectIp;
         _vpnState = _vpnState with
         {
             PublicIp = res.Ip,
+            DirectIp = directIp,
             IpLocation = res.Location,
             Isp = res.Isp,
             IsBusy = false,
+            IsError = !res.Ok,
             StatusNote = res.Ok
-                ? $"Live IP verified ({res.Location})"
-                : "Could not reach IP lookup service. Check your internet connection."
+                ? (throughProxy ? $"Exit IP verified through tunnel ({res.Ip} · {res.Location})" : $"Direct IP detected ({res.Ip} · {res.Location})")
+                : "Could not reach IP lookup service. Check your internet connection or try Auto Fastest Relay."
         };
         BroadcastVpnState();
+    }
+
+    private async Task<string> EnsureDirectIpBaselineAsync()
+    {
+        if (!string.IsNullOrWhiteSpace(_vpnState.DirectIp) &&
+            !_vpnState.DirectIp.StartsWith("Checking", StringComparison.OrdinalIgnoreCase) &&
+            !_vpnState.DirectIp.Equals("Unavailable", StringComparison.OrdinalIgnoreCase))
+        {
+            return _vpnState.DirectIp;
+        }
+        var direct = await VeltoVpnService.FetchLiveIpAsync(useLocalProxy: false);
+        if (direct.Ok)
+        {
+            _vpnState = _vpnState with { DirectIp = direct.Ip };
+            return direct.Ip;
+        }
+        return "";
+    }
+
+    private async Task ActivateVerifiedRelaysAsync(IReadOnlyList<VpnRelayEndpoint> relays, VpnServerInfo srv, string customHost, string customPort)
+    {
+        if (relays.Count == 0)
+        {
+            VeltoVpnService.LocalProxy.ClearRelays();
+            _vpnState = _vpnState with
+            {
+                Status = "disconnected",
+                IsBusy = false,
+                IsExitRelayActive = false,
+                ActiveRelayCount = 0,
+                ProtocolLabel = "Direct",
+                IsError = true,
+                StatusNote = $"No responsive {srv.CountryName} relay answered right now. Try Auto Fastest Relay or enter a working HTTP/SOCKS5 proxy."
+            };
+            BroadcastVpnState();
+            return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(_settings.CustomProxyAddress))
+        {
+            VeltoVpnService.LocalProxy.ClearRelays();
+            _vpnState = _vpnState with
+            {
+                Status = "disconnected",
+                IsBusy = false,
+                IsExitRelayActive = false,
+                ActiveRelayCount = 0,
+                ProtocolLabel = "Startup Proxy",
+                IsError = true,
+                StatusNote = "A startup proxy flag is set in Settings. Clear Custom Proxy Address in Settings and restart Velto to use dynamic VPN switching."
+            };
+            BroadcastVpnState();
+            return;
+        }
+
+        VeltoVpnService.LocalProxy.Start();
+        VeltoVpnService.LocalProxy.SetRelays(relays);
+
+        var primary = relays[0];
+        string protoLabel = primary.Protocol == ProxyProtocol.Socks5 ? "SOCKS5 Tunnel" : "HTTP/CONNECT Tunnel";
+
+        _vpnState = _vpnState with
+        {
+            Status = "connecting",
+            CountryCode = primary.CountryCode.Length == 2 ? primary.CountryCode : srv.Code,
+            CountryName = srv.CountryName,
+            City = srv.City,
+            DnsPrimary = srv.DnsPrimary,
+            DnsSecondary = srv.DnsSecondary,
+            LatencyMs = primary.LatencyMs > 0 ? primary.LatencyMs : srv.LatencyMs,
+            CustomProxyHost = customHost,
+            CustomProxyPort = customPort,
+            ProtocolLabel = protoLabel,
+            ActiveRelayCount = relays.Count,
+            LocalProxyPort = VeltoVpnService.LocalProxy.Port,
+            IsExitRelayActive = true,
+            IsError = false,
+            IsBusy = true,
+            StatusNote = $"Verifying real WebView2 exit IP through {primary.DisplayLabel}..."
+        };
+        BroadcastVpnState();
+
+        var exitRes = await VeltoVpnService.FetchLiveIpAsync(useLocalProxy: true);
+        bool ipActuallyChanged = exitRes.Ok &&
+                                 (string.IsNullOrWhiteSpace(_vpnState.DirectIp) ||
+                                  !string.Equals(exitRes.Ip, _vpnState.DirectIp, StringComparison.OrdinalIgnoreCase));
+
+        if (!exitRes.Ok || !ipActuallyChanged)
+        {
+            VeltoVpnService.LocalProxy.ClearRelays();
+            _vpnState = _vpnState with
+            {
+                Status = "disconnected",
+                IsBusy = false,
+                IsExitRelayActive = false,
+                ActiveRelayCount = 0,
+                ProtocolLabel = "Direct",
+                IsError = true,
+                StatusNote = !exitRes.Ok
+                    ? "Selected relay dropped during IP verification. Try Auto Fastest Relay or another country."
+                    : "Relay leaked your real IP (transparent proxy rejected). Try Auto Fastest Relay or a custom SOCKS5 proxy."
+            };
+            BroadcastVpnState();
+            return;
+        }
+
+        var matchedCountry = exitRes.CountryCode.Length == 2
+            ? VeltoVpnService.Servers.FirstOrDefault(s => string.Equals(s.Code, exitRes.CountryCode, StringComparison.OrdinalIgnoreCase))
+            : null;
+
+        _vpnState = _vpnState with
+        {
+            Status = "connected",
+            CountryCode = exitRes.CountryCode.Length == 2 ? exitRes.CountryCode : srv.Code,
+            CountryName = matchedCountry?.CountryName ?? (exitRes.Location.Contains(',') ? exitRes.Location.Split(',').Last().Trim() : srv.CountryName),
+            City = exitRes.Location.Contains(',') ? exitRes.Location.Split(',')[0].Trim() : srv.City,
+            PublicIp = exitRes.Ip,
+            IpLocation = exitRes.Location,
+            Isp = exitRes.Isp,
+            LatencyMs = primary.LatencyMs > 0 ? primary.LatencyMs : srv.LatencyMs,
+            ProtocolLabel = protoLabel,
+            ActiveRelayCount = relays.Count,
+            LocalProxyPort = VeltoVpnService.LocalProxy.Port,
+            IsExitRelayActive = true,
+            IsBusy = false,
+            IsError = false,
+            StatusNote = $"WebView2 tunneled via {primary.DisplayLabel} · {relays.Count} active relay(s). Exit IP changed to {exitRes.Ip}."
+        };
+        BroadcastVpnState();
+        ReloadExternalTabs(onlyIpCheckSites: true);
     }
 
     private async Task ConnectVpnAsync(string? code, string proxyHost, string proxyPortText)
@@ -3455,55 +3616,102 @@ public sealed class MainBrowserForm : Form
             City = srv.City,
             DnsPrimary = srv.DnsPrimary,
             DnsSecondary = srv.DnsSecondary,
-            LatencyMs = srv.LatencyMs,
             CustomProxyHost = proxyHost,
             CustomProxyPort = proxyPortText,
             IsBusy = true,
-            StatusNote = $"Connecting to {srv.CountryName} ({srv.City})..."
+            IsError = false,
+            StatusNote = !string.IsNullOrWhiteSpace(proxyHost)
+                ? $"Testing custom proxy {proxyHost}..."
+                : $"Finding & verifying live {srv.CountryName} ({srv.Code}) relays..."
         };
         BroadcastVpnState();
 
-        string note;
-        if (!string.IsNullOrWhiteSpace(proxyHost) && int.TryParse(proxyPortText, out int port) && port > 0 && port <= 65535)
+        string directIp = await EnsureDirectIpBaselineAsync();
+
+        if (!string.IsNullOrWhiteSpace(proxyHost))
         {
-            bool reachable = await VeltoVpnService.ProbeProxyAsync(proxyHost, port);
-            if (!reachable)
+            if (!VeltoVpnService.TryParseCustomProxy(proxyHost, proxyPortText, out _, out string parseErr))
             {
                 _vpnState = _vpnState with
                 {
                     Status = "disconnected",
                     IsBusy = false,
-                    StatusNote = $"Proxy {proxyHost}:{port} did not respond. Verify host & port and try again."
+                    IsError = true,
+                    StatusNote = parseErr
                 };
                 BroadcastVpnState();
                 return;
             }
-            note = $"Connected via custom proxy {proxyHost}:{port} · DNS {srv.DnsPrimary}";
-        }
-        else
-        {
-            await Task.Delay(350);
-            note = $"Profile active: {srv.CountryName} ({srv.City}) · DNS {srv.DnsPrimary}. Add a custom proxy host:port to tunnel WebView traffic.";
+
+            var verifiedCustom = await VeltoVpnService.VerifyCustomProxyAsync(proxyHost, proxyPortText, directIp);
+            if (verifiedCustom == null)
+            {
+                VeltoVpnService.LocalProxy.ClearRelays();
+                _vpnState = _vpnState with
+                {
+                    Status = "disconnected",
+                    IsBusy = false,
+                    IsExitRelayActive = false,
+                    ActiveRelayCount = 0,
+                    ProtocolLabel = "Direct",
+                    IsError = true,
+                    StatusNote = $"Custom proxy {proxyHost} failed verification or leaked your real IP. Check host, port, and protocol (http:// or socks5://)."
+                };
+                BroadcastVpnState();
+                return;
+            }
+
+            await ActivateVerifiedRelaysAsync(new[] { verifiedCustom }, srv, proxyHost, proxyPortText);
+            return;
         }
 
+        var relays = await VeltoVpnService.DiscoverVerifiedRelaysAsync(srv.Code, directIp);
+        await ActivateVerifiedRelaysAsync(relays, srv, "", "");
+    }
+
+    private async Task ConnectAutoFastVpnAsync()
+    {
+        var srv = VeltoVpnService.FindServer(_vpnState.CountryCode);
         _vpnState = _vpnState with
         {
-            Status = "connected",
-            IsBusy = false,
-            StatusNote = note
+            Status = "connecting",
+            IsBusy = true,
+            IsError = false,
+            StatusNote = "Scanning global HTTP & SOCKS5 relays for the fastest verified exit IP..."
         };
         BroadcastVpnState();
+
+        string directIp = await EnsureDirectIpBaselineAsync();
+        var relays = await VeltoVpnService.DiscoverFastestRelaysAsync(srv.Code, directIp);
+        await ActivateVerifiedRelaysAsync(relays, srv, "", "");
+    }
+
+    private void ReloadExternalTabs(bool onlyIpCheckSites)
+    {
+        string[] ipMarkers = { "whatismyip", "ipleak", "whoer", "myip", "ipinfo", "ifconfig", "icanhazip", "ipify", "browserleaks" };
+        foreach (var t in _tabs.Where(x => x.Initialized && !x.CurrentUrl.StartsWith("velto://", StringComparison.OrdinalIgnoreCase)).ToList())
+        {
+            if (onlyIpCheckSites && !ipMarkers.Any(m => t.CurrentUrl.Contains(m, StringComparison.OrdinalIgnoreCase)))
+                continue;
+            try { t.WebView.CoreWebView2?.Reload(); } catch { }
+        }
     }
 
     private void DisconnectVpn()
     {
+        VeltoVpnService.LocalProxy.ClearRelays();
         _vpnState = _vpnState with
         {
             Status = "disconnected",
             IsBusy = false,
-            StatusNote = "VPN disconnected. Direct connection active."
+            IsExitRelayActive = false,
+            ActiveRelayCount = 0,
+            ProtocolLabel = "Direct",
+            IsError = false,
+            StatusNote = "VPN disconnected. Direct connection restored."
         };
         BroadcastVpnState();
+        _ = RefreshVpnLiveIpAsync(force: true);
     }
 
     private async Task ShowWebToastAsync(BrowserTabSession tab, string message)
@@ -3935,7 +4143,7 @@ public sealed class MainBrowserForm : Form
 
     private async Task PushTelemetryToStartTabsAsync()
     {
-        if (IsDisposed || _activeTab == null || !_activeTab.Initialized || _activeTab.WebView.CoreWebView2 == null) return;
+        if (IsDisposed || WindowState == FormWindowState.Minimized || _activeTab == null || !_activeTab.Initialized || _activeTab.WebView.CoreWebView2 == null) return;
         string url = _activeTab.CurrentUrl;
         if (!url.StartsWith("velto://start", StringComparison.OrdinalIgnoreCase) &&
             !url.StartsWith("velto://incognito", StringComparison.OrdinalIgnoreCase))
@@ -4100,14 +4308,27 @@ public sealed class MainBrowserForm : Form
         {
             tab.TrackersBlocked = 0;
         }
+        string previousUrl = tab.CurrentUrl;
         tab.CurrentUrl = url;
         if (url.StartsWith("velto://", StringComparison.OrdinalIgnoreCase))
         {
             string route = InternalPagesRenderer.NormalizeRoute(url);
             tab.PageTitle = InternalPagesRenderer.BuildPageTitle(route, tab.IsIncognito);
             tab.IsLoading = false;
-            tab.ExpectingInternalRender = true;
-            tab.WebView.NavigateToString(InternalPagesRenderer.BuildHtml(BuildInternalState(route, tab.IsIncognito)));
+            bool canInstantSwitch = tab.Initialized &&
+                                    !tab.ExpectingInternalRender &&
+                                    previousUrl.StartsWith("velto://", StringComparison.OrdinalIgnoreCase) &&
+                                    tab.WebView.CoreWebView2 != null;
+            if (canInstantSwitch)
+            {
+                string stateJson = InternalPagesRenderer.SerializeForScript(BuildInternalState(route, tab.IsIncognito));
+                await tab.WebView.CoreWebView2!.ExecuteScriptAsync($"if(window.veltoSwitchRoute) window.veltoSwitchRoute({JsonSerializer.Serialize(route)}, {stateJson});");
+            }
+            else
+            {
+                tab.ExpectingInternalRender = true;
+                tab.WebView.NavigateToString(InternalPagesRenderer.BuildHtml(BuildInternalState(route, tab.IsIncognito)));
+            }
             if (route == "speedtest") _ = EnsureDiagnosticsAsync();
             if (route == "vpn") _ = RefreshVpnLiveIpAsync(force: false);
             if (ReferenceEquals(_activeTab, tab))

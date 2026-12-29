@@ -45,6 +45,11 @@ object VeltoWidgetHelper {
     const val ACTION_OPEN_AI = "open_ai"
     const val ACTION_OPEN_VOICE = "open_voice"
 
+    // Direct on-screen widget broadcast actions (do not open the app)
+    const val ACTION_WIDGET_TOGGLE_VPN = "com.example.widgets.ACTION_TOGGLE_VPN"
+    const val ACTION_WIDGET_RUN_SPEEDTEST = "com.example.widgets.ACTION_RUN_SPEEDTEST"
+    const val ACTION_WIDGET_REFRESH_SHIELD = "com.example.widgets.ACTION_REFRESH_SHIELD"
+
     private const val PREFS_NAME = "velto_widget_cache"
     private const val KEY_BLOCKED = "blocked_count"
     private const val KEY_SAVED_MB = "saved_mb"
@@ -235,6 +240,23 @@ object VeltoWidgetHelper {
             }
         }
         return PendingIntent.getActivity(
+            context,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    fun broadcastPendingIntent(
+        context: Context,
+        requestCode: Int,
+        receiverClass: Class<out AppWidgetProvider>,
+        action: String
+    ): PendingIntent {
+        val intent = Intent(context, receiverClass).apply {
+            this.action = action
+        }
+        return PendingIntent.getBroadcast(
             context,
             requestCode,
             intent,

@@ -118,6 +118,168 @@ public static class InternalPagesRenderer
         return HtmlTemplate.Replace("/*__VELTO_INITIAL_STATE__*/", stateJson);
     }
 
+    public static string BuildErrorPageHtml(
+        string url,
+        string codeLabel,
+        string title,
+        string message,
+        bool isDark,
+        bool isSslError = false,
+        bool isNotFound = false)
+    {
+        string safeUrl = System.Net.WebUtility.HtmlEncode(url ?? "");
+        string safeCode = System.Net.WebUtility.HtmlEncode(codeLabel ?? "ERROR");
+        string safeTitle = System.Net.WebUtility.HtmlEncode(title ?? "Unable to Open Page");
+        string safeMsg = System.Net.WebUtility.HtmlEncode(message ?? "This page could not be reached.");
+        string bg = isDark ? "#0b1120" : "#f4f7fb";
+        string cardBg = isDark ? "#111a2e" : "#ffffff";
+        string border = isDark ? "rgba(148,163,184,0.2)" : "rgba(15,23,42,0.1)";
+        string textMain = isDark ? "#f8fafc" : "#0f172a";
+        string textSub = isDark ? "#94a3b8" : "#475569";
+        string urlBg = isDark ? "rgba(30,41,59,0.8)" : "#f1f5f9";
+        string accent = isSslError ? "#ef4444" : (isNotFound ? "#2563eb" : "#0ea5e9");
+        string primaryBtnLabel = isSslError ? "Back to Safety" : "Retry";
+        string primaryBtnAction = isSslError ? "back" : "retry";
+        string urlJson = SerializeForScript(url ?? "");
+
+        return $@"<!DOCTYPE html>
+<html lang=""en"">
+<head>
+<meta charset=""utf-8"">
+<meta name=""viewport"" content=""width=device-width,initial-scale=1"">
+<title>{safeTitle} · Velto-Browser</title>
+<style>
+  * {{ box-sizing: border-box; margin: 0; padding: 0; }}
+  body {{
+    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    background: radial-gradient(circle at top, {accent}22 0%, {bg} 55%);
+    color: {textMain};
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+  }}
+  .card {{
+    width: 100%;
+    max-width: 560px;
+    background: {cardBg};
+    border: 1px solid {border};
+    border-radius: 26px;
+    padding: 36px 32px;
+    text-align: center;
+    box-shadow: 0 24px 64px rgba(0,0,0,{(isDark ? "0.45" : "0.08")});
+  }}
+  .brand {{
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    font-weight: 800;
+    letter-spacing: 0.16em;
+    color: {textSub};
+    margin-bottom: 24px;
+  }}
+  .logo {{
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    background: linear-gradient(135deg, #2563eb, #06b6d4);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: #fff;
+    font-size: 13px;
+    font-weight: 900;
+  }}
+  .hero {{
+    width: 78px;
+    height: 78px;
+    border-radius: 50%;
+    background: {accent}20;
+    border: 1px solid {accent}44;
+    color: {accent};
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin: 0 auto 18px;
+    font-size: 32px;
+    font-weight: 800;
+  }}
+  .code {{
+    display: inline-block;
+    font-family: 'Cascadia Code', Consolas, monospace;
+    font-size: 12px;
+    font-weight: 700;
+    color: {accent};
+    background: {accent}1a;
+    border: 1px solid {accent}40;
+    border-radius: 999px;
+    padding: 5px 14px;
+    margin-bottom: 14px;
+  }}
+  h1 {{ font-size: 26px; font-weight: 800; margin-bottom: 10px; }}
+  p {{ font-size: 15px; line-height: 1.6; color: {textSub}; margin-bottom: 18px; }}
+  .url-box {{
+    font-family: 'Cascadia Code', Consolas, monospace;
+    font-size: 12px;
+    color: {textSub};
+    background: {urlBg};
+    border-radius: 12px;
+    padding: 10px 14px;
+    margin-bottom: 24px;
+    word-break: break-all;
+  }}
+  .actions {{
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+    justify-content: center;
+  }}
+  button {{
+    border: none;
+    border-radius: 12px;
+    padding: 12px 20px;
+    font-size: 14px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: transform 0.12s ease, opacity 0.15s ease;
+  }}
+  button:hover {{ transform: translateY(-1px); opacity: 0.94; }}
+  .primary {{ background: {accent}; color: #fff; min-width: 140px; }}
+  .secondary {{
+    background: transparent;
+    color: {textMain};
+    border: 1px solid {border};
+    min-width: 120px;
+  }}
+</style>
+</head>
+<body>
+  <div class=""card"">
+    <div class=""brand""><span class=""logo"">V</span> VELTO-BROWSER</div>
+    <div class=""hero"">{(isSslError ? "!" : (isNotFound ? "404" : "✕"))}</div>
+    <div class=""code"">{safeCode}</div>
+    <h1>{safeTitle}</h1>
+    <p>{safeMsg}</p>
+    <div class=""url-box"">{safeUrl}</div>
+    <div class=""actions"">
+      <button class=""primary"" onclick=""sendAction('{primaryBtnAction}')"">{primaryBtnLabel}</button>
+      <button class=""secondary"" onclick=""sendAction('home')"">Start Page</button>
+      <button class=""secondary"" onclick=""sendAction('speedtest')"">Speed Test</button>
+    </div>
+  </div>
+  <script>
+    function sendAction(action) {{
+      if (window.chrome && window.chrome.webview) {{
+        window.chrome.webview.postMessage(JSON.stringify({{ type: 'velto_error_action', action: action, url: {urlJson} }}));
+      }}
+    }}
+  </script>
+</body>
+</html>";
+    }
+
     private const string HtmlTemplate = """
 <!doctype html>
 <html lang="en">

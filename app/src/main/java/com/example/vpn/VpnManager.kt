@@ -366,10 +366,23 @@ object VpnManager {
                         directPublicIp = baselineDirectIp,
                         maxSuccess = 1
                     )
-                    relays = verified.ifEmpty {
-                        listOf(ProxyRelayEndpoint(host, port, RelayProtocol.HTTP, countryCode = country.code))
-                    }
+                    relays = verified
                     isAutoRelay = false
+                    if (relays.isEmpty()) {
+                        localProxyServer.stop()
+                        clearProcessProxy()
+                        _state.update {
+                            it.copy(
+                                status = VpnConnectionStatus.DISCONNECTED,
+                                isFetchingRelay = false,
+                                isExitRelayActive = false,
+                                activeRelayCount = 0,
+                                localProxyPort = 0,
+                                statusNote = "Gateway $host:$port failed verification or did not change your public IP. Check host/port or try Global Fast Relay."
+                            )
+                        }
+                        return@launch
+                    }
                 } else {
                     val countryRelays = discoverVerifiedCountryRelays(
                         countryCode = country.code,
@@ -421,6 +434,7 @@ object VpnManager {
                     clearProcessProxy()
                     _state.update {
                         it.copy(
+                            status = VpnConnectionStatus.DISCONNECTED,
                             isFetchingRelay = false,
                             customProxyHost = "",
                             customProxyPort = "",
@@ -429,17 +443,11 @@ object VpnManager {
                             activeRelayCount = 0,
                             localProxyPort = 0,
                             relayProtocolLabel = "",
-                            discoveredRelays = emptyList()
+                            discoveredRelays = emptyList(),
+                            statusNote = "No verified ${resolvedCountry.countryName} exit relay responded. Tap Fast Global Relay or enter a custom proxy to change your IP."
                         )
                     }
-                    launchVpnService(
-                        context = appContext,
-                        country = resolvedCountry,
-                        proxyHost = "",
-                        proxyPort = 0,
-                        relayCount = 0,
-                        exitHostLabel = ""
-                    )
+                    return@launch
                 }
 
                 delay(650L)

@@ -61,13 +61,19 @@ class MainActivity : ComponentActivity() {
         val widgetAction = intent.getStringExtra(VeltoWidgetHelper.EXTRA_WIDGET_ACTION)
         val openId = intent.getStringExtra(VeltoDownloadNotifications.EXTRA_OPEN_DOWNLOAD_ID)
         val shareId = intent.getStringExtra(VeltoDownloadNotifications.EXTRA_SHARE_DOWNLOAD_ID)
-        val externalUrl = if (intent.action == Intent.ACTION_VIEW) {
-            intent.dataString?.trim()?.takeIf {
+        val externalUrl = when (intent.action) {
+            Intent.ACTION_VIEW -> intent.dataString?.trim()?.takeIf {
                 it.startsWith("http://", ignoreCase = true) ||
                     it.startsWith("https://", ignoreCase = true)
             }
-        } else {
-            null
+            Intent.ACTION_SEND -> {
+                val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
+                Regex("""https?://[^\s<>"']+""", RegexOption.IGNORE_CASE)
+                    .find(sharedText)
+                    ?.value
+                    ?.trimEnd('.', ',', ';', ')', ']')
+            }
+            else -> null
         }
         if (page.isNullOrBlank() &&
             widgetAction.isNullOrBlank() &&

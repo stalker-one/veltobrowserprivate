@@ -17,10 +17,15 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.print.PrintAttributes
 import android.print.PrintManager
+import android.net.http.SslError
 import android.webkit.JavascriptInterface
+import android.webkit.SslErrorHandler
+import android.webkit.WebResourceError
+import com.example.data.PasswordVaultStore
 import com.example.model.DetectedMediaItem
 import com.example.model.ExtensionItem
 import com.example.model.ShieldBlockCategory
+import com.example.model.VeltoPageError
 import com.example.vpn.VpnManager
 import java.io.ByteArrayInputStream
 import java.io.FilterInputStream
@@ -72,6 +77,11 @@ object WebViewPool {
 
     private val pool = ConcurrentHashMap<String, WebView>()
     private val appliedConfigs = WeakHashMap<WebView, AppliedConfig>()
+    private val capturedMediaByTab = ConcurrentHashMap<String, LinkedHashMap<String, DetectedMediaItem>>()
+    private val mediaUrlRegex = Regex(
+        """\.(mp4|m3u8|mpd|webm|mov|mkv|avi|mp3|m4a|wav|ogg|flac|aac|opus)(\?|#|$)""",
+        RegexOption.IGNORE_CASE
+    )
 
     @Volatile
     private var cachedDefaultUa: String? = null
@@ -249,10 +259,36 @@ object WebViewPool {
         (function() {
             var seen = {};
             var results = [];
-            var mediaExt = /\.(mp4|m3u8|webm|mov|mkv|avi|mp3|m4a|wav|ogg|flac|aac|opus)(\?|#|$)/i;
+            var mediaExt = /\.(mp4|m3u8|mpd|webm|mov|mkv|avi|mp3|m4a|wav|ogg|flac|aac|opus)(\?|#|$)/i;
+            var hasVideoPlayback = false;
+            var activePageTitle = (document.title || 'Media').replace(/\s+-\s+YouTube$/i, '').trim().slice(0, 60);
+            function normalizeVideoPlayback(u) {
+                try {
+                    var parsed = new URL(u);
+                    if (parsed.hostname.indexOf('googlevideo.com') === -1 || parsed.pathname.indexOf('/videoplayback') === -1) return null;
+                    var qp = parsed.searchParams;
+                    if (qp.get('oad') || qp.get('adformat') || qp.get('ctier') === 'l') return 'AD';
+                    var itag = qp.get('itag') || '';
+                    var mime = qp.get('mime') || 'video/mp4';
+                    var key = 'gv_' + itag + '_' + mime;
+                    ['range', 'rn', 'rbuf', 'ump', 'srfvp', 'sq'].forEach(function(k) { qp.delete(k); });
+                    return { key: key, url: parsed.toString(), itag: itag, mime: mime };
+                } catch (e) { return null; }
+            }
+            function itagLabel(itag, mime) {
+                var map = {
+                    '18': '360p MP4', '22': '720p HD MP4', '37': '1080p MP4',
+                    '137': '1080p Video', '136': '720p Video', '135': '480p Video', '134': '360p Video', '160': '144p Video',
+                    '248': '1080p WebM', '247': '720p WebM', '244': '480p WebM', '243': '360p WebM',
+                    '140': 'Audio M4A', '141': 'HQ Audio M4A', '251': 'Audio Opus', '250': 'Audio Opus', '249': 'Audio Opus'
+                };
+                if (map[itag]) return map[itag];
+                return mime.indexOf('audio') !== -1 ? 'Audio Stream' : 'Video Stream';
+            }
             function classify(url, hintType) {
                 var u = (url || '').toLowerCase();
                 if (u.indexOf('.m3u8') !== -1) return { mediaType: 'Stream', mimeType: 'application/x-mpegURL' };
+                if (u.indexOf('.mpd') !== -1) return { mediaType: 'Stream', mimeType: 'application/dash+xml' };
                 if (u.indexOf('.mp3') !== -1) return { mediaType: 'Audio', mimeType: 'audio/mpeg' };
                 if (u.indexOf('.m4a') !== -1 || u.indexOf('.aac') !== -1) return { mediaType: 'Audio', mimeType: 'audio/mp4' };
                 if (u.indexOf('.wav') !== -1) return { mediaType: 'Audio', mimeType: 'audio/wav' };
@@ -264,27 +300,48 @@ object WebViewPool {
                 if (hintType === 'audio') return { mediaType: 'Audio', mimeType: 'audio/mpeg' };
                 return { mediaType: 'Video', mimeType: 'video/mp4' };
             }
-            function addItem(rawUrl, sourceLabel, hintType) {
-                if (!rawUrl || rawUrl.indexOf('blob:') === 0 || rawUrl.indexOf('data:') === 0) return;
+            function addItem(rawUrl, sourceLabel, hintType, customName, customMime) {
+                if (!rawUrl || rawUrl.indexOf('data:') === 0) return;
+                if (rawUrl.indexOf('blob:') === 0) { hasVideoPlayback = true; return; }
                 var abs = rawUrl;
                 try { abs = new URL(rawUrl, location.href).href; } catch (e) { return; }
                 if (abs.indexOf('http://') !== 0 && abs.indexOf('https://') !== 0) return;
+                var gv = normalizeVideoPlayback(abs);
+                if (gv === 'AD') return;
+                if (gv) {
+                    if (seen[gv.key]) return;
+                    seen[gv.key] = true;
+                    var isAud = gv.mime.indexOf('audio') !== -1 || gv.itag === '140' || gv.itag === '141' || gv.itag === '251' || gv.itag === '250' || gv.itag === '249';
+                    var ext = isAud ? '.m4a' : (gv.mime.indexOf('webm') !== -1 ? '.webm' : '.mp4');
+                    var lbl = itagLabel(gv.itag, gv.mime);
+                    results.push({
+                        url: gv.url,
+                        fileName: (activePageTitle.replace(/[^\w\s-]/g, '').trim() || 'video') + '_' + lbl.replace(/\s+/g, '_') + ext,
+                        mediaType: isAud ? 'Audio' : 'Video',
+                        mimeType: gv.mime,
+                        sourceLabel: 'YouTube · ' + lbl
+                    });
+                    return;
+                }
                 if (seen[abs]) return;
                 seen[abs] = true;
                 var c = classify(abs, hintType);
-                var name = 'media_file';
-                try {
-                    var seg = new URL(abs).pathname.split('/').pop();
-                    if (seg) name = decodeURIComponent(seg);
-                } catch (e) {}
+                var name = customName || 'media_file';
+                if (!customName) {
+                    try {
+                        var seg = new URL(abs).pathname.split('/').pop();
+                        if (seg) name = decodeURIComponent(seg);
+                    } catch (e) {}
+                }
                 if (name.indexOf('.') === -1) {
                     name += c.mediaType === 'Audio' ? '.mp3' : (c.mediaType === 'Stream' ? '.m3u8' : '.mp4');
                 }
-                results.push({ url: abs, fileName: name.slice(0, 96), mediaType: c.mediaType, mimeType: c.mimeType, sourceLabel: sourceLabel });
+                results.push({ url: abs, fileName: name.slice(0, 96), mediaType: c.mediaType, mimeType: customMime || c.mimeType, sourceLabel: sourceLabel });
             }
             var videos = document.querySelectorAll('video');
             for (var i = 0; i < videos.length; i++) {
                 var v = videos[i];
+                if (v.currentSrc || v.src || v.readyState > 0) hasVideoPlayback = true;
                 if (v.currentSrc) addItem(v.currentSrc, 'Video Player', 'video');
                 if (v.src) addItem(v.src, 'Video Tag', 'video');
                 var vs = v.querySelectorAll('source');
@@ -298,6 +355,35 @@ object WebViewPool {
                 var as = a.querySelectorAll('source');
                 for (var m = 0; m < as.length; m++) addItem(as[m].src, 'Audio Source', 'audio');
             }
+            // YouTube progressive streamingData check
+            try {
+                var ytResp = window.ytInitialPlayerResponse || (document.querySelector('#movie_player') && document.querySelector('#movie_player').getPlayerResponse && document.querySelector('#movie_player').getPlayerResponse());
+                if (ytResp && ytResp.streamingData) {
+                    var allFmts = (ytResp.streamingData.formats || []).concat(ytResp.streamingData.adaptiveFormats || []);
+                    for (var f = 0; f < allFmts.length; f++) {
+                        var fmt = allFmts[f];
+                        if (fmt && fmt.url) {
+                            var fMime = (fmt.mimeType || 'video/mp4').split(';')[0];
+                            var fLabel = fmt.qualityLabel || (fMime.indexOf('audio') !== -1 ? 'Audio' : 'Video');
+                            var fExt = fMime.indexOf('audio') !== -1 ? '.m4a' : (fMime.indexOf('webm') !== -1 ? '.webm' : '.mp4');
+                            addItem(fmt.url, 'YouTube · ' + fLabel, fMime.indexOf('audio') !== -1 ? 'audio' : 'video', activePageTitle + '_' + fLabel + fExt, fMime);
+                        }
+                    }
+                }
+            } catch (e) {}
+            // OpenGraph / JSON-LD meta media
+            try {
+                var metas = document.querySelectorAll('meta[property="og:video"], meta[property="og:video:url"], meta[property="og:video:secure_url"], meta[property="og:audio"]');
+                for (var mi = 0; mi < metas.length; mi++) {
+                    var mc = metas[mi].getAttribute('content') || '';
+                    if (mc && mediaExt.test(mc)) addItem(mc, 'Meta Media', metas[mi].getAttribute('property').indexOf('audio') !== -1 ? 'audio' : 'video');
+                }
+                var lds = document.querySelectorAll('script[type="application/ld+json"]');
+                for (var li = 0; li < lds.length; li++) {
+                    var parsed = JSON.parse(lds[li].textContent || '{}');
+                    if (parsed && parsed.contentUrl) addItem(parsed.contentUrl, 'Structured Media', 'video');
+                }
+            } catch (e) {}
             var links = document.querySelectorAll('a[href]');
             for (var n = 0; n < links.length; n++) {
                 var href = links[n].getAttribute('href') || '';
@@ -307,10 +393,20 @@ object WebViewPool {
                 var entries = performance.getEntriesByType('resource') || [];
                 for (var r = 0; r < entries.length; r++) {
                     var e = entries[r];
-                    if (e && e.name && (e.initiatorType === 'video' || e.initiatorType === 'audio' || mediaExt.test(e.name))) {
+                    if (e && e.name && (e.initiatorType === 'video' || e.initiatorType === 'audio' || mediaExt.test(e.name) || e.name.indexOf('googlevideo.com/videoplayback') !== -1)) {
                         addItem(e.name, 'Network Stream', e.initiatorType === 'audio' ? 'audio' : 'video');
                     }
                 }
+            }
+            // Fallback honesty item if a protected/MSE blob video is actively playing in player
+            if (results.length === 0 && hasVideoPlayback) {
+                results.push({
+                    url: location.href,
+                    fileName: activePageTitle + ' (Live Stream)',
+                    mediaType: 'Stream',
+                    mimeType: 'video/mp4',
+                    sourceLabel: 'Active MSE / Blob Stream'
+                });
             }
             return JSON.stringify(results.slice(0, 40));
         })();
@@ -831,7 +927,9 @@ object WebViewPool {
         onTrackerBlocked: (category: ShieldBlockCategory, host: String, bytesSaved: Long) -> Unit,
         onStartDownload: (url: String, fileName: String, mimeType: String) -> Unit,
         onCredentialsCaptured: (url: String, username: String, password: String) -> Unit = { _, _, _ -> },
-        onLoginFieldFocused: (url: String, isPasswordField: Boolean) -> Unit = { _, _ -> }
+        onLoginFieldFocused: (url: String, isPasswordField: Boolean) -> Unit = { _, _ -> },
+        onPageError: (VeltoPageError?) -> Unit = {},
+        onOpenNewTab: (String) -> Unit = {}
     ): WebView {
         val existing = pool[tabId]
         if (existing != null) {
@@ -927,6 +1025,11 @@ object WebViewPool {
                         )
                     }
 
+                    // Passively capture playable video/audio/YouTube streams for Media Detection sheet
+                    if (uri != null) {
+                        recordSniffedMedia(tabId, uri.toString(), request?.isForMainFrame == true)
+                    }
+
                     val activeProxy = VpnManager.activeHttpProxy()
                     val scheme = uri?.scheme?.lowercase().orEmpty()
                     if (activeProxy != null &&
@@ -944,6 +1047,10 @@ object WebViewPool {
                 }
 
                 override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                    if (!url.isNullOrBlank() && url.startsWith("http", ignoreCase = true)) {
+                        capturedMediaByTab.remove(tabId)
+                        onPageError(null)
+                    }
                     onMetadataUpdate(view?.title, true, url, 15)
                 }
 
@@ -952,6 +1059,56 @@ object WebViewPool {
                         injectAllActiveScripts(view, url.orEmpty(), isIncognito, extensionFlagsProvider())
                     }
                     onMetadataUpdate(view?.title, false, url, 100)
+                }
+
+                override fun onReceivedError(
+                    view: WebView?,
+                    request: WebResourceRequest?,
+                    error: WebResourceError?
+                ) {
+                    if (request?.isForMainFrame != true) return
+                    val failUrl = request.url?.toString().orEmpty()
+                    if (!failUrl.startsWith("http", ignoreCase = true)) return
+                    val code = error?.errorCode ?: ERROR_UNKNOWN
+                    val desc = error?.description?.toString().orEmpty()
+                    val mapped = mapAndroidWebError(failUrl, code, desc)
+                    onPageError(mapped)
+                    onMetadataUpdate(mapped.title, false, failUrl, 100)
+                }
+
+                override fun onReceivedHttpError(
+                    view: WebView?,
+                    request: WebResourceRequest?,
+                    errorResponse: WebResourceResponse?
+                ) {
+                    if (request?.isForMainFrame != true) return
+                    val statusCode = errorResponse?.statusCode ?: return
+                    if (statusCode < 400) return
+                    val failUrl = request.url?.toString().orEmpty()
+                    if (!failUrl.startsWith("http", ignoreCase = true)) return
+                    val mapped = mapHttpStatusError(failUrl, statusCode, errorResponse.reasonPhrase.orEmpty())
+                    onPageError(mapped)
+                    onMetadataUpdate(mapped.title, false, failUrl, 100)
+                }
+
+                override fun onReceivedSslError(
+                    view: WebView?,
+                    handler: SslErrorHandler?,
+                    error: SslError?
+                ) {
+                    // Never bypass certificate errors automatically; cancel and display Velto security warning.
+                    handler?.cancel()
+                    val failUrl = error?.url?.ifBlank { view?.url.orEmpty() }.orEmpty()
+                    onPageError(
+                        VeltoPageError(
+                            url = failUrl,
+                            codeLabel = "VELTO-SSL-01",
+                            title = "Connection Not Secure",
+                            message = "Velto Shield stopped loading this site because its security certificate could not be verified. Your data stays protected.",
+                            isSslError = true
+                        )
+                    )
+                    onMetadataUpdate("Security Warning", false, failUrl, 100)
                 }
             }
 
@@ -970,11 +1127,11 @@ object WebViewPool {
                     if (flags.blockPopupsEnabled && !isUserGesture) {
                         return false
                     }
-                    // Allow user-initiated window links inside the same tab
+                    // Always open user-initiated new-window links in a new Velto tab while preserving the current tab.
                     val hitTest = view?.hitTestResult
                     val targetUrl = hitTest?.extra
                     if (!targetUrl.isNullOrBlank() && (targetUrl.startsWith("http://") || targetUrl.startsWith("https://"))) {
-                        loadUrlWithDnt(view, targetUrl, flags.doNotTrackEnabled)
+                        onOpenNewTab(targetUrl)
                     }
                     return false
                 }
@@ -1253,8 +1410,24 @@ object WebViewPool {
         return true
     }
 
-    fun autofillCredentials(tabId: String, username: String, password: String): Boolean {
+    fun autofillCredentials(
+        tabId: String,
+        username: String,
+        password: String,
+        expectedUrlOrDomain: String = ""
+    ): Boolean {
         val wv = pool[tabId] ?: return false
+        if (expectedUrlOrDomain.isNotBlank()) {
+            val activeDomain = PasswordVaultStore.normalizeDomain(wv.url.orEmpty())
+            val expectedDomain = PasswordVaultStore.normalizeDomain(expectedUrlOrDomain)
+            if (activeDomain.isNotBlank() && expectedDomain.isNotBlank() &&
+                !activeDomain.equals(expectedDomain, ignoreCase = true) &&
+                !activeDomain.endsWith(".$expectedDomain", ignoreCase = true) &&
+                !expectedDomain.endsWith(".$activeDomain", ignoreCase = true)
+            ) {
+                return false
+            }
+        }
         val userJson = JSONObject.quote(username)
         val passJson = JSONObject.quote(password)
         val js = """
@@ -1485,14 +1658,177 @@ object WebViewPool {
     }
 
     fun detectMediaItems(tabId: String, onResult: (List<DetectedMediaItem>) -> Unit) {
+        val sniffed = capturedMediaByTab[tabId]?.values?.toList().orEmpty()
         val wv = pool[tabId]
         if (wv == null) {
-            onResult(emptyList())
+            onResult(sniffed)
             return
         }
         wv.evaluateJavascript(MEDIA_SNIFFER_JS) { raw ->
-            val parsed = parseDetectedMediaJson(raw)
-            onResult(parsed)
+            val fromJs = parseDetectedMediaJson(raw)
+            // Prioritize direct JS/progressive URLs, then passively sniffed network streams
+            val merged = LinkedHashMap<String, DetectedMediaItem>()
+            (fromJs + sniffed).forEach { item ->
+                // If we found real stream URLs, drop the generic fallback "Active MSE / Blob Stream" badge
+                if (item.sourceLabel != "Active MSE / Blob Stream") {
+                    merged.putIfAbsent(item.url, item)
+                }
+            }
+            if (merged.isEmpty()) {
+                fromJs.forEach { merged.putIfAbsent(it.url, it) }
+            }
+            onResult(merged.values.take(40))
+        }
+    }
+
+    private fun recordSniffedMedia(tabId: String, rawUrl: String, isMainFrame: Boolean) {
+        if (isMainFrame) return
+        val lower = rawUrl.lowercase()
+        if (!lower.startsWith("http://") && !lower.startsWith("https://")) return
+
+        val map = capturedMediaByTab.getOrPut(tabId) { LinkedHashMap() }
+        if (map.size >= 40) return
+
+        // Handle YouTube / googlevideo.com adaptive & progressive streams
+        if (lower.contains("googlevideo.com/videoplayback")) {
+            if (lower.contains("&oad=") || lower.contains("adformat=") || lower.contains("&ctier=l")) return
+            val parsedUri = runCatching { android.net.Uri.parse(rawUrl) }.getOrNull() ?: return
+            val itag = parsedUri.getQueryParameter("itag").orEmpty()
+            val mime = parsedUri.getQueryParameter("mime").orEmpty().ifBlank { "video/mp4" }
+            val dedupeKey = "gv_${itag}_$mime"
+            if (map.containsKey(dedupeKey)) return
+
+            val cleanBuilder = parsedUri.buildUpon().clearQuery()
+            parsedUri.queryParameterNames
+                .filterNot { it in setOf("range", "rn", "rbuf", "ump", "srfvp", "sq") }
+                .forEach { key ->
+                    parsedUri.getQueryParameters(key).forEach { v -> cleanBuilder.appendQueryParameter(key, v) }
+                }
+            val cleanUrl = cleanBuilder.build().toString()
+            val isAudio = mime.contains("audio", ignoreCase = true) || itag in setOf("140", "141", "249", "250", "251")
+            val quality = when (itag) {
+                "22" -> "720p HD MP4"
+                "18" -> "360p MP4"
+                "37" -> "1080p MP4"
+                "137" -> "1080p Video"
+                "136" -> "720p Video"
+                "135" -> "480p Video"
+                "134" -> "360p Video"
+                "140", "141" -> "Audio M4A"
+                "249", "250", "251" -> "Audio Opus"
+                "248" -> "1080p WebM"
+                "247" -> "720p WebM"
+                else -> if (isAudio) "Audio Stream" else "Video Stream"
+            }
+            val ext = if (isAudio) ".m4a" else if (mime.contains("webm")) ".webm" else ".mp4"
+            synchronized(map) {
+                map[dedupeKey] = DetectedMediaItem(
+                    url = cleanUrl,
+                    fileName = "youtube_${itag.ifBlank { "stream" }}$ext",
+                    mediaType = if (isAudio) "Audio" else "Video",
+                    mimeType = mime,
+                    sourceLabel = "YouTube · $quality"
+                )
+            }
+            return
+        }
+
+        if (!mediaUrlRegex.containsMatchIn(rawUrl)) return
+        if (map.containsKey(rawUrl)) return
+
+        val (mediaType, mimeType) = when {
+            lower.contains(".m3u8") -> "Stream" to "application/x-mpegURL"
+            lower.contains(".mpd") -> "Stream" to "application/dash+xml"
+            lower.contains(".mp3") -> "Audio" to "audio/mpeg"
+            lower.contains(".m4a") || lower.contains(".aac") -> "Audio" to "audio/mp4"
+            lower.contains(".wav") -> "Audio" to "audio/wav"
+            lower.contains(".ogg") || lower.contains(".opus") -> "Audio" to "audio/ogg"
+            lower.contains(".flac") -> "Audio" to "audio/flac"
+            lower.contains(".webm") -> "Video" to "video/webm"
+            else -> "Video" to "video/mp4"
+        }
+        val fileName = runCatching {
+            android.net.Uri.parse(rawUrl).lastPathSegment?.takeIf { it.isNotBlank() }
+        }.getOrNull() ?: "media_stream.${if (mediaType == "Audio") "mp3" else "mp4"}"
+
+        synchronized(map) {
+            map[rawUrl] = DetectedMediaItem(
+                url = rawUrl,
+                fileName = fileName.take(96),
+                mediaType = mediaType,
+                mimeType = mimeType,
+                sourceLabel = "Network Stream"
+            )
+        }
+    }
+
+    private fun mapAndroidWebError(url: String, code: Int, description: String): VeltoPageError {
+        return when (code) {
+            WebViewClient.ERROR_HOST_LOOKUP -> VeltoPageError(
+                url = url,
+                codeLabel = "VELTO-DNS-404",
+                title = "Site Address Not Found",
+                message = "Velto-Browser couldn't locate this server. Check the web address for typos or verify your DNS/VPN connection.",
+                isOffline = true
+            )
+            WebViewClient.ERROR_CONNECT, WebViewClient.ERROR_TIMEOUT -> VeltoPageError(
+                url = url,
+                codeLabel = "VELTO-NET-TIMEOUT",
+                title = "Connection Timed Out",
+                message = "The site took too long to respond through your current connection or VPN relay.",
+                isOffline = true
+            )
+            WebViewClient.ERROR_UNSUPPORTED_SCHEME, WebViewClient.ERROR_BAD_URL -> VeltoPageError(
+                url = url,
+                codeLabel = "VELTO-URL-400",
+                title = "Invalid Web Address",
+                message = "Velto-Browser couldn't understand this link format. Check the address and try again."
+            )
+            else -> VeltoPageError(
+                url = url,
+                codeLabel = "VELTO-ERR-$code",
+                title = "Unable to Open Page",
+                message = description.takeIf { it.isNotBlank() }?.let {
+                    "Velto-Browser encountered an issue loading this page ($it)."
+                } ?: "This site couldn't be reached right now. Check your network or try reloading.",
+                isOffline = code == WebViewClient.ERROR_IO
+            )
+        }
+    }
+
+    private fun mapHttpStatusError(url: String, statusCode: Int, reasonPhrase: String): VeltoPageError {
+        return when (statusCode) {
+            404 -> VeltoPageError(
+                url = url,
+                codeLabel = "404 NOT FOUND",
+                title = "This Page Isn't Here",
+                message = "The requested page doesn't exist on this server anymore or the link may have moved.",
+                isNotFound = true
+            )
+            403 -> VeltoPageError(
+                url = url,
+                codeLabel = "403 FORBIDDEN",
+                title = "Access Denied",
+                message = "This server refused access to the requested page. You may need to sign in or switch your VPN region."
+            )
+            401 -> VeltoPageError(
+                url = url,
+                codeLabel = "401 UNAUTHORIZED",
+                title = "Sign-In Required",
+                message = "This site requires authentication before viewing this page."
+            )
+            500, 502, 503, 504 -> VeltoPageError(
+                url = url,
+                codeLabel = "$statusCode SERVER ERROR",
+                title = "Server Temporarily Unavailable",
+                message = "The website's server is having trouble right now${if (reasonPhrase.isNotBlank()) " ($reasonPhrase)" else ""}. Try refreshing in a moment."
+            )
+            else -> VeltoPageError(
+                url = url,
+                codeLabel = "HTTP $statusCode",
+                title = "Page Returned an Error",
+                message = reasonPhrase.ifBlank { "The server returned status $statusCode for this address." }
+            )
         }
     }
 
@@ -1521,6 +1857,7 @@ object WebViewPool {
     }
 
     fun destroyTab(tabId: String) {
+        capturedMediaByTab.remove(tabId)
         pool.remove(tabId)?.apply {
             synchronized(appliedConfigs) {
                 appliedConfigs.remove(this)

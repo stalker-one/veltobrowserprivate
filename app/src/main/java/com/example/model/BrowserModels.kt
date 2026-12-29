@@ -240,6 +240,17 @@ data class DetectedMediaItem(
 )
 
 @Immutable
+data class VeltoPageError(
+    val url: String,
+    val codeLabel: String,
+    val title: String,
+    val message: String,
+    val isSslError: Boolean = false,
+    val isNotFound: Boolean = false,
+    val isOffline: Boolean = false
+)
+
+@Immutable
 data class ExtensionItem(
     val id: String,
     val name: String,

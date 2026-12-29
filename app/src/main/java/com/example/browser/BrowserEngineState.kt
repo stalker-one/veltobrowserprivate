@@ -157,20 +157,34 @@ class BrowserEngineState(
         }
     }
 
-    fun createNewTab(url: String = "velto://start", isIncognito: Boolean = false) {
+    fun createNewTab(
+        url: String = "velto://start",
+        isIncognito: Boolean = false,
+        onRecordHistory: ((title: String, url: String) -> Unit)? = null
+    ) {
         val targetUrl = if (isIncognito && url == "velto://start") "velto://incognito" else url
-        val page = VeltoPage.fromUrl(targetUrl)
+        val page = VeltoPage.fromUrl(targetUrl, formatTitleFromUrl(targetUrl))
+        val isWeb = page is VeltoPage.Web
         val newTab = BrowserTab(
             id = "tab_${UUID.randomUUID().toString().take(8)}",
             url = page.url,
             title = page.title,
             isIncognito = isIncognito,
+            isLoading = isWeb,
+            loadProgress = if (isWeb) 12 else 100,
             trackersBlocked = 0
         )
+        if (isWeb) {
+            _tabLoadProgress[newTab.id] = 12
+        }
         tabs = tabs + newTab
         activeTabId = newTab.id
         showBottomMenuSheet = false
         showDesktopMenu = false
+        if (!isIncognito && isWeb) {
+            onRecordHistory?.invoke(page.title, page.url)
+        }
+        webNavigationRevision++
     }
 
     fun closeTab(tabId: String) {
@@ -211,10 +225,15 @@ class BrowserEngineState(
 
     fun reopenLastClosedTab(): Boolean {
         val last = recentlyClosedTabs.firstOrNull() ?: return false
-        recentlyClosedTabs = recentlyClosedTabs.drop(1)
-        val restored = last.copy(
+        return reopenClosedTabById(last.id)
+    }
+
+    fun reopenClosedTabById(tabId: String): Boolean {
+        val target = recentlyClosedTabs.firstOrNull { it.id == tabId } ?: return false
+        recentlyClosedTabs = recentlyClosedTabs.filterNot { it.id == tabId }
+        val restored = target.copy(
             id = "tab_${UUID.randomUUID().toString().take(8)}",
-            isLoading = last.url.startsWith("http", ignoreCase = true)
+            isLoading = target.url.startsWith("http", ignoreCase = true)
         )
         tabs = tabs + restored
         activeTabId = restored.id
@@ -224,6 +243,7 @@ class BrowserEngineState(
             _tabLoadProgress[restored.id] = 10
             WebViewPool.loadUrl(restored.id, restored.url)
         }
+        webNavigationRevision++
         return true
     }
 

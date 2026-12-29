@@ -28,7 +28,6 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -42,7 +41,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -81,6 +79,9 @@ import com.example.browser.WebViewPool
 import com.example.model.PendingPasswordSavePrompt
 import com.example.model.SavedPasswordItem
 import com.example.model.ShieldBlockCategory
+import com.example.model.VeltoPageError
+import com.example.ui.components.CredentialVaultDialog
+import com.example.ui.components.VeltoErrorOverlay
 
 @Composable
 fun WebPageScreen(
@@ -100,6 +101,7 @@ fun WebPageScreen(
     onFindStep: (Boolean) -> Unit,
     onCloseFindInPage: () -> Unit,
     matchingPasswords: List<SavedPasswordItem>,
+    allSavedPasswords: List<SavedPasswordItem> = emptyList(),
     isVaultLocked: Boolean = false,
     isVaultPinEnabled: Boolean = false,
     isSystemLockEnabled: Boolean = false,
@@ -114,9 +116,15 @@ fun WebPageScreen(
     onUnlockVaultPin: (String) -> Boolean = { false },
     onUnlockVaultWithSystemLock: () -> Unit = {},
     onAutofillCredentials: (SavedPasswordItem) -> Unit,
+    onAddOrUpdatePassword: (id: String?, siteName: String, siteUrl: String, username: String, password: String, notes: String) -> Unit = { _, _, _, _, _, _ -> },
+    onDeletePassword: (String) -> Unit = {},
     onConfirmSavePassword: () -> Unit,
     onDismissSavePassword: () -> Unit,
-    onSummarizePage: () -> Unit
+    onOpenNewTab: (String) -> Unit = {},
+    onGoBack: () -> Unit = {},
+    onGoHome: () -> Unit = {},
+    onOpenSpeedTest: () -> Unit = {},
+    onShowToast: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val keyguardManager = remember(context) { context.getSystemService(KeyguardManager::class.java) }
@@ -127,9 +135,12 @@ fun WebPageScreen(
     val latestDownloadCallback by rememberUpdatedState(onStartDownload)
     val latestCredentialsCallback by rememberUpdatedState(onCredentialsCaptured)
     val latestLoginFocusCallback by rememberUpdatedState(onLoginFieldFocused)
+    val latestOpenNewTabCallback by rememberUpdatedState(onOpenNewTab)
     val latestSaveBundle by rememberUpdatedState(onSaveWebBundle)
     var showAutofillMenu by remember { mutableStateOf(false) }
     var showUnlockDialog by remember { mutableStateOf(false) }
+    var showVaultDialog by remember { mutableStateOf(false) }
+    var pageError by remember(tabId) { mutableStateOf<VeltoPageError?>(null) }
     var unlockPinInput by remember { mutableStateOf("") }
     var unlockError by remember { mutableStateOf<String?>(null) }
     var showPinChars by remember { mutableStateOf(false) }
@@ -218,6 +229,12 @@ fun WebPageScreen(
                                 },
                                 onLoginFieldFocused = { pageUrl, isPass ->
                                     latestLoginFocusCallback(pageUrl, isPass)
+                                },
+                                onPageError = { err ->
+                                    pageError = err
+                                },
+                                onOpenNewTab = { newTabUrl ->
+                                    latestOpenNewTabCallback(newTabUrl)
                                 }
                             )
                             (webView.parent as? ViewGroup)?.removeView(webView)
@@ -346,16 +363,80 @@ fun WebPageScreen(
             }
         }
 
-        ExtendedFloatingActionButton(
-            onClick = onSummarizePage,
-            containerColor = MaterialTheme.colorScheme.primary,
-            contentColor = Color.White,
-            icon = { Icon(Icons.Filled.AutoAwesome, contentDescription = "Velto AI Summarize") },
-            text = { Text("AI Summarize") },
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(16.dp)
-                .testTag("web_ai_summarize_fab")
+        // Branded Velto-Browser Error / 404 / Offline / SSL Warning Overlay (replaces Chromium default error pages)
+        pageError?.let { activeErr ->
+            VeltoErrorOverlay(
+                error = activeErr,
+                onRetry = {
+                    pageError = null
+                    WebViewPool.reloadOrLoad(tabId, activeErr.url.ifBlank { url })
+                },
+                onGoBack = {
+                    pageError = null
+                    onGoBack()
+                },
+                onGoHome = {
+                    pageError = null
+                    onGoHome()
+                },
+                onOpenSpeedTest = {
+                    pageError = null
+                    onOpenSpeedTest()
+                },
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+
+        // Compact Credential Vault trigger pill on login fields (when no error page is covering viewport)
+        if (pageError == null && !isIncognito && (isLoginFieldFocused || (!isVaultLocked && matchingPasswords.isNotEmpty()))) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(16.dp)
+            ) {
+                SmallFloatingActionButton(
+                    onClick = { showVaultDialog = true },
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.testTag("web_open_vault_dialog_fab")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 12.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isVaultLocked) Icons.Filled.Lock else Icons.Filled.Key,
+                            contentDescription = "Open Encrypted Credential Vault",
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = if (isVaultLocked) "Vault" else "Vault (${allSavedPasswords.size})",
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (showVaultDialog) {
+        CredentialVaultDialog(
+            currentUrl = url,
+            matchingPasswords = matchingPasswords,
+            allPasswords = allSavedPasswords,
+            isVaultLocked = isVaultLocked,
+            isVaultPinEnabled = isVaultPinEnabled,
+            isSystemLockEnabled = isSystemLockEnabled,
+            isDeviceSecure = isDeviceSecure,
+            onUnlockPin = onUnlockVaultPin,
+            onLaunchSystemLock = launchSystemLock,
+            onAutofill = onAutofillCredentials,
+            onSavePassword = onAddOrUpdatePassword,
+            onDeletePassword = onDeletePassword,
+            onShowToast = onShowToast,
+            onDismiss = { showVaultDialog = false }
         )
     }
 

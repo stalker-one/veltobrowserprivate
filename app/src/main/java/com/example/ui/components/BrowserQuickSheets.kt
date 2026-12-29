@@ -362,6 +362,7 @@ fun DetectedMediaSheet(
                 }
             } else {
                 items.forEach { media ->
+                    val isMseReference = media.sourceLabel == "Active MSE / Blob Stream"
                     val icon = when (media.mediaType) {
                         "Audio" -> Icons.Filled.AudioFile
                         "Stream" -> Icons.Filled.Stream
@@ -390,23 +391,27 @@ fun DetectedMediaSheet(
                                 Text(
                                     text = "${media.mediaType} · ${media.sourceLabel}",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = if (isMseReference) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                             IconButton(
                                 onClick = {
                                     clipboard.setText(AnnotatedString(media.url))
-                                    onShowToast("Media URL copied")
+                                    onShowToast(if (isMseReference) "Stream page link copied" else "Media URL copied")
                                 }
                             ) {
                                 Icon(Icons.Filled.ContentCopy, contentDescription = "Copy media URL", modifier = Modifier.size(18.dp))
                             }
-                            IconButton(onClick = { onDownload(media) }) {
-                                Icon(
-                                    Icons.Filled.Download,
-                                    contentDescription = "Download media",
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
+                            if (!isMseReference) {
+                                IconButton(onClick = { onDownload(media) }) {
+                                    Icon(
+                                        Icons.Filled.Download,
+                                        contentDescription = "Download media",
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
                             }
                         }
                     }

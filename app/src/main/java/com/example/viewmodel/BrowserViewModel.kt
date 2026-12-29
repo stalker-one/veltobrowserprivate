@@ -2246,9 +2246,11 @@ class BrowserViewModel(
             showToast("Unlock your Password Vault to autofill")
             return
         }
-        if (WebViewPool.autofillCredentials(tabId, item.username, item.password)) {
+        if (WebViewPool.autofillCredentials(tabId, item.username, item.password, item.siteUrl)) {
             _uiState.update { it.copy(isLoginFieldFocused = false) }
             showToast("Autofilled ${item.username.ifBlank { item.siteName }}")
+        } else {
+            showToast("Autofill blocked: active site doesn't match ${item.siteName}")
         }
     }
 

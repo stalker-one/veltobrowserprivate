@@ -354,7 +354,11 @@ private fun AuthenticatedVeltoBrowser(
         val req = notificationNavigationRequest ?: return@LaunchedEffect
         val externalUrl = req.openExternalUrl?.takeIf { it.isNotBlank() }
         if (externalUrl != null) {
-            engineState.createNewTab(url = externalUrl, isIncognito = false)
+            engineState.createNewTab(
+                url = externalUrl,
+                isIncognito = false,
+                onRecordHistory = viewModel::recordHistory
+            )
             onConsumeNotificationNavigation()
             return@LaunchedEffect
         }
@@ -1038,6 +1042,7 @@ private fun VeltoPageViewport(
             onFindStep = engineState::stepFindMatch,
             onCloseFindInPage = { engineState.setFindInPageVisible(false) },
             matchingPasswords = matchingPasswords,
+            allSavedPasswords = uiState.savedPasswords,
             isVaultLocked = uiState.isVaultProtected && !uiState.isVaultUnlocked,
             isVaultPinEnabled = uiState.isVaultPinEnabled,
             isSystemLockEnabled = uiState.isSystemLockEnabled,
@@ -1071,11 +1076,27 @@ private fun VeltoPageViewport(
             onAutofillCredentials = remember(viewModel, activeTab.id) {
                 { item -> viewModel.autofillTabCredentials(activeTab.id, item) }
             },
+            onAddOrUpdatePassword = viewModel::addOrUpdatePassword,
+            onDeletePassword = viewModel::deletePassword,
             onConfirmSavePassword = viewModel::confirmSavePendingPassword,
             onDismissSavePassword = viewModel::dismissPendingPasswordPrompt,
-            onSummarizePage = remember(viewModel, activeTab.title, activeTab.url) {
-                { viewModel.summarizePage(activeTab.title, activeTab.url) }
-            }
+            onOpenNewTab = remember(engineState, viewModel, activeTab.isIncognito) {
+                { newUrl ->
+                    engineState.createNewTab(
+                        url = newUrl,
+                        isIncognito = activeTab.isIncognito,
+                        onRecordHistory = viewModel::recordHistory
+                    )
+                }
+            },
+            onGoBack = remember(engineState) { { engineState.goBack(); Unit } },
+            onGoHome = remember(engineState, uiState.settings.httpsOnlyEnabled) {
+                { engineState.goHome(uiState.settings.httpsOnlyEnabled) }
+            },
+            onOpenSpeedTest = remember(navigateUrl) {
+                { navigateUrl("velto://speedtest", "Network Speed Test") }
+            },
+            onShowToast = viewModel::showToast
         )
         return
     }
@@ -1102,6 +1123,7 @@ private fun VeltoPageViewport(
                 TabSwitcherScreen(
                     tabs = engineState.tabs,
                     activeTabId = engineState.activeTabId,
+                    recentlyClosedTabs = engineState.recentlyClosedTabs,
                     canReopenClosedTab = engineState.canReopenClosedTab,
                     onSelectTab = remember(engineState, uiState.settings.httpsOnlyEnabled) {
                         { tabId: String ->
@@ -1124,6 +1146,11 @@ private fun VeltoPageViewport(
                     onReopenClosedTab = {
                         if (!engineState.reopenLastClosedTab()) {
                             viewModel.showToast("No recently closed tabs")
+                        }
+                    },
+                    onReopenClosedTabById = { id ->
+                        if (!engineState.reopenClosedTabById(id)) {
+                            viewModel.showToast("Unable to restore tab")
                         }
                     },
                     onCloseAllTabs = { incognitoOnly ->

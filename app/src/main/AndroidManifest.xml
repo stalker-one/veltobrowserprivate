@@ -79,6 +79,11 @@
                 <data android:scheme="http" />
                 <data android:scheme="https" />
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
         </activity>
 
         <!-- Home Screen Widgets (8 Types) -->
@@ -112,6 +117,7 @@
             android:label="Velto Privacy Shield">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.example.widgets.ACTION_REFRESH_SHIELD" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
@@ -124,6 +130,7 @@
             android:label="Velto VPN Status">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.example.widgets.ACTION_TOGGLE_VPN" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
@@ -136,6 +143,7 @@
             android:label="Velto Speed Test">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.example.widgets.ACTION_RUN_SPEEDTEST" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
@@ -172,6 +180,8 @@
             android:label="Velto Command Hub">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.example.widgets.ACTION_TOGGLE_VPN" />
+                <action android:name="com.example.widgets.ACTION_REFRESH_SHIELD" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"

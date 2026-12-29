@@ -28,6 +28,8 @@ public sealed class MainBrowserForm : Form
         public bool IsLoading { get; set; }
         public bool ExpectingInternalRender { get; set; }
         public bool InternalPageLoaded { get; set; }
+        public int LastMainFrameHttpStatus { get; set; }
+        public string LastMainFrameHttpUrl { get; set; } = "";
         public bool IsPinned { get; set; }
         public bool IsMuted { get; set; }
         public Stack<string> BackHistory { get; } = new();
@@ -1520,8 +1522,14 @@ public sealed class MainBrowserForm : Form
             string reqUrl = e.Request?.Uri ?? "";
             if (reqUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
             {
-                string statusText = e.Response != null ? ((int)e.Response.StatusCode).ToString() : "OK";
+                int statusCode = e.Response != null ? (int)e.Response.StatusCode : 200;
+                string statusText = statusCode.ToString();
                 RecordDevToolsNetwork(e.Request?.Method ?? "GET", statusText, "HTTP", reqUrl, blocked: false, updateExisting: true);
+                if (statusCode >= 400 && string.Equals(reqUrl, tab.CurrentUrl, StringComparison.OrdinalIgnoreCase))
+                {
+                    tab.LastMainFrameHttpStatus = statusCode;
+                    tab.LastMainFrameHttpUrl = reqUrl;
+                }
             }
         };
 
@@ -1639,6 +1647,8 @@ public sealed class MainBrowserForm : Form
             {
                 tab.ExpectingInternalRender = false;
                 tab.InternalPageLoaded = false;
+                tab.LastMainFrameHttpStatus = 0;
+                tab.LastMainFrameHttpUrl = "";
                 if (!string.Equals(tab.CurrentUrl, e.Uri, StringComparison.OrdinalIgnoreCase))
                 {
                     if (!tab.CurrentUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
@@ -1679,7 +1689,7 @@ public sealed class MainBrowserForm : Form
             }
         };
 
-        core.NavigationCompleted += async (_, _) =>
+        core.NavigationCompleted += async (_, args) =>
         {
             tab.IsLoading = false;
             tab.ExpectingInternalRender = false;
@@ -1688,6 +1698,61 @@ public sealed class MainBrowserForm : Form
                               (realUrl.StartsWith("about:", StringComparison.OrdinalIgnoreCase) ||
                                realUrl.StartsWith("data:", StringComparison.OrdinalIgnoreCase) ||
                                realUrl.StartsWith("velto://", StringComparison.OrdinalIgnoreCase));
+
+            // Render custom branded Velto-Browser error/404/SSL page instead of default Edge/Chromium errors
+            if (!isInternal &&
+                !realUrl.StartsWith("data:", StringComparison.OrdinalIgnoreCase) &&
+                !realUrl.StartsWith("about:", StringComparison.OrdinalIgnoreCase) &&
+                (!args.IsSuccess || (tab.LastMainFrameHttpStatus >= 400 && string.Equals(tab.LastMainFrameHttpUrl, tab.CurrentUrl, StringComparison.OrdinalIgnoreCase))))
+            {
+                bool isSsl = false;
+                bool isNotFound = tab.LastMainFrameHttpStatus == 404;
+                string codeLabel;
+                string title;
+                string message;
+                if (tab.LastMainFrameHttpStatus >= 400)
+                {
+                    int sc = tab.LastMainFrameHttpStatus;
+                    codeLabel = sc == 404 ? "404 NOT FOUND" : $"HTTP {sc}";
+                    title = sc switch
+                    {
+                        404 => "This Page Isn't Here",
+                        403 => "Access Denied",
+                        401 => "Sign-In Required",
+                        >= 500 => "Server Temporarily Unavailable",
+                        _ => "Page Returned an Error"
+                    };
+                    message = sc == 404
+                        ? "The requested page doesn't exist on this server anymore or the link may have moved."
+                        : "Velto-Browser received an error response from this website. You can retry, switch VPN region, or return home.";
+                }
+                else
+                {
+                    var errStatus = args.WebErrorStatus;
+                    isSsl = errStatus == CoreWebView2WebErrorStatus.CertificateCommonNameIsIncorrect ||
+                            errStatus == CoreWebView2WebErrorStatus.CertificateExpired ||
+                            errStatus == CoreWebView2WebErrorStatus.CertificateRevoked ||
+                            errStatus == CoreWebView2WebErrorStatus.CertificateIsInvalid ||
+                            errStatus == CoreWebView2WebErrorStatus.ClientCertificateContainsErrors;
+                    codeLabel = isSsl ? "VELTO-SSL-01" : $"VELTO-{errStatus.ToString().ToUpperInvariant()}";
+                    title = isSsl ? "Connection Not Secure" :
+                        errStatus == CoreWebView2WebErrorStatus.HostNameNotResolved ? "Site Address Not Found" :
+                        errStatus == CoreWebView2WebErrorStatus.Timeout ? "Connection Timed Out" :
+                        "Unable to Open Page";
+                    message = isSsl
+                        ? "Velto Shield stopped loading this site because its security certificate could not be verified."
+                        : "Velto-Browser couldn't reach this server. Check the address, your internet connection, or your active VPN relay.";
+                }
+                if (args.WebErrorStatus != CoreWebView2WebErrorStatus.OperationCanceled || tab.LastMainFrameHttpStatus >= 400)
+                {
+                    tab.LastMainFrameHttpStatus = 0;
+                    tab.PageTitle = title;
+                    core.NavigateToString(InternalPagesRenderer.BuildErrorPageHtml(tab.CurrentUrl, codeLabel, title, message, _settings.DarkMode, isSsl, isNotFound));
+                    RefreshTabStrip();
+                    if (ReferenceEquals(_activeTab, tab)) SyncToolbarFromActiveTab();
+                    return;
+                }
+            }
 
             if (!isInternal && !realUrl.StartsWith("data:", StringComparison.OrdinalIgnoreCase) && !realUrl.StartsWith("about:", StringComparison.OrdinalIgnoreCase))
             {
@@ -1781,6 +1846,36 @@ public sealed class MainBrowserForm : Form
         string type = root.TryGetProperty("type", out var tEl) ? tEl.GetString() ?? "" : "";
         switch (type)
         {
+            case "velto_error_action":
+            {
+                string action = GetStr(root, "action");
+                string targetUrl = GetStr(root, "url", tab.CurrentUrl);
+                if (action == "retry" && targetUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+                {
+                    await NavigateTabAsync(tab, targetUrl, pushHistory: false);
+                }
+                else if (action == "back")
+                {
+                    if (tab.BackHistory.Count > 0)
+                    {
+                        string prev = tab.BackHistory.Pop();
+                        await NavigateTabAsync(tab, prev, pushHistory: false);
+                    }
+                    else
+                    {
+                        await NavigateTabAsync(tab, "velto://start", pushHistory: false);
+                    }
+                }
+                else if (action == "speedtest")
+                {
+                    await NavigateTabAsync(tab, "velto://speedtest");
+                }
+                else
+                {
+                    await NavigateTabAsync(tab, "velto://start");
+                }
+                break;
+            }
             case "velto_pw_capture" when !tab.IsIncognito:
             {
                 string user = GetStr(root, "username");

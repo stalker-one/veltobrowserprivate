@@ -267,8 +267,8 @@ public static class VeltoCloudAuthService
         {
             _env = env;
             Text = "Sign in with Google — Velto-Browser";
-            Size = new Size(540, 690);
-            MinimumSize = new Size(440, 560);
+            Size = new Size(540, 740);
+            MinimumSize = new Size(480, 620);
             StartPosition = FormStartPosition.CenterParent;
             FormBorderStyle = FormBorderStyle.Sizable;
             ShowInTaskbar = false;

@@ -42,6 +42,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DesktopWindows
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.DynamicForm
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Key
@@ -57,7 +58,7 @@ import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.ViewSidebar
-import androidx.compose.material.icons.filled.VpnLock
+import androidx.compose.material.icons.filled.EnhancedEncryption
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.FindInPage
@@ -422,7 +423,7 @@ fun DesktopBrowserShell(
                             modifier = Modifier.padding(horizontal = if (windowWidth >= 600.dp) 10.dp else 8.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Filled.VpnLock,
+                                imageVector = Icons.Filled.EnhancedEncryption,
                                 contentDescription = if (vpnConnected) {
                                     "Velto VPN Connected to ${vpnState.selectedCountry.countryName}"
                                 } else {
@@ -788,7 +789,7 @@ fun DesktopBrowserShell(
                             if (uiState.fakeFillEnabled && activeTab.url.startsWith("http", ignoreCase = true)) {
                                 DropdownMenuItem(
                                     text = { Text("Fake Fill All Forms") },
-                                    leadingIcon = { Icon(Icons.Filled.AutoAwesome, null, tint = VeltoBlue) },
+                                    leadingIcon = { Icon(Icons.Filled.DynamicForm, null, tint = VeltoBlue) },
                                     onClick = {
                                         onToggleDesktopMenu(false)
                                         onRunFakeFill()
@@ -816,7 +817,7 @@ fun DesktopBrowserShell(
                                 },
                                 leadingIcon = {
                                     Icon(
-                                        Icons.Filled.VpnLock,
+                                        Icons.Filled.EnhancedEncryption,
                                         null,
                                         tint = when (vpnState.status) {
                                             VpnConnectionStatus.CONNECTED -> ShieldEmerald

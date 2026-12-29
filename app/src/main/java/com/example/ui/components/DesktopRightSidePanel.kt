@@ -43,7 +43,7 @@ import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material.icons.filled.VpnLock
+import androidx.compose.material.icons.filled.EnhancedEncryption
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -93,7 +93,7 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 enum class DesktopPanelTab(val label: String, val icon: ImageVector) {
-    VPN("VPN", Icons.Filled.VpnLock),
+    VPN("VPN", Icons.Filled.EnhancedEncryption),
     NETWORK("Net", Icons.Filled.Speed),
     AI("AI", Icons.Filled.AutoAwesome),
     BOOKMARKS("Saved", Icons.Filled.Bookmark)
@@ -350,7 +350,7 @@ private fun DesktopVpnPanelContent(
                     .border(2.dp, accentColor.copy(alpha = 0.7f), CircleShape)
             ) {
                 Icon(
-                    imageVector = Icons.Filled.VpnLock,
+                    imageVector = Icons.Filled.EnhancedEncryption,
                     contentDescription = "Velto Tunnel Status",
                     tint = accentColor,
                     modifier = Modifier.size(34.dp)

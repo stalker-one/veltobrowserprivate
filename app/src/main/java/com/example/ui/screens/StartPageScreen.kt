@@ -47,7 +47,7 @@ import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Speed
-import androidx.compose.material.icons.filled.VpnLock
+import androidx.compose.material.icons.filled.EnhancedEncryption
 import androidx.compose.material.icons.filled.Wallpaper
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
@@ -327,7 +327,7 @@ fun StartPageScreen(
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                             ) {
                                 Icon(
-                                    Icons.Filled.VpnLock,
+                                    Icons.Filled.EnhancedEncryption,
                                     contentDescription = "Velto VPN",
                                     tint = vpnTint,
                                     modifier = Modifier.size(15.dp)

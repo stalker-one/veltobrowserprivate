@@ -178,7 +178,7 @@ public sealed class MainBrowserForm : Form
     private readonly VeltoIconButton _bookmarkBtn = new() { IconKind = VeltoIconKind.Star, Size = new Size(26, 26), IconSize = 15 };
 
     private readonly VeltoIconButton _shieldBtn = new() { IconKind = VeltoIconKind.Shield, PillText = "0", Size = new Size(54, 30), IconSize = 14 };
-    private readonly VeltoIconButton _vpnBtn = new() { IconKind = VeltoIconKind.Globe, PillText = "VPN", Size = new Size(64, 30), IconSize = 14 };
+    private readonly VeltoIconButton _vpnBtn = new() { IconKind = VeltoIconKind.VpnShield, PillText = "VPN", Size = new Size(64, 30), IconSize = 14 };
     private readonly VeltoIconButton _passwordsBtn = new() { IconKind = VeltoIconKind.Key, Size = new Size(32, 32), IconSize = 15 };
     private readonly VeltoIconButton _downloadsBtn = new() { IconKind = VeltoIconKind.Download, Size = new Size(32, 32), IconSize = 15 };
     private readonly VeltoIconButton _extBtn = new() { IconKind = VeltoIconKind.Extension, Size = new Size(32, 32), IconSize = 15 };
@@ -4826,81 +4826,235 @@ public sealed class MainBrowserForm : Form
         await core.ExecuteScriptAsync($"window.find({JsonSerializer.Serialize(query)}, false, {(forward ? "false" : "true")}, true);");
     }
 
+    private Form? _chromeMenuPopup;
+
     private void ShowMainMenu()
     {
-        var menu = new ContextMenuStrip
+        if (_chromeMenuPopup != null && !_chromeMenuPopup.IsDisposed)
         {
-            Renderer = new VeltoMenuRenderer(_palette),
-            ShowImageMargin = true,
-            Padding = new Padding(4)
+            _chromeMenuPopup.Close();
+            _chromeMenuPopup = null;
+            return;
+        }
+
+        const int menuWidth = 304;
+        var screenArea = Screen.FromControl(_menuBtn).WorkingArea;
+        var btnScreen = _menuBtn.PointToScreen(new Point(_menuBtn.Width, _menuBtn.Height + 4));
+        int maxMenuHeight = Math.Max(280, Math.Min(640, screenArea.Bottom - btnScreen.Y - 12));
+        if (maxMenuHeight < 340)
+        {
+            maxMenuHeight = Math.Max(320, Math.Min(620, screenArea.Height - 40));
+        }
+
+        var popup = new Form
+        {
+            FormBorderStyle = FormBorderStyle.None,
+            StartPosition = FormStartPosition.Manual,
+            ShowInTaskbar = false,
+            TopMost = true,
+            BackColor = _palette.ToolbarBg,
+            ForeColor = _palette.TextPrimary,
+            Width = menuWidth,
+            Height = maxMenuHeight,
+            KeyPreview = true,
+            Padding = new Padding(1)
         };
+        popup.Paint += (_, e) =>
+        {
+            using var borderPen = new Pen(_palette.Border, 1f);
+            e.Graphics.DrawRectangle(borderPen, 0, 0, popup.Width - 1, popup.Height - 1);
+        };
+        popup.KeyDown += (_, e) =>
+        {
+            if (e.KeyCode == Keys.Escape) popup.Close();
+        };
+        popup.Deactivate += (_, _) =>
+        {
+            if (!popup.IsDisposed) popup.BeginInvoke(new Action(() => { if (!popup.IsDisposed) popup.Close(); }));
+        };
+        popup.FormClosed += (_, _) =>
+        {
+            if (ReferenceEquals(_chromeMenuPopup, popup)) _chromeMenuPopup = null;
+            popup.Dispose();
+        };
+
+        var scrollHost = new Panel
+        {
+            Dock = DockStyle.Fill,
+            AutoScroll = true,
+            BackColor = _palette.ToolbarBg,
+            Padding = new Padding(6, 6, 6, 8)
+        };
+        var flow = new FlowLayoutPanel
+        {
+            FlowDirection = FlowDirection.TopDown,
+            WrapContents = false,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Width = menuWidth - 28,
+            BackColor = _palette.ToolbarBg,
+            Margin = new Padding(0)
+        };
+        scrollHost.Controls.Add(flow);
+        popup.Controls.Add(scrollHost);
+
+        void CloseThen(Action action)
+        {
+            popup.Close();
+            if (!IsDisposed) BeginInvoke(action);
+        }
+
+        void AddSep()
+        {
+            flow.Controls.Add(new Panel
+            {
+                Width = flow.Width - 4,
+                Height = 1,
+                Margin = new Padding(6, 5, 6, 5),
+                BackColor = _palette.Border
+            });
+        }
+
+        void AddMenuRow(string label, VeltoIconKind iconKind, string shortcut, Action onClick, Color? iconTint = null)
+        {
+            var row = new Panel
+            {
+                Width = flow.Width - 2,
+                Height = 34,
+                Margin = new Padding(0, 1, 0, 1),
+                Cursor = Cursors.Hand,
+                BackColor = Color.Transparent
+            };
+            bool hovered = false;
+            row.Paint += (_, e) =>
+            {
+                e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                if (hovered)
+                {
+                    using var hb = new SolidBrush(_palette.HoverOverlay);
+                    using var gp = VeltoGeometry.RoundedRect(new RectangleF(0, 0, row.Width - 1, row.Height - 1), 8f);
+                    e.Graphics.FillPath(hb, gp);
+                }
+                VeltoVectorIcons.Draw(e.Graphics, iconKind, new RectangleF(10, 9, 16, 16), iconTint ?? _palette.TextPrimary, 1.6f);
+                using var textBrush = new SolidBrush(_palette.TextPrimary);
+                using var mainFont = new Font("Segoe UI", 9.1f, FontStyle.Regular);
+                var sf = new StringFormat { LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
+                float shortcutReserve = string.IsNullOrEmpty(shortcut) ? 10f : 92f;
+                e.Graphics.DrawString(label, mainFont, textBrush, new RectangleF(36, 0, row.Width - 36 - shortcutReserve, row.Height), sf);
+                if (!string.IsNullOrEmpty(shortcut))
+                {
+                    using var scBrush = new SolidBrush(_palette.TextMuted);
+                    using var scFont = new Font("Segoe UI", 8.2f, FontStyle.Regular);
+                    var rightSf = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center };
+                    e.Graphics.DrawString(shortcut, scFont, scBrush, new RectangleF(row.Width - 96, 0, 86, row.Height), rightSf);
+                }
+            };
+            row.MouseEnter += (_, _) => { hovered = true; row.Invalidate(); };
+            row.MouseLeave += (_, _) => { hovered = false; row.Invalidate(); };
+            row.Click += (_, _) => CloseThen(onClick);
+            flow.Controls.Add(row);
+        }
+
+        // Top Account & Shield
         if (_authSession != null && _authSession.IsValid)
         {
-            menu.Items.Add(VeltoMenuFactory.Item($"Google Sync: {_authSession.Email}", VeltoIconKind.CloudSync, _palette, async (_, _) => await RunCloudSyncAsync(showToastTab: _activeTab)));
+            AddMenuRow($"Google Sync: {_authSession.Email}", VeltoIconKind.CloudSync, "", async () => await RunCloudSyncAsync(showToastTab: _activeTab), _palette.Emerald);
         }
         else
         {
-            menu.Items.Add(VeltoMenuFactory.Item("Sign in with Google (Cloud Sync)", VeltoIconKind.UserAccount, _palette, async (_, _) => await SignInWithGoogleAndSyncAsync(_activeTab)));
+            AddMenuRow("Sign in with Google", VeltoIconKind.UserAccount, "", async () => await SignInWithGoogleAndSyncAsync(_activeTab), _palette.Accent);
         }
-        menu.Items.Add(VeltoMenuFactory.Item($"Velto Shield Breakdown ({_shieldStats.TotalBlocked} blocked)", VeltoIconKind.Shield, _palette, async (_, _) => await OpenOrFocusInternalTabAsync("velto://shield")));
-        menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add(VeltoMenuFactory.Item("New Tab (Ctrl+T)", VeltoIconKind.Plus, _palette, async (_, _) => await CreateTabAsync(IsIncognitoWindow ? "velto://incognito" : "velto://start", IsIncognitoWindow)));
-        menu.Items.Add(VeltoMenuFactory.Item("New Window (Ctrl+N)", VeltoIconKind.Globe, _palette, (_, _) => Program.LaunchWindow("velto://start", isIncognito: false)));
-        menu.Items.Add(VeltoMenuFactory.Item("New Incognito Window (Ctrl+Shift+N)", VeltoIconKind.Incognito, _palette, (_, _) => Program.LaunchWindow("velto://incognito", isIncognito: true)));
+        AddMenuRow($"Velto Shield ({_shieldStats.TotalBlocked} blocked)", VeltoIconKind.Shield, "", async () => await OpenOrFocusInternalTabAsync("velto://shield"), _palette.Emerald);
+        AddSep();
+
+        // Tabs & Windows
+        AddMenuRow("New tab", VeltoIconKind.Plus, "Ctrl+T", async () => await CreateTabAsync(IsIncognitoWindow ? "velto://incognito" : "velto://start", IsIncognitoWindow));
+        AddMenuRow("New window", VeltoIconKind.Globe, "Ctrl+N", () => Program.LaunchWindow("velto://start", isIncognito: false));
+        AddMenuRow("New Incognito window", VeltoIconKind.Incognito, "Ctrl+Shift+N", () => Program.LaunchWindow("velto://incognito", isIncognito: true));
         if (_closedTabs.Count > 0)
         {
-            menu.Items.Add(VeltoMenuFactory.Item("Reopen Closed Tab (Ctrl+Shift+T)", VeltoIconKind.Restore, _palette, async (_, _) => await ReopenLastClosedTabAsync()));
+            AddMenuRow("Reopen closed tab", VeltoIconKind.Restore, "Ctrl+Shift+T", async () => await ReopenLastClosedTabAsync());
         }
-        menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add(VeltoMenuFactory.Item("Password Manager", VeltoIconKind.Key, _palette, async (_, _) => await OpenOrFocusInternalTabAsync("velto://passwords")));
-        menu.Items.Add(VeltoMenuFactory.Item("Extensions (Chrome & Custom JS/CSS)", VeltoIconKind.Extension, _palette, async (_, _) => await OpenOrFocusInternalTabAsync("velto://extensions")));
-        menu.Items.Add(VeltoMenuFactory.Item("Downloads Manager (Ctrl+J)", VeltoIconKind.Download, _palette, async (_, _) => await OpenOrFocusInternalTabAsync("velto://downloads")));
-        menu.Items.Add(VeltoMenuFactory.Item("Bookmarks", VeltoIconKind.Bookmark, _palette, async (_, _) => await OpenOrFocusInternalTabAsync("velto://bookmarks")));
-        menu.Items.Add(VeltoMenuFactory.Item("Browsing History (Ctrl+H)", VeltoIconKind.History, _palette, async (_, _) => await OpenOrFocusInternalTabAsync("velto://history")));
-        menu.Items.Add(VeltoMenuFactory.Item("Clear Browsing Data (Ctrl+Shift+Del)", VeltoIconKind.History, _palette, async (_, _) => await OpenClearBrowsingDataModalAsync()));
-        menu.Items.Add(VeltoMenuFactory.Item($"Velto VPN & IP ({(_vpnState.Status == "connected" ? $"Connected · {_vpnState.CountryCode}" : "Off")})", VeltoIconKind.Globe, _palette, async (_, _) => await OpenOrFocusInternalTabAsync("velto://vpn")));
-        menu.Items.Add(VeltoMenuFactory.Item("Network Speed Test", VeltoIconKind.SpeedTest, _palette, async (_, _) => await OpenOrFocusInternalTabAsync("velto://speedtest")));
-        menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add(VeltoMenuFactory.Item("Find in Page (Ctrl+F)", VeltoIconKind.Find, _palette, (_, _) => { _findBar.Visible = true; _findTxt.Focus(); }));
-        menu.Items.Add(VeltoMenuFactory.Item("Print / Save as PDF (Ctrl+P)", VeltoIconKind.Print, _palette, (_, _) => _activeTab?.WebView.CoreWebView2?.ShowPrintUI(CoreWebView2PrintDialogKind.Browser)));
-        menu.Items.Add(VeltoMenuFactory.Item("Create QR Code for This Page", VeltoIconKind.QrScan, _palette, (_, _) => OpenPageQrGeneratorDialog()));
-        menu.Items.Add(VeltoMenuFactory.Item("Take Page Screenshot (PNG)", VeltoIconKind.Palette, _palette, async (_, _) => await CaptureActiveTabScreenshotAsync()));
-        menu.Items.Add(VeltoMenuFactory.Item("Picture-in-Picture (Video)", VeltoIconKind.SpeedTest, _palette, async (_, _) => await TogglePictureInPictureAsync()));
-        menu.Items.Add(VeltoMenuFactory.Item("Translate Active Page", VeltoIconKind.Globe, _palette, async (_, _) => await TranslateActivePageAsync()));
-        menu.Items.Add(VeltoMenuFactory.Item("Toggle Reader Mode", VeltoIconKind.Bookmark, _palette, async (_, _) => await ToggleReaderModeAsync()));
-        menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add(VeltoMenuFactory.Item($"Zoom In (+10% · {_settings.ZoomPercent}%)", VeltoIconKind.Plus, _palette, (_, _) => AdjustZoom(10)));
-        menu.Items.Add(VeltoMenuFactory.Item("Zoom Out (-10%)", VeltoIconKind.Search, _palette, (_, _) => AdjustZoom(-10)));
-        menu.Items.Add(VeltoMenuFactory.Item("Reset Zoom (Ctrl+0)", VeltoIconKind.Restore, _palette, async (_, _) =>
-        {
-            _settings.ZoomPercent = 100;
-            VeltoStorage.SaveSettings(_settings);
-            ApplyZoomAll();
-            _cloudSync.QueueSettingsSync(_authSession, _settings, _shieldStats.TotalBlocked);
-            await PushStateToOpenInternalTabsAsync();
-        }));
-        menu.Items.Add(VeltoMenuFactory.Item(_isFullscreen ? "Exit Fullscreen (F11)" : "Fullscreen (F11)", VeltoIconKind.LayoutGrid, _palette, (_, _) => ToggleFullscreen()));
-        menu.Items.Add(VeltoMenuFactory.Item(_devToolsOpen ? "Hide Developer Tools (F12)" : "Developer Tools (F12 / Ctrl+Shift+I)", VeltoIconKind.Globe, _palette, (_, _) => ToggleInPageDevTools()));
-        menu.Items.Add(VeltoMenuFactory.Item("Inspect Element Picker (Ctrl+Shift+C)", VeltoIconKind.Find, _palette, async (_, _) => await StartInspectElementPickerAsync()));
-        menu.Items.Add(VeltoMenuFactory.Item("Fake Fill All Forms (Alt+Shift+F)", VeltoIconKind.Extension, _palette, async (_, _) => await RunFakeFillOnActiveTabAsync()));
-        menu.Items.Add(new ToolStripSeparator());
+        AddSep();
+
+        // Inline Chrome-style Zoom Row
+        var zoomRow = new Panel { Width = flow.Width - 2, Height = 36, Margin = new Padding(0, 1, 0, 1), BackColor = Color.Transparent };
+        var zoomLbl = new Label { Text = "Zoom", AutoSize = false, Width = 80, Height = 36, Location = new Point(36, 0), TextAlign = ContentAlignment.MiddleLeft, Font = new Font("Segoe UI", 9.1f), ForeColor = _palette.TextPrimary };
+        var zoomOutBtn = new Button { Text = "−", Width = 32, Height = 26, Location = new Point(zoomRow.Width - 150, 5), FlatStyle = FlatStyle.Flat, ForeColor = _palette.TextPrimary, BackColor = _palette.CardBg, Cursor = Cursors.Hand };
+        zoomOutBtn.FlatAppearance.BorderColor = _palette.Border;
+        var zoomValLbl = new Label { Text = $"{_settings.ZoomPercent}%", AutoSize = false, Width = 46, Height = 26, Location = new Point(zoomRow.Width - 116, 5), TextAlign = ContentAlignment.MiddleCenter, Font = new Font("Segoe UI", 8.6f, FontStyle.Bold), ForeColor = _palette.TextPrimary };
+        var zoomInBtn = new Button { Text = "+", Width = 32, Height = 26, Location = new Point(zoomRow.Width - 68, 5), FlatStyle = FlatStyle.Flat, ForeColor = _palette.TextPrimary, BackColor = _palette.CardBg, Cursor = Cursors.Hand };
+        zoomInBtn.FlatAppearance.BorderColor = _palette.Border;
+        var fullBtn = new Button { Text = _isFullscreen ? "⤡" : "⛶", Width = 30, Height = 26, Location = new Point(zoomRow.Width - 32, 5), FlatStyle = FlatStyle.Flat, ForeColor = _palette.TextPrimary, BackColor = _palette.CardBg, Cursor = Cursors.Hand };
+        fullBtn.FlatAppearance.BorderColor = _palette.Border;
+        zoomOutBtn.Click += (_, _) => { AdjustZoom(-10); zoomValLbl.Text = $"{_settings.ZoomPercent}%"; };
+        zoomInBtn.Click += (_, _) => { AdjustZoom(10); zoomValLbl.Text = $"{_settings.ZoomPercent}%"; };
+        fullBtn.Click += (_, _) => CloseThen(ToggleFullscreen);
+        zoomRow.Paint += (_, e) => VeltoVectorIcons.Draw(e.Graphics, VeltoIconKind.Search, new RectangleF(10, 10, 16, 16), _palette.TextMuted, 1.6f);
+        zoomRow.Controls.AddRange(new Control[] { zoomLbl, zoomOutBtn, zoomValLbl, zoomInBtn, fullBtn });
+        flow.Controls.Add(zoomRow);
+        AddSep();
+
+        // Core Pages
+        AddMenuRow("History", VeltoIconKind.History, "Ctrl+H", async () => await OpenOrFocusInternalTabAsync("velto://history"));
+        AddMenuRow("Downloads", VeltoIconKind.Download, "Ctrl+J", async () => await OpenOrFocusInternalTabAsync("velto://downloads"));
+        AddMenuRow("Bookmarks", VeltoIconKind.Bookmark, "", async () => await OpenOrFocusInternalTabAsync("velto://bookmarks"));
+        AddMenuRow("Passwords & vault", VeltoIconKind.Key, "", async () => await OpenOrFocusInternalTabAsync("velto://passwords"));
+        AddMenuRow("Extensions", VeltoIconKind.Extension, "", async () => await OpenOrFocusInternalTabAsync("velto://extensions"));
+        AddMenuRow($"Velto VPN ({(_vpnState.Status == "connected" ? _vpnState.CountryCode : "Off")})", VeltoIconKind.VpnShield, "", async () => await OpenOrFocusInternalTabAsync("velto://vpn"), _vpnState.Status == "connected" ? _palette.Emerald : _palette.Accent);
+        AddMenuRow("Network Speed Test", VeltoIconKind.SpeedTest, "", async () => await OpenOrFocusInternalTabAsync("velto://speedtest"));
+        AddMenuRow("Clear browsing data", VeltoIconKind.History, "Ctrl+Shift+Del", async () => await OpenClearBrowsingDataModalAsync());
+        AddSep();
+
+        // Page Tools
+        AddMenuRow("Find in page", VeltoIconKind.Find, "Ctrl+F", () => { _findBar.Visible = true; _findTxt.Focus(); });
+        AddMenuRow("Print / Save as PDF", VeltoIconKind.Print, "Ctrl+P", () => _activeTab?.WebView.CoreWebView2?.ShowPrintUI(CoreWebView2PrintDialogKind.Browser));
+        AddMenuRow("Fake Fill All Forms", VeltoIconKind.FakeFill, "Alt+Shift+F", async () => await RunFakeFillOnActiveTabAsync(), _palette.Accent);
+        AddMenuRow("Create QR code", VeltoIconKind.QrScan, "", OpenPageQrGeneratorDialog);
+        AddMenuRow("Take screenshot", VeltoIconKind.Palette, "", async () => await CaptureActiveTabScreenshotAsync());
+        AddMenuRow("Picture-in-Picture", VeltoIconKind.SpeedTest, "", async () => await TogglePictureInPictureAsync());
+        AddMenuRow("Translate page", VeltoIconKind.Globe, "", async () => await TranslateActivePageAsync());
+        AddMenuRow("Toggle reader mode", VeltoIconKind.Bookmark, "", async () => await ToggleReaderModeAsync());
+        AddSep();
+
+        // Developer & Appearance
+        AddMenuRow(_devToolsOpen ? "Hide Developer Tools" : "Developer Tools", VeltoIconKind.Globe, "F12", () => ToggleInPageDevTools());
+        AddMenuRow("Inspect element", VeltoIconKind.Find, "Ctrl+Shift+C", async () => await StartInspectElementPickerAsync());
         if (!VeltoPcInstaller.IsInstalled())
         {
-            menu.Items.Add(VeltoMenuFactory.Item("Install Velto-Browser on PC", VeltoIconKind.Download, _palette, async (_, _) =>
+            AddMenuRow("Install Velto on PC", VeltoIconKind.Download, "", async () =>
             {
                 var (_, msg) = VeltoPcInstaller.InstallToPc();
                 await PushStateToOpenInternalTabsAsync();
                 if (_activeTab != null) await ShowWebToastAsync(_activeTab, msg);
-            }));
+            });
         }
         string updateLabel = _releaseInfo?.IsUpdateAvailable == true
-            ? $"Install Update ({_releaseInfo.TagName}) In-App"
-            : "Check for Updates In-App";
-        menu.Items.Add(VeltoMenuFactory.Item(updateLabel, VeltoIconKind.Reload, _palette, async (_, _) => await OpenAndCheckUpdateModalAsync()));
-        menu.Items.Add(VeltoMenuFactory.Item("Switch Desktop UI Style", VeltoIconKind.LayoutGrid, _palette, (_, _) => ShowUiLayoutQuickMenu()));
-        menu.Items.Add(VeltoMenuFactory.Item("Theme Studio & Upload Wallpaper", VeltoIconKind.Palette, _palette, async (_, _) => await OpenThemeStudioAsync()));
-        menu.Items.Add(VeltoMenuFactory.Item("Settings & PC Install", VeltoIconKind.Settings, _palette, async (_, _) => await OpenOrFocusInternalTabAsync("velto://settings")));
-        menu.Show(_menuBtn, new Point(_menuBtn.Width - 270, _menuBtn.Height + 4));
+            ? $"Install update ({_releaseInfo.TagName})"
+            : "Check for updates";
+        AddMenuRow(updateLabel, VeltoIconKind.Reload, "", async () => await OpenAndCheckUpdateModalAsync());
+        AddMenuRow("Switch UI style", VeltoIconKind.LayoutGrid, "", ShowUiLayoutQuickMenu);
+        AddMenuRow("Themes & wallpaper", VeltoIconKind.Palette, "", async () => await OpenThemeStudioAsync());
+        AddMenuRow("Settings", VeltoIconKind.Settings, "", async () => await OpenOrFocusInternalTabAsync("velto://settings"));
+
+        // Ensure smooth MouseWheel scrolling anywhere over the popup
+        void ForwardWheel(object? s, MouseEventArgs e)
+        {
+            int nextY = Math.Max(0, scrollHost.VerticalScroll.Value - (e.Delta / 2));
+            scrollHost.AutoScrollPosition = new Point(0, nextY);
+        }
+        scrollHost.MouseWheel += ForwardWheel;
+        flow.MouseWheel += ForwardWheel;
+        foreach (Control c in flow.Controls) c.MouseWheel += ForwardWheel;
+
+        int desiredHeight = Math.Min(maxMenuHeight, flow.PreferredSize.Height + 16);
+        popup.Height = desiredHeight;
+        int x = Math.Max(screenArea.Left + 6, Math.Min(btnScreen.X - menuWidth, screenArea.Right - menuWidth - 6));
+        int y = Math.Max(screenArea.Top + 6, Math.Min(btnScreen.Y, screenArea.Bottom - desiredHeight - 6));
+        popup.Location = new Point(x, y);
+        _chromeMenuPopup = popup;
+        popup.Show(this);
+        scrollHost.Focus();
     }
 
     private void ShowTabContextMenu(string tabId, Point screenPoint)

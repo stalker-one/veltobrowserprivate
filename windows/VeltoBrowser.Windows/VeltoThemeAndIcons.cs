@@ -56,7 +56,9 @@ public enum VeltoIconKind
     CloudSync,
     QrScan,
     Pin,
-    PinFilled
+    PinFilled,
+    VpnShield,
+    FakeFill
 }
 
 public sealed class VeltoThemePalette
@@ -144,23 +146,23 @@ public sealed class VeltoThemePalette
                 ThemeId = normalized == "custom" ? "custom" : "daylight",
                 IsDark = false,
                 IsIncognito = false,
-                WindowBg = Color.FromArgb(246, 248, 252),
-                TabStripBg = Color.FromArgb(229, 235, 243),
+                WindowBg = Color.FromArgb(248, 249, 250),
+                TabStripBg = Color.FromArgb(222, 225, 230),
                 ToolbarBg = Color.FromArgb(255, 255, 255),
-                CardBg = Color.FromArgb(241, 245, 249),
-                OmniboxBg = Color.FromArgb(241, 245, 249),
+                CardBg = Color.FromArgb(241, 243, 244),
+                OmniboxBg = Color.FromArgb(241, 243, 244),
                 OmniboxFocusBg = Color.FromArgb(255, 255, 255),
-                Border = Color.FromArgb(212, 221, 232),
-                TextPrimary = Color.FromArgb(15, 23, 42),
-                TextMuted = Color.FromArgb(95, 110, 132),
+                Border = Color.FromArgb(218, 220, 224),
+                TextPrimary = Color.FromArgb(32, 33, 36),
+                TextMuted = Color.FromArgb(95, 99, 104),
                 Accent = acc,
                 Cyan = cya,
                 GlowSecondary = glo,
-                AccentSoft = Color.FromArgb(224, 237, 255),
-                Emerald = Color.FromArgb(5, 150, 105),
+                AccentSoft = Color.FromArgb(232, 240, 254),
+                Emerald = Color.FromArgb(19, 115, 51),
                 Amber = Color.FromArgb(217, 119, 6),
-                Rose = Color.FromArgb(225, 29, 72),
-                HoverOverlay = Color.FromArgb(231, 237, 246)
+                Rose = Color.FromArgb(217, 48, 37),
+                HoverOverlay = Color.FromArgb(232, 234, 237)
             };
         }
 
@@ -179,9 +181,9 @@ public sealed class VeltoThemePalette
                 Color.FromArgb(34, 22, 31), Color.FromArgb(16, 10, 15), Color.FromArgb(68, 36, 48),
                 ResolveAccentColors(accentPreset, Color.FromArgb(239, 68, 68), Color.FromArgb(168, 85, 247), Color.FromArgb(251, 113, 133))),
             "obsidian" => BuildDarkPalette("obsidian",
-                Color.FromArgb(9, 13, 22), Color.FromArgb(7, 10, 18), Color.FromArgb(17, 24, 39),
-                Color.FromArgb(24, 34, 54), Color.FromArgb(11, 16, 28), Color.FromArgb(36, 49, 75),
-                ResolveAccentColors(accentPreset, Color.FromArgb(59, 130, 246), Color.FromArgb(6, 214, 242), Color.FromArgb(99, 102, 241))),
+                Color.FromArgb(32, 33, 36), Color.FromArgb(24, 25, 28), Color.FromArgb(41, 42, 45),
+                Color.FromArgb(48, 49, 52), Color.FromArgb(32, 33, 36), Color.FromArgb(60, 64, 67),
+                ResolveAccentColors(accentPreset, Color.FromArgb(138, 180, 248), Color.FromArgb(120, 217, 236), Color.FromArgb(129, 201, 149))),
             "glass_gradient" => dark
                 ? BuildDarkPalette("glass_gradient",
                     Color.FromArgb(11, 16, 32), Color.FromArgb(8, 12, 25), Color.FromArgb(19, 27, 50),
@@ -857,6 +859,58 @@ public static class VeltoVectorIcons
                 }
                 g.DrawPolygon(pen, body);
                 g.DrawLine(pen, cx, b.Y + h * 0.58f, cx, b.Y + h * 0.88f);
+                break;
+            }
+
+            case VeltoIconKind.VpnShield:
+            {
+                // Sleek encrypted tunnel shield-lock emblem
+                using var path = new GraphicsPath();
+                path.AddLines(new[]
+                {
+                    new PointF(cx, b.Y + h * 0.08f),
+                    new PointF(b.X + w * 0.85f, b.Y + h * 0.24f),
+                    new PointF(b.X + w * 0.85f, b.Y + h * 0.52f)
+                });
+                path.AddBezier(
+                    b.X + w * 0.85f, b.Y + h * 0.72f,
+                    b.X + w * 0.70f, b.Y + h * 0.86f,
+                    cx, b.Y + h * 0.93f,
+                    cx, b.Y + h * 0.93f);
+                path.AddBezier(
+                    cx, b.Y + h * 0.93f,
+                    b.X + w * 0.30f, b.Y + h * 0.86f,
+                    b.X + w * 0.15f, b.Y + h * 0.72f,
+                    b.X + w * 0.15f, b.Y + h * 0.52f);
+                path.CloseFigure();
+                using var fillVpn = new SolidBrush(Color.FromArgb(30, color));
+                g.FillPath(fillVpn, path);
+                g.DrawPath(pen, path);
+                // Inner tunnel padlock
+                var lockRect = new RectangleF(cx - w * 0.15f, b.Y + h * 0.48f, w * 0.30f, h * 0.22f);
+                g.FillRectangle(brush, lockRect);
+                g.DrawArc(pen, cx - w * 0.11f, b.Y + h * 0.33f, w * 0.22f, h * 0.24f, 180f, 180f);
+                break;
+            }
+
+            case VeltoIconKind.FakeFill:
+            {
+                // Distinct form-filler document + sparkle autofill wand
+                var docRect = new RectangleF(b.X + w * 0.12f, b.Y + h * 0.16f, w * 0.62f, h * 0.70f);
+                using var fillForm = new SolidBrush(Color.FromArgb(24, color));
+                g.FillRectangle(fillForm, docRect);
+                g.DrawRectangle(pen, docRect.X, docRect.Y, docRect.Width, docRect.Height);
+                g.DrawLine(pen, b.X + w * 0.24f, b.Y + h * 0.36f, b.X + w * 0.58f, b.Y + h * 0.36f);
+                g.DrawLine(pen, b.X + w * 0.24f, b.Y + h * 0.52f, b.X + w * 0.50f, b.Y + h * 0.52f);
+                g.DrawLine(pen, b.X + w * 0.24f, b.Y + h * 0.68f, b.X + w * 0.44f, b.Y + h * 0.68f);
+                // Sparkle wand star in top-right
+                float sx = b.X + w * 0.78f;
+                float sy = b.Y + h * 0.26f;
+                float sr = w * 0.14f;
+                g.DrawLine(pen, sx - sr, sy, sx + sr, sy);
+                g.DrawLine(pen, sx, sy - sr, sx, sy + sr);
+                // Diagonal quick-fill arrow/stroke
+                g.DrawLine(pen, b.X + w * 0.56f, b.Y + h * 0.78f, b.X + w * 0.88f, b.Y + h * 0.46f);
                 break;
             }
         }

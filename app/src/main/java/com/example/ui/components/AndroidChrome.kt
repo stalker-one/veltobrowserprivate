@@ -42,6 +42,8 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DesktopWindows
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.DynamicForm
+import androidx.compose.material.icons.filled.EnhancedEncryption
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Key
@@ -65,7 +67,6 @@ import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.SwapVert
-import androidx.compose.material.icons.filled.VpnLock
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.FindInPage
 import androidx.compose.material.icons.outlined.History
@@ -1226,7 +1227,7 @@ private fun AndroidBottomSheetMenu(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 MenuGridTile(Icons.Filled.Home, "Home", Modifier.weight(1f), onHome)
-                MenuGridTile(Icons.Filled.VpnLock, "Velto VPN", Modifier.weight(1f)) {
+                MenuGridTile(Icons.Filled.EnhancedEncryption, "Velto VPN", Modifier.weight(1f)) {
                     onNavigateUrl("velto://vpn")
                 }
                 MenuGridTile(Icons.Filled.Speed, "Speed Test", Modifier.weight(1f)) {
@@ -1276,7 +1277,7 @@ private fun AndroidBottomSheetMenu(
                     MenuGridTile(Icons.Filled.OpenInBrowser, "External", Modifier.weight(1f), onOpenInAnotherBrowser)
                     MenuGridTile(Icons.Filled.Print, "Print / PDF", Modifier.weight(1f), onPrintOrPdf)
                     if (uiState.fakeFillEnabled) {
-                        MenuGridTile(Icons.Filled.AutoAwesome, "Fake Fill", Modifier.weight(1f), onRunFakeFill)
+                        MenuGridTile(Icons.Filled.DynamicForm, "Fake Fill", Modifier.weight(1f), onRunFakeFill)
                     } else {
                         Spacer(Modifier.weight(1f))
                     }

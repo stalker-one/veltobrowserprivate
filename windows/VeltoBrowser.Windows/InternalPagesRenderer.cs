@@ -290,67 +290,54 @@ public static class InternalPagesRenderer
 <style>
   :root {
     color-scheme: light;
-    --bg: #eef4fc;
-    --bg-elevated: rgba(255,255,255,0.95);
-    --sidebar: rgba(255,255,255,0.82);
-    --card: rgba(255,255,255,0.78);
-    --card-soft: rgba(235,242,252,0.86);
-    --border: rgba(15,23,42,0.10);
-    --border-strong: rgba(37,99,235,0.34);
-    --text: #0f172a;
-    --muted: #4b5d78;
-    --accent: #2563eb;
-    --cyan: #06b6d4;
-    --glow2: #6366f1;
-    --emerald: #059669;
+    --bg: #f8f9fa;
+    --bg-elevated: #ffffff;
+    --sidebar: #f1f3f4;
+    --card: #ffffff;
+    --card-soft: #f1f3f4;
+    --border: #dadce0;
+    --border-strong: rgba(26,115,232,0.42);
+    --text: #202124;
+    --muted: #5f6368;
+    --accent: #1a73e8;
+    --cyan: #0891b2;
+    --glow2: #1967d2;
+    --emerald: #137333;
     --amber: #d97706;
-    --rose: #e11d48;
-    --shadow: 0 12px 32px rgba(15,23,42,0.08), 0 1px 2px rgba(15,23,42,0.04);
-    --shadow-hover: 0 18px 40px rgba(37,99,235,0.16), 0 4px 12px rgba(15,23,42,0.08);
-    --inset-highlight: inset 0 1px 0 rgba(255,255,255,0.85);
-    --theme-scene:
-      radial-gradient(ellipse 85% 58% at 15% 15%, rgba(56,189,248,0.28), transparent 60%),
-      radial-gradient(ellipse 75% 52% at 85% 22%, rgba(99,102,241,0.22), transparent 62%),
-      radial-gradient(ellipse 90% 48% at 50% 95%, rgba(186,230,253,0.45), transparent 60%),
-      linear-gradient(155deg, #f3f7ff 0%, #e4eefb 50%, #edf4ff 100%);
+    --rose: #d93025;
+    --shadow: 0 1px 3px rgba(60,64,67,0.12), 0 1px 2px rgba(60,64,67,0.08);
+    --shadow-hover: 0 4px 12px rgba(60,64,67,0.16), 0 1px 3px rgba(60,64,67,0.10);
+    --inset-highlight: none;
+    --theme-scene: linear-gradient(180deg, #f8f9fa 0%, #f1f3f4 100%);
   }
   body.dark {
     color-scheme: dark;
-    --bg: #080b16;
-    --bg-elevated: rgba(17,22,40,0.92);
-    --sidebar: rgba(11,15,29,0.72);
-    --card: rgba(25,30,56,0.48);
-    --card-soft: rgba(36,44,78,0.58);
-    --border: rgba(255,255,255,0.14);
-    --border-strong: rgba(217,70,239,0.52);
-    --text: #f8faff;
-    --muted: #c1cbe2;
-    --accent: #d946ef;
-    --cyan: #06d6f2;
-    --glow2: #8b5cf6;
-    --emerald: #34d399;
-    --amber: #fbbf24;
-    --rose: #fb7185;
-    --shadow: 0 14px 36px rgba(0,0,0,0.42), 0 1px 0 rgba(255,255,255,0.08);
-    --shadow-hover: 0 22px 46px rgba(0,0,0,0.58), 0 0 22px rgba(217,70,239,0.26);
-    --inset-highlight: inset 0 1px 0 rgba(255,255,255,0.16);
-    --theme-scene:
-      radial-gradient(ellipse 68% 54% at 18% 18%, rgba(56,189,248,0.34), transparent 58%),
-      radial-gradient(ellipse 62% 55% at 78% 24%, rgba(217,70,239,0.46), transparent 56%),
-      radial-gradient(ellipse 70% 50% at 48% 82%, rgba(139,92,246,0.40), transparent 62%),
-      radial-gradient(ellipse 55% 45% at 88% 78%, rgba(6,214,242,0.30), transparent 58%),
-      linear-gradient(148deg, #0d122b 0%, #1d1444 42%, #131c3f 75%, #090d1e 100%);
+    --bg: #202124;
+    --bg-elevated: #292a2d;
+    --sidebar: #1f2023;
+    --card: #292a2d;
+    --card-soft: #35363a;
+    --border: #3c4043;
+    --border-strong: rgba(138,180,248,0.45);
+    --text: #e8eaed;
+    --muted: #9aa0a6;
+    --accent: #8ab4f8;
+    --cyan: #78d9ec;
+    --glow2: #81c995;
+    --emerald: #81c995;
+    --amber: #fdd663;
+    --rose: #f28b82;
+    --shadow: 0 2px 6px rgba(0,0,0,0.32);
+    --shadow-hover: 0 6px 16px rgba(0,0,0,0.44);
+    --inset-highlight: none;
+    --theme-scene: linear-gradient(180deg, #202124 0%, #1a1b1e 100%);
   }
   body.theme-obsidian {
-    --accent: #3b82f6;
-    --cyan: #06d6f2;
-    --glow2: #6366f1;
-    --border-strong: rgba(59,130,246,0.52);
-    --theme-scene:
-      radial-gradient(ellipse 75% 50% at 50% -10%, rgba(59,130,246,0.30), transparent 62%),
-      radial-gradient(ellipse 52% 40% at 85% 22%, rgba(6,214,242,0.22), transparent 58%),
-      radial-gradient(ellipse 50% 40% at 15% 85%, rgba(99,102,241,0.18), transparent 58%),
-      linear-gradient(150deg, #070b14 0%, #0d162a 55%, #080d18 100%);
+    --accent: #8ab4f8;
+    --cyan: #78d9ec;
+    --glow2: #81c995;
+    --border-strong: rgba(138,180,248,0.45);
+    --theme-scene: linear-gradient(180deg, #202124 0%, #18191c 100%);
   }
   body.theme-cyberpunk {
     --accent: #f43f5e;
@@ -1879,7 +1866,9 @@ public static class InternalPagesRenderer
       folder: `<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>`,
       refresh: `<path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/>`,
       pin: `<path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>`,
-      pinFilled: `<path fill="currentColor" d="M16 2a2 2 0 0 1 0 4 1 1 0 0 0-1 1v3.76a2 2 0 0 0 1.11 1.79l1.78.9A2 2 0 0 1 19 15.24V16a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-.76a2 2 0 0 1 1.11-1.79l1.78-.9A2 2 0 0 0 9 10.76V7a1 1 0 0 0-1-1 2 2 0 0 1 0-4h8Z"/><path d="M12 17v5"/>`
+      pinFilled: `<path fill="currentColor" d="M16 2a2 2 0 0 1 0 4 1 1 0 0 0-1 1v3.76a2 2 0 0 0 1.11 1.79l1.78.9A2 2 0 0 1 19 15.24V16a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-.76a2 2 0 0 1 1.11-1.79l1.78-.9A2 2 0 0 0 9 10.76V7a1 1 0 0 0-1-1 2 2 0 0 1 0-4h8Z"/><path d="M12 17v5"/>`,
+      vpn: `<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/><rect x="9" y="11" width="6" height="5" rx="1"/><path d="M10 11V9a2 2 0 1 1 4 0v2"/>`,
+      fakefill: `<rect x="3" y="4" width="13" height="16" rx="2"/><line x1="6" y1="9" x2="13" y2="9"/><line x1="6" y1="13" x2="11" y2="13"/><path d="m14 19 7-7"/><path d="M19 4v4M17 6h4"/>`
     };
     return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${map[name] || ""}</svg>`;
   };
@@ -3279,25 +3268,30 @@ public static class InternalPagesRenderer
         </div>
       </div>
 
-      <div class="speed-hero">
-        <div class="gauge-card">
-          <div class="st-gauge-wrap">
+      <div class="speed-hero" style="grid-template-columns:minmax(320px,420px) 1fr;gap:20px;align-items:stretch">
+        <div class="gauge-card" style="padding:28px 22px;display:flex;flex-direction:column;align-items:center;justify-content:center;border-radius:24px">
+          <div class="st-gauge-wrap" style="margin-bottom:10px">
             <canvas id="speed-canvas" style="width:310px;height:244px"></canvas>
             <div class="st-center-readout">
-              <div id="st-mbps" style="font-size:38px;font-weight:800;line-height:1;letter-spacing:-0.03em">${s.gaugeMbps > 0 ? s.gaugeMbps.toFixed(1) : "0.0"}</div>
-              <div style="font-size:12px;color:var(--muted);font-weight:700;letter-spacing:0.06em;margin-top:4px">MBPS</div>
+              <div id="st-mbps" style="font-size:44px;font-weight:800;line-height:1;letter-spacing:-0.03em">${s.gaugeMbps > 0 ? s.gaugeMbps.toFixed(1) : "0.0"}</div>
+              <div style="font-size:11.5px;color:var(--muted);font-weight:700;letter-spacing:0.12em;margin-top:6px">MBPS</div>
             </div>
           </div>
-          <div id="st-phase" style="font-size:13px;font-weight:700;color:${s.errorMessage ? 'var(--rose)' : 'var(--accent)'};margin-top:4px">${esc(s.errorMessage ? s.errorMessage : (s.phase || "Ready to measure"))}</div>
-          <div id="st-steps" class="st-phase-steps">${renderPhaseSteps(s)}</div>
+          <div id="st-phase" style="font-size:13px;font-weight:700;color:${s.errorMessage ? 'var(--rose)' : 'var(--accent)'};margin-top:2px">${esc(s.errorMessage ? s.errorMessage : (s.phase || "Ready to measure"))}</div>
+          <div id="st-steps" class="st-phase-steps" style="margin-top:10px">${renderPhaseSteps(s)}</div>
+          <div style="margin-top:16px">
+            ${s.isRunning
+              ? `<button class="btn-danger" style="min-width:132px;height:44px;border-radius:999px;font-size:14px;font-weight:800;justify-content:center" onclick="send('velto_speedtest_stop')">Stop</button>`
+              : `<button class="btn-primary" style="min-width:132px;height:44px;border-radius:999px;font-size:15px;font-weight:800;justify-content:center;letter-spacing:0.06em" onclick="send('velto_speedtest_start')">GO</button>`}
+          </div>
         </div>
 
-        <div>
-          <div class="metrics-grid">
-            <div class="metric-box"><div class="metric-lbl">Latency (Ping)</div><div id="st-ping" class="metric-val">${s.pingMs > 0 ? s.pingMs.toFixed(0) + " ms" : "-- ms"}</div></div>
-            <div class="metric-box"><div class="metric-lbl">Jitter</div><div id="st-jitter" class="metric-val">${s.jitterMs > 0 ? s.jitterMs.toFixed(1) + " ms" : "-- ms"}</div></div>
-            <div class="metric-box"><div class="metric-lbl">Download</div><div id="st-dl" class="metric-val" style="color:var(--accent)">${s.downloadMbps > 0 ? s.downloadMbps.toFixed(1) + " Mbps" : "-- Mbps"}</div></div>
-            <div class="metric-box"><div class="metric-lbl">Upload</div><div id="st-ul" class="metric-val" style="color:var(--emerald)">${s.uploadMbps > 0 ? s.uploadMbps.toFixed(1) + " Mbps" : "-- Mbps"}</div></div>
+        <div style="display:flex;flex-direction:column;gap:14px;justify-content:center">
+          <div class="metrics-grid" style="grid-template-columns:repeat(2,minmax(140px,1fr));gap:12px">
+            <div class="metric-box" style="border-radius:18px;padding:18px"><div class="metric-lbl">PING</div><div id="st-ping" class="metric-val" style="font-size:28px">${s.pingMs > 0 ? s.pingMs.toFixed(0) : "--"}<span style="font-size:13px;color:var(--muted);font-weight:600;margin-left:4px">ms</span></div></div>
+            <div class="metric-box" style="border-radius:18px;padding:18px"><div class="metric-lbl">JITTER</div><div id="st-jitter" class="metric-val" style="font-size:28px">${s.jitterMs > 0 ? s.jitterMs.toFixed(1) : "--"}<span style="font-size:13px;color:var(--muted);font-weight:600;margin-left:4px">ms</span></div></div>
+            <div class="metric-box" style="border-radius:18px;padding:18px"><div class="metric-lbl">DOWNLOAD</div><div id="st-dl" class="metric-val" style="font-size:28px;color:var(--accent)">${s.downloadMbps > 0 ? s.downloadMbps.toFixed(1) : "--"}<span style="font-size:13px;color:var(--muted);font-weight:600;margin-left:4px">Mbps</span></div></div>
+            <div class="metric-box" style="border-radius:18px;padding:18px"><div class="metric-lbl">UPLOAD</div><div id="st-ul" class="metric-val" style="font-size:28px;color:var(--emerald)">${s.uploadMbps > 0 ? s.uploadMbps.toFixed(1) : "--"}<span style="font-size:13px;color:var(--muted);font-weight:600;margin-left:4px">Mbps</span></div></div>
           </div>
 
           <div class="diag-list" id="st-diag">
@@ -3314,8 +3308,8 @@ public static class InternalPagesRenderer
     const isConnecting = v.status === "connecting";
     const isError = !!v.isError && !isConnected && !isConnecting;
     const stateCls = isConnected ? "connected" : isConnecting ? "connecting" : isError ? "error" : "";
-    const statusColor = isConnected ? "var(--emerald)" : isConnecting ? "#f59e0b" : isError ? "var(--rose)" : "var(--muted)";
-    const statusLabel = isConnected ? "Tunneled & IP Verified" : isConnecting ? "Verifying Exit Relay..." : isError ? "Relay Unavailable" : "Direct Connection";
+    const statusColor = isConnected ? "var(--emerald)" : isConnecting ? "#f59e0b" : isError ? "var(--rose)" : "var(--text)";
+    const statusLabel = isConnected ? "Connected · IP Protected" : isConnecting ? "Connecting & Verifying..." : isError ? "Relay Unavailable" : "Disconnected";
     const directLabel = v.directIp || (!isConnected && v.publicIp && v.publicIp !== "Checking..." ? v.publicIp : "Detecting...");
     const exitLabel = isConnected ? (v.publicIp || "Verified") : "Not Active";
     const ipChanged = isConnected && v.directIp && v.publicIp && v.directIp !== v.publicIp;
@@ -3327,7 +3321,7 @@ public static class InternalPagesRenderer
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%">
             <span style="display:inline-flex;align-items:center;gap:8px;min-width:0">
               <span class="vpn-cc-pill">${esc(s.code)}</span>
-              <span style="font-weight:800;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(s.countryName)}</span>
+              <span style="font-weight:700;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(s.countryName)}</span>
             </span>
             <span style="font-size:11px;font-weight:700;color:${selected ? "var(--emerald)" : "var(--muted)"}">${s.latencyMs} ms</span>
           </div>
@@ -3339,34 +3333,32 @@ public static class InternalPagesRenderer
     return `
       <div class="page-header">
         <div>
-          <h1 class="page-title">Velto VPN Tunnel</h1>
-          <p class="page-sub">Real loopback HTTP/SOCKS5 routing for all WebView2 tabs — only shows Connected when your exit IP actually changes.</p>
+          <h1 class="page-title">Velto VPN</h1>
+          <p class="page-sub">Matches your mobile VPN experience — verifies your exit IP actually changes before showing Connected.</p>
         </div>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
           <button class="btn-soft" onclick="send('velto_vpn_refresh_ip')">Refresh IP</button>
-          <button class="btn-soft" onclick="send('velto_vpn_reload_active')">Reload Open Tabs</button>
+          <button class="btn-soft" onclick="send('velto_vpn_reload_active')">Reload Tabs</button>
         </div>
       </div>
 
-      <div class="vpn-hero ${stateCls}">
-        <div style="display:flex;align-items:center;gap:16px;min-width:0;flex:1">
-          <div class="vpn-orb ${stateCls}">
-            ${iconSvg("shield", 26, isConnected ? "#34d399" : isConnecting ? "#f59e0b" : isError ? "#fb7185" : "var(--accent)")}
+      <div class="vpn-hero ${stateCls}" style="flex-direction:column;text-align:center;padding:30px 24px;border-radius:26px;gap:14px">
+        <button onclick="${isConnected ? "send('velto_vpn_disconnect')" : `send('velto_vpn_connect',{code:'${esc(v.countryCode)}',proxyHost:(document.getElementById('vpn-proxy-host')?.value||''),proxyPort:(document.getElementById('vpn-proxy-port')?.value||'')})`}" ${isConnecting ? "disabled" : ""} style="width:108px;height:108px;border-radius:999px;border:3px solid ${isConnected ? "var(--emerald)" : isConnecting ? "#f59e0b" : "var(--border-strong)"};background:${isConnected ? "rgba(19,115,51,0.14)" : isConnecting ? "rgba(217,119,6,0.14)" : "var(--card-soft)"};display:inline-flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;cursor:pointer;transition:transform .16s ease,border-color .16s ease">
+          ${iconSvg("vpn", 34, isConnected ? "var(--emerald)" : isConnecting ? "#f59e0b" : isError ? "var(--rose)" : "var(--accent)")}
+          <span style="font-size:11px;font-weight:800;letter-spacing:0.06em;color:${statusColor}">${isConnected ? "ON" : isConnecting ? "..." : "TAP"}</span>
+        </button>
+        <div>
+          <div style="display:flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap">
+            <span style="font-size:22px;font-weight:800;color:${statusColor}">${statusLabel}</span>
+            <span class="pill ${isConnected ? "ok" : isError ? "bad" : "accent"}">${esc(v.protocolLabel || "Direct")}</span>
           </div>
-          <div style="min-width:0">
-            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-              <span style="font-size:20px;font-weight:800;color:${statusColor}">${statusLabel}</span>
-              <span class="pill ${isConnected ? "ok" : isError ? "bad" : "accent"}">${esc(v.protocolLabel || "Direct")}</span>
-              ${v.activeRelayCount > 0 ? `<span class="pill ok">${v.activeRelayCount} Relay${v.activeRelayCount === 1 ? "" : "s"}</span>` : ""}
-            </div>
-            <div style="font-size:12.5px;color:var(--muted);margin-top:5px;line-height:1.45">${esc(v.statusNote || "Click Auto Fastest Relay or choose a country to verify and activate a real proxy tunnel.")}</div>
-          </div>
+          <div style="font-size:13px;color:var(--muted);margin-top:6px;max-width:560px;line-height:1.45">${esc(v.statusNote || "Tap the shield button or choose Auto Fastest Relay to route browser traffic through a verified exit IP.")}</div>
         </div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <div style="display:flex;gap:10px;flex-wrap:wrap;justify-content:center">
           ${isConnected
-            ? `<button class="btn-danger" onclick="send('velto_vpn_disconnect')">Disconnect</button>`
-            : `<button class="btn-primary" ${isConnecting ? "disabled" : ""} onclick="send('velto_vpn_connect',{code:'${esc(v.countryCode)}',proxyHost:(document.getElementById('vpn-proxy-host')?.value||''),proxyPort:(document.getElementById('vpn-proxy-port')?.value||'')})">${isConnecting ? "Verifying..." : "Connect " + esc(v.countryCode)}</button>`}
-          <button class="btn-soft" ${isConnecting ? "disabled" : ""} onclick="send('velto_vpn_connect_auto')">Auto Fastest Relay</button>
+            ? `<button class="btn-danger" style="border-radius:999px;padding:10px 22px" onclick="send('velto_vpn_disconnect')">Disconnect</button>`
+            : `<button class="btn-primary" style="border-radius:999px;padding:10px 22px" ${isConnecting ? "disabled" : ""} onclick="send('velto_vpn_connect',{code:'${esc(v.countryCode)}',proxyHost:(document.getElementById('vpn-proxy-host')?.value||''),proxyPort:(document.getElementById('vpn-proxy-port')?.value||'')})">${isConnecting ? "Verifying..." : "Connect " + esc(v.countryCode)}</button>`}
+          <button class="btn-soft" style="border-radius:999px;padding:10px 18px" ${isConnecting ? "disabled" : ""} onclick="send('velto_vpn_connect_auto')">Auto Fastest Relay</button>
         </div>
       </div>
 

@@ -907,9 +907,9 @@ public static class VeltoVpnService
         CancellationToken ct)
     {
         var verified = new ConcurrentBag<VpnRelayEndpoint>();
-        using var gate = new SemaphoreSlim(18);
+        using var gate = new SemaphoreSlim(28);
         using var poolCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        poolCts.CancelAfter(TimeSpan.FromSeconds(14));
+        poolCts.CancelAfter(TimeSpan.FromSeconds(8));
 
         var batch = candidates.Take(maxCandidates).ToList();
         var tasks = batch.Select(async c =>
@@ -925,7 +925,7 @@ public static class VeltoVpnService
             try
             {
                 if (verified.Count >= maxVerified || poolCts.IsCancellationRequested) return;
-                var ok = await ProbeRelayExitIpAsync(c, directIp, 4500, poolCts.Token).ConfigureAwait(false);
+                var ok = await ProbeRelayExitIpAsync(c, directIp, 2600, poolCts.Token).ConfigureAwait(false);
                 if (ok != null)
                 {
                     verified.Add(ok);
@@ -1046,7 +1046,7 @@ public static class VeltoVpnService
         try
         {
             using var tCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            tCts.CancelAfter(5500);
+            tCts.CancelAfter(3500);
             string body = await DirectClient.GetStringAsync(url, tCts.Token).ConfigureAwait(false);
             foreach (var line in body.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
             {
@@ -1068,7 +1068,7 @@ public static class VeltoVpnService
         try
         {
             using var tCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            tCts.CancelAfter(6000);
+            tCts.CancelAfter(4000);
             string json = await DirectClient.GetStringAsync(url, tCts.Token).ConfigureAwait(false);
             using var doc = JsonDocument.Parse(json);
             if (!doc.RootElement.TryGetProperty("data", out var dataEl) || dataEl.ValueKind != JsonValueKind.Array)

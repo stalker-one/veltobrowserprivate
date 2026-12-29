@@ -10,6 +10,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -509,135 +510,161 @@ private fun AndroidAddressBar(
         tonalElevation = 2.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
                 .then(if (applyStatusBarInsets) Modifier.statusBarsPadding() else Modifier)
-                .padding(start = if (showSidebarButton) 4.dp else 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp)
         ) {
-            if (showSidebarButton) {
-                IconButton(
-                    onClick = onOpenSidebar,
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .testTag("android_sidebar_menu_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Menu,
-                        contentDescription = "Open sidebar menu",
-                        tint = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-            }
-
+            val isWideBar = maxWidth >= 460.dp
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
-                    .weight(1f)
-                    .height(44.dp)
-                    .clip(MaterialTheme.shapes.extraLarge)
-                    .background(MaterialTheme.colorScheme.surfaceVariant)
-                    .border(
-                        width = 1.dp,
-                        color = MaterialTheme.colorScheme.outline,
-                        shape = MaterialTheme.shapes.extraLarge
-                    )
-                    .clickable { onTapOmnibox() }
-                    .padding(start = 12.dp, end = 4.dp)
-                    .testTag("android_address_bar")
+                    .fillMaxWidth()
+                    .padding(start = if (showSidebarButton) 2.dp else 10.dp, end = 2.dp, top = 6.dp, bottom = 6.dp)
             ) {
-                Icon(
-                    imageVector = if (isIncognito) Icons.Outlined.VisibilityOff else Icons.Filled.Lock,
-                    contentDescription = "Security status",
-                    tint = if (isIncognito) IncognitoAccent else ShieldEmerald,
-                    modifier = Modifier.size(16.dp)
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = url,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                Spacer(Modifier.width(4.dp))
+                if (showSidebarButton) {
+                    IconButton(
+                        onClick = onOpenSidebar,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("android_sidebar_menu_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Menu,
+                            contentDescription = "Open sidebar menu",
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+
+                // Clean spacious URL pill: no cramped QR or Shield squeezing the site address on phones
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(ShieldEmerald.copy(alpha = 0.14f))
-                        .clickable { onOpenShieldDashboard() }
-                        .padding(horizontal = 6.dp, vertical = 3.dp)
-                        .testTag("android_address_shield_badge")
+                        .weight(1f)
+                        .height(44.dp)
+                        .clip(MaterialTheme.shapes.extraLarge)
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .border(
+                            width = 1.dp,
+                            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f),
+                            shape = MaterialTheme.shapes.extraLarge
+                        )
+                        .clickable { onTapOmnibox() }
+                        .padding(start = 12.dp, end = if (isWideBar) 4.dp else 2.dp)
+                        .testTag("android_address_bar")
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.Shield,
-                        contentDescription = "Velto Shield Dashboard",
-                        tint = ShieldEmerald,
-                        modifier = Modifier.size(11.dp)
+                        imageVector = if (isIncognito) Icons.Outlined.VisibilityOff else Icons.Filled.Lock,
+                        contentDescription = "Security status",
+                        tint = if (isIncognito) IncognitoAccent else ShieldEmerald,
+                        modifier = Modifier.size(16.dp)
                     )
-                    Spacer(Modifier.width(3.dp))
+                    Spacer(Modifier.width(8.dp))
                     Text(
-                        text = "$trackersBlocked",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = ShieldEmerald,
-                        fontWeight = FontWeight.Bold
+                        text = url.removePrefix("https://").removePrefix("http://"),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
                     )
+                    if (isWideBar) {
+                        Spacer(Modifier.width(4.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(ShieldEmerald.copy(alpha = 0.14f))
+                                .clickable { onOpenShieldDashboard() }
+                                .padding(horizontal = 6.dp, vertical = 3.dp)
+                                .testTag("android_address_shield_badge")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Shield,
+                                contentDescription = "Velto Shield Dashboard",
+                                tint = ShieldEmerald,
+                                modifier = Modifier.size(11.dp)
+                            )
+                            Spacer(Modifier.width(3.dp))
+                            Text(
+                                text = "$trackersBlocked",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = ShieldEmerald,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        IconButton(
+                            onClick = onTapVoiceSearch,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("android_address_mic_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Mic,
+                                contentDescription = "Voice search",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = onOpenQrScanner,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("android_address_qr_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.QrCodeScanner,
+                                contentDescription = "Scan QR or Barcode",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    } else {
+                        IconButton(
+                            onClick = onReload,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("android_reload_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Refresh,
+                                contentDescription = "Reload page",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
                 }
+
                 IconButton(
-                    onClick = onTapVoiceSearch,
+                    onClick = onToggleBookmark,
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
-                        .testTag("android_address_mic_button")
+                        .testTag("android_bookmark_button")
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.Mic,
-                        contentDescription = "Voice search",
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(18.dp)
+                        imageVector = if (isBookmarked) Icons.Filled.Star else Icons.Outlined.StarOutline,
+                        contentDescription = "Bookmark page",
+                        tint = if (isBookmarked) WarningAmber else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(21.dp)
                     )
                 }
-                IconButton(
-                    onClick = onOpenQrScanner,
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .testTag("android_address_qr_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.QrCodeScanner,
-                        contentDescription = "Scan QR or Barcode",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
-                    )
+
+                if (isWideBar) {
+                    IconButton(
+                        onClick = onReload,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("android_reload_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Refresh,
+                            contentDescription = "Reload page",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
-            }
-
-            IconButton(
-                onClick = onToggleBookmark,
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .testTag("android_bookmark_button")
-            ) {
-                Icon(
-                    imageVector = if (isBookmarked) Icons.Filled.Star else Icons.Outlined.StarOutline,
-                    contentDescription = "Bookmark page",
-                    tint = if (isBookmarked) WarningAmber else MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
-            IconButton(
-                onClick = onReload,
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .testTag("android_reload_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Refresh,
-                    contentDescription = "Reload page",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                )
             }
         }
     }

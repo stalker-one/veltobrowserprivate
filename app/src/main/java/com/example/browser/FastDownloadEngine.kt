@@ -150,8 +150,16 @@ class FastDownloadEngine(
                     partFile.exists() &&
                     partFile.length() == totalBytes
 
-                val canUseParallel = (probe.acceptRanges && totalBytes >= PARALLEL_THRESHOLD_BYTES) ||
-                    hasValidParallelState
+                val lowerUrl = url.lowercase()
+                val isSignedOrAdaptiveMedia = lowerUrl.contains("googlevideo.com/videoplayback") ||
+                    lowerUrl.contains(".m3u8") ||
+                    lowerUrl.contains(".mpd") ||
+                    lowerUrl.contains("signature=") ||
+                    lowerUrl.contains("expire=") ||
+                    lowerUrl.contains("policy=")
+
+                val canUseParallel = !isSignedOrAdaptiveMedia &&
+                    ((probe.acceptRanges && totalBytes >= PARALLEL_THRESHOLD_BYTES) || hasValidParallelState)
 
                 if (canUseParallel) {
                     val chunkCount = existingMeta?.takeIf { hasValidParallelState }?.chunkCount
@@ -1062,12 +1070,26 @@ class FastDownloadEngine(
                 URL(url).openConnection()
             }) as HttpURLConnection
             conn.requestMethod = method
-            conn.connectTimeout = 10_000
-            conn.readTimeout = 20_000
+            conn.connectTimeout = 12_000
+            conn.readTimeout = 25_000
             conn.instanceFollowRedirects = followRedirects
             conn.useCaches = false
-            conn.setRequestProperty("User-Agent", "VeltoBrowser/1.2 Android")
+            conn.setRequestProperty(
+                "User-Agent",
+                "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+            )
+            conn.setRequestProperty("Accept", "*/*")
             conn.setRequestProperty("Accept-Encoding", "identity")
+            runCatching {
+                val parsed = URL(url)
+                val host = parsed.host.lowercase()
+                if (host.contains("googlevideo.com") || host.contains("youtube.com") || host.contains("ytimg.com")) {
+                    conn.setRequestProperty("Referer", "https://m.youtube.com/")
+                    conn.setRequestProperty("Origin", "https://m.youtube.com")
+                } else {
+                    conn.setRequestProperty("Referer", "${parsed.protocol}://${parsed.host}/")
+                }
+            }
             if (withCookies) {
                 runCatching { CookieManager.getInstance()?.getCookie(url) }
                     .getOrNull()

@@ -576,6 +576,7 @@ public static class InternalPagesRenderer
     bottom: 0;
     width: 64px;
     height: 100vh;
+    min-height: 0;
     flex-shrink: 0;
     background: var(--sidebar);
     border-right: 1px solid var(--border);
@@ -586,9 +587,15 @@ public static class InternalPagesRenderer
     gap: 6px;
     overflow-y: auto;
     overflow-x: hidden;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: var(--border-strong) transparent;
     transition: width .18s cubic-bezier(.22,1,.36,1);
     z-index: 30;
   }
+  .velto-sidebar::-webkit-scrollbar { width: 5px; }
+  .velto-sidebar::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 999px; }
+  .velto-sidebar::-webkit-scrollbar-track { background: transparent; }
   .velto-sidebar.expanded {
     width: 232px;
     padding: 16px 12px;

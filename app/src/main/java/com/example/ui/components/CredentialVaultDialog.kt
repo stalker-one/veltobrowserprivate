@@ -188,13 +188,33 @@ fun CredentialVaultDialog(
                 Spacer(Modifier.height(12.dp))
 
                 when {
+                    showEditor -> {
+                        CredentialEditorForm(
+                            initialItem = editingItem,
+                            defaultSiteUrl = currentUrl.takeIf { it.startsWith("http", true) }.orEmpty(),
+                            defaultSiteName = currentDomain.replaceFirstChar { it.uppercase() },
+                            onCancel = {
+                                showEditor = false
+                                editingItem = null
+                            },
+                            onSave = { siteName, siteUrl, username, password, notes ->
+                                onSavePassword(editingItem?.id, siteName, siteUrl, username, password, notes)
+                                showEditor = false
+                                editingItem = null
+                                if (isVaultLocked) {
+                                    onDismiss()
+                                }
+                            }
+                        )
+                    }
+
                     isVaultLocked -> {
                         Column(
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
-                                text = "Unlock your local encrypted vault to view, manage, or auto-fill saved logins.",
+                                text = "Unlock your vault to view or auto-fill saved logins — or save a new login directly into encrypted storage.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -259,24 +279,20 @@ fun CredentialVaultDialog(
                                     Text("Unlock with Device Lock")
                                 }
                             }
-                        }
-                    }
-
-                    showEditor -> {
-                        CredentialEditorForm(
-                            initialItem = editingItem,
-                            defaultSiteUrl = currentUrl.takeIf { it.startsWith("http", true) }.orEmpty(),
-                            defaultSiteName = currentDomain.replaceFirstChar { it.uppercase() },
-                            onCancel = {
-                                showEditor = false
-                                editingItem = null
-                            },
-                            onSave = { siteName, siteUrl, username, password, notes ->
-                                onSavePassword(editingItem?.id, siteName, siteUrl, username, password, notes)
-                                showEditor = false
-                                editingItem = null
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            OutlinedButton(
+                                onClick = {
+                                    editingItem = null
+                                    showEditor = true
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("vault_dialog_quick_save_btn")
+                            ) {
+                                Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Save New Login Without Unlocking", fontWeight = FontWeight.SemiBold)
                             }
-                        )
+                        }
                     }
 
                     else -> {

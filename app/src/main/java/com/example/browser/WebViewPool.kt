@@ -1,7 +1,10 @@
 package com.example.browser
 
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.MutableContextWrapper
 import android.graphics.Bitmap
 import android.os.Build
 import android.os.Bundle
@@ -76,6 +79,7 @@ object WebViewPool {
     )
 
     private val pool = ConcurrentHashMap<String, WebView>()
+    private val contextWrappers = ConcurrentHashMap<String, MutableContextWrapper>()
     private val appliedConfigs = WeakHashMap<WebView, AppliedConfig>()
     private val capturedMediaByTab = ConcurrentHashMap<String, LinkedHashMap<String, DetectedMediaItem>>()
     private val mediaUrlRegex = Regex(
@@ -932,7 +936,11 @@ object WebViewPool {
         onOpenNewTab: (String) -> Unit = {}
     ): WebView {
         val existing = pool[tabId]
+        val activityCtx = findActivityContext(context)
         if (existing != null) {
+            if (activityCtx != null) {
+                contextWrappers[tabId]?.baseContext = activityCtx
+            }
             applySettingsIfChanged(existing, isDesktopSite, zoomPercent, extensionFlagsProvider())
             if (initialUrl.startsWith("http") && existing.url != initialUrl && !existing.canGoBack()) {
                 existing.loadUrl(initialUrl)
@@ -941,7 +949,10 @@ object WebViewPool {
         }
 
         val appContext = context.applicationContext
-        val webView = WebView(appContext).apply {
+        // Use MutableContextWrapper backed by Activity so HTML <select> dropdowns, pickers & dialogs open properly.
+        val webContextWrapper = MutableContextWrapper(activityCtx ?: context)
+        contextWrappers[tabId] = webContextWrapper
+        val webView = WebView(webContextWrapper).apply {
             setLayerType(View.LAYER_TYPE_HARDWARE, null)
             overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
             isVerticalScrollBarEnabled = true
@@ -1677,7 +1688,37 @@ object WebViewPool {
             if (merged.isEmpty()) {
                 fromJs.forEach { merged.putIfAbsent(it.url, it) }
             }
-            onResult(merged.values.take(40))
+            val sorted = merged.values.sortedWith(
+                compareByDescending<DetectedMediaItem> { mediaQualityRank(it) }
+                    .thenBy { it.mediaType != "Video" }
+            )
+            onResult(sorted.take(40))
+        }
+    }
+
+    private fun findActivityContext(ctx: Context): Activity? {
+        var current: Context? = ctx
+        while (current is ContextWrapper) {
+            if (current is Activity) return current
+            current = current.baseContext
+        }
+        return null
+    }
+
+    private fun mediaQualityRank(item: DetectedMediaItem): Int {
+        val label = "${item.sourceLabel} ${item.fileName}".lowercase()
+        return when {
+            label.contains("2160p") || label.contains("4k") -> 100
+            label.contains("1440p") || label.contains("2k") -> 90
+            label.contains("1080p") -> 80
+            label.contains("720p") -> 70
+            label.contains("480p") -> 55
+            label.contains("360p") -> 45
+            label.contains("240p") -> 30
+            label.contains("144p") -> 20
+            item.mediaType == "Audio" -> 40
+            item.sourceLabel == "Active MSE / Blob Stream" -> 1
+            else -> 35
         }
     }
 
@@ -1858,6 +1899,9 @@ object WebViewPool {
 
     fun destroyTab(tabId: String) {
         capturedMediaByTab.remove(tabId)
+        contextWrappers.remove(tabId)?.let { wrapper ->
+            wrapper.baseContext = wrapper.applicationContext
+        }
         pool.remove(tabId)?.apply {
             synchronized(appliedConfigs) {
                 appliedConfigs.remove(this)

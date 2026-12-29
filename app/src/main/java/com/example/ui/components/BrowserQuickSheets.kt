@@ -363,14 +363,29 @@ fun DetectedMediaSheet(
             } else {
                 items.forEach { media ->
                     val isMseReference = media.sourceLabel == "Active MSE / Blob Stream"
+                    val isManifestStream = media.mimeType.contains("mpegurl", ignoreCase = true) ||
+                        media.mimeType.contains("dash+xml", ignoreCase = true)
+                    val qualityBadge = when {
+                        media.sourceLabel.contains("2160p", true) || media.sourceLabel.contains("4K", true) -> "4K"
+                        media.sourceLabel.contains("1440p", true) -> "1440p"
+                        media.sourceLabel.contains("1080p", true) -> "1080p"
+                        media.sourceLabel.contains("720p", true) -> "720p"
+                        media.sourceLabel.contains("480p", true) -> "480p"
+                        media.sourceLabel.contains("360p", true) -> "360p"
+                        media.sourceLabel.contains("240p", true) -> "240p"
+                        media.mediaType == "Audio" -> "AUDIO"
+                        isManifestStream -> "HLS"
+                        isMseReference -> "LIVE"
+                        else -> "MP4"
+                    }
                     val icon = when (media.mediaType) {
                         "Audio" -> Icons.Filled.AudioFile
                         "Stream" -> Icons.Filled.Stream
                         else -> Icons.Filled.VideoFile
                     }
                     Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -380,7 +395,7 @@ fun DetectedMediaSheet(
                         ) {
                             Icon(icon, null, tint = MaterialTheme.colorScheme.primary)
                             Spacer(Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(
                                     text = media.fileName,
                                     style = MaterialTheme.typography.bodyMedium,
@@ -388,13 +403,32 @@ fun DetectedMediaSheet(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                Text(
-                                    text = "${media.mediaType} · ${media.sourceLabel}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = if (isMseReference) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = if (media.mediaType == "Audio") MaterialTheme.colorScheme.secondaryContainer
+                                        else MaterialTheme.colorScheme.primaryContainer
+                                    ) {
+                                        Text(
+                                            text = qualityBadge,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (media.mediaType == "Audio") MaterialTheme.colorScheme.onSecondaryContainer
+                                            else MaterialTheme.colorScheme.onPrimaryContainer,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                        )
+                                    }
+                                    Text(
+                                        text = media.sourceLabel,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (isMseReference) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                             IconButton(
                                 onClick = {

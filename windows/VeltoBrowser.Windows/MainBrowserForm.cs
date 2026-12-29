@@ -1563,6 +1563,10 @@ public sealed class MainBrowserForm : Form
             if (!string.Equals(tab.CurrentUrl, src, StringComparison.OrdinalIgnoreCase))
             {
                 tab.CurrentUrl = src;
+                if (!tab.IsIncognito && src.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+                {
+                    RecordHistory(tab.PageTitle, src);
+                }
                 BeginInvoke(() =>
                 {
                     RefreshTabStrip();
@@ -4787,10 +4791,22 @@ public sealed class MainBrowserForm : Form
 
     private void RecordHistory(string title, string url)
     {
+        if (string.IsNullOrWhiteSpace(url) || !url.StartsWith("http", StringComparison.OrdinalIgnoreCase)) return;
         long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        if (_history.Count > 0 &&
+            string.Equals(_history[0].Url, url, StringComparison.OrdinalIgnoreCase) &&
+            (nowMs - _history[0].VisitedAtMs) < 2500L)
+        {
+            if (!string.IsNullOrWhiteSpace(title) && title != url)
+            {
+                _history[0].Title = title;
+                VeltoStorage.SaveHistoryBackground(_history);
+            }
+            return;
+        }
         var entry = new HistoryEntry
         {
-            Title = title,
+            Title = string.IsNullOrWhiteSpace(title) ? HistoryEntry.ExtractDomain(url) : title,
             Url = url,
             VisitedAt = DateTime.Now.ToString("MMM d, h:mm tt"),
             VisitedAtMs = nowMs,
@@ -4798,7 +4814,7 @@ public sealed class MainBrowserForm : Form
             Domain = HistoryEntry.ExtractDomain(url)
         };
         _history.Insert(0, entry);
-        if (_history.Count > 300) _history.RemoveRange(300, _history.Count - 300);
+        if (_history.Count > 1000) _history.RemoveRange(1000, _history.Count - 1000);
         VeltoStorage.SaveHistoryBackground(_history);
         _cloudSync.PushHistoryCreate(_authSession, entry);
     }

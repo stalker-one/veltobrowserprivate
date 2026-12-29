@@ -173,10 +173,10 @@ class VeltoSpeedTestWidgetProvider : AppWidgetProvider() {
                     NetworkSpeedTestEngine.startTest(appContext)
                     var elapsedMs = 0L
                     while (elapsedMs < 18_000L) {
-                        delay(700L)
-                        elapsedMs += 700L
+                        delay(300L)
+                        elapsedMs += 300L
                         val st = NetworkSpeedTestEngine.state.value
-                        if (!st.isRunning && elapsedMs > 1_200L) {
+                        if (!st.isRunning && elapsedMs > 600L) {
                             val dl = st.downloadMbps ?: 0.0
                             val ul = st.uploadMbps ?: 0.0
                             val ping = st.pingMs ?: 0
@@ -417,8 +417,8 @@ private fun handleWidgetVpnToggle(appContext: Context) {
     // Wait briefly so the widget displays the live outcome right on the home screen
     var waited = 0L
     while (waited < 12_000L) {
-        Thread.sleep(600L)
-        waited += 600L
+        Thread.sleep(250L)
+        waited += 250L
         val st = VpnManager.state.value
         if (st.status == VpnConnectionStatus.CONNECTED) {
             updateVpnWidgetText(

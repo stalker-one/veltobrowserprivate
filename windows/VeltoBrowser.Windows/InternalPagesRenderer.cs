@@ -3334,7 +3334,7 @@ public static class InternalPagesRenderer
       <div class="page-header">
         <div>
           <h1 class="page-title">Velto VPN</h1>
-          <p class="page-sub">Matches your mobile VPN experience — verifies your exit IP actually changes before showing Connected.</p>
+          <p class="page-sub">Route browser traffic through a verified proxy relay with live exit-IP verification before connecting.</p>
         </div>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
           <button class="btn-soft" onclick="send('velto_vpn_refresh_ip')">Refresh IP</button>

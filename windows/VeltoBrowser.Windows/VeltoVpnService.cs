@@ -138,7 +138,7 @@ public sealed class VeltoLocalProxyServer : IDisposable
     public void SetRelays(IReadOnlyList<VpnRelayEndpoint> relays)
     {
         _relays = relays.Where(r => !string.IsNullOrWhiteSpace(r.Host) && r.Port is > 0 and <= 65535).ToArray();
-        Interlocked.Exchange(ref _roundRobin, 0);
+        Interlocked.Exchange(ref _roundRobin, -1);
     }
 
     public void ClearRelays()
@@ -273,12 +273,12 @@ public sealed class VeltoLocalProxyServer : IDisposable
 
     private async Task<TcpClient?> ConnectViaRelayPoolAsync(VpnRelayEndpoint[] relays, string destHost, int destPort, CancellationToken ct)
     {
-        int start = Math.Abs(Interlocked.Increment(ref _roundRobin)) % relays.Length;
-        int attempts = Math.Min(relays.Length, 4);
+        int start = (int)(((uint)Interlocked.Increment(ref _roundRobin)) % (uint)relays.Length);
+        int attempts = Math.Min(relays.Length, 5);
         for (int i = 0; i < attempts; i++)
         {
             var relay = relays[(start + i) % relays.Length];
-            var client = await TryOpenTunnelAsync(relay, destHost, destPort, 6000, ct).ConfigureAwait(false);
+            var client = await TryOpenTunnelAsync(relay, destHost, destPort, 7500, ct).ConfigureAwait(false);
             if (client != null) return client;
         }
         return null;
@@ -855,6 +855,8 @@ public static class VeltoVpnService
         return null;
     }
 
+    private static readonly ConcurrentDictionary<string, (DateTime ExpiresUtc, List<VpnRelayEndpoint> Items)> CandidateCache = new(StringComparer.OrdinalIgnoreCase);
+
     public static async Task<IReadOnlyList<VpnRelayEndpoint>> DiscoverVerifiedRelaysAsync(
         string countryCode,
         string directIp,
@@ -863,7 +865,7 @@ public static class VeltoVpnService
         string cc = string.IsNullOrWhiteSpace(countryCode) ? "US" : countryCode.Trim().ToUpperInvariant();
         var candidates = await FetchCandidatesForCountryAsync(cc, ct).ConfigureAwait(false);
         if (candidates.Count == 0) return Array.Empty<VpnRelayEndpoint>();
-        return await VerifyPoolAsync(candidates, directIp, maxVerified: 4, maxCandidates: 48, ct).ConfigureAwait(false);
+        return await VerifyPoolAsync(candidates, directIp, maxVerified: 4, maxCandidates: 84, ct).ConfigureAwait(false);
     }
 
     public static async Task<IReadOnlyList<VpnRelayEndpoint>> DiscoverFastestRelaysAsync(
@@ -896,7 +898,7 @@ public static class VeltoVpnService
             }
         }
         if (merged.Count == 0) return Array.Empty<VpnRelayEndpoint>();
-        return await VerifyPoolAsync(merged, directIp, maxVerified: 5, maxCandidates: 64, ct).ConfigureAwait(false);
+        return await VerifyPoolAsync(merged, directIp, maxVerified: 5, maxCandidates: 108, ct).ConfigureAwait(false);
     }
 
     private static async Task<IReadOnlyList<VpnRelayEndpoint>> VerifyPoolAsync(
@@ -907,9 +909,9 @@ public static class VeltoVpnService
         CancellationToken ct)
     {
         var verified = new ConcurrentBag<VpnRelayEndpoint>();
-        using var gate = new SemaphoreSlim(28);
+        using var gate = new SemaphoreSlim(36);
         using var poolCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        poolCts.CancelAfter(TimeSpan.FromSeconds(8));
+        poolCts.CancelAfter(TimeSpan.FromSeconds(14));
 
         var batch = candidates.Take(maxCandidates).ToList();
         var tasks = batch.Select(async c =>
@@ -925,7 +927,7 @@ public static class VeltoVpnService
             try
             {
                 if (verified.Count >= maxVerified || poolCts.IsCancellationRequested) return;
-                var ok = await ProbeRelayExitIpAsync(c, directIp, 2600, poolCts.Token).ConfigureAwait(false);
+                var ok = await ProbeRelayExitIpAsync(c, directIp, 4800, poolCts.Token).ConfigureAwait(false);
                 if (ok != null)
                 {
                     verified.Add(ok);
@@ -970,16 +972,35 @@ public static class VeltoVpnService
             await ssl.WriteAsync(req, tCts.Token).ConfigureAwait(false);
             await ssl.FlushAsync(tCts.Token).ConfigureAwait(false);
 
-            using var reader = new StreamReader(ssl, Encoding.ASCII);
-            string raw = await reader.ReadToEndAsync(tCts.Token).ConfigureAwait(false);
-            int split = raw.IndexOf("\r\n\r\n", StringComparison.Ordinal);
-            if (split < 0) return null;
-            string header = raw[..split];
-            if (!header.Contains(" 200 ", StringComparison.Ordinal)) return null;
-            string body = raw[(split + 4)..].Trim();
-            string exitIp = body.Split(new[] { '\r', '\n', ' ' }, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "";
-            if (!IPAddress.TryParse(exitIp, out var parsed)) return null;
-            if (IPAddress.IsLoopback(parsed)) return null;
+            // Bounded read so keep-alive proxies never hang waiting for EOF
+            var sb = new StringBuilder(512);
+            var buf = new byte[1024];
+            string exitIp = "";
+            while (sb.Length < 4096)
+            {
+                int n = await ssl.ReadAsync(buf, tCts.Token).ConfigureAwait(false);
+                if (n <= 0) break;
+                sb.Append(Encoding.ASCII.GetString(buf, 0, n));
+                string raw = sb.ToString();
+                int split = raw.IndexOf("\r\n\r\n", StringComparison.Ordinal);
+                if (split >= 0)
+                {
+                    string header = raw[..split];
+                    int lineEnd = header.IndexOf("\r\n", StringComparison.Ordinal);
+                    string statusLine = lineEnd > 0 ? header[..lineEnd] : header;
+                    if (!statusLine.Contains(" 200", StringComparison.Ordinal)) return null;
+
+                    string body = raw[(split + 4)..].Trim();
+                    string token = body.Split(new[] { '\r', '\n', ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "";
+                    if (IPAddress.TryParse(token, out var parsedEarly) && !IPAddress.IsLoopback(parsedEarly))
+                    {
+                        exitIp = token;
+                        break;
+                    }
+                }
+            }
+
+            if (string.IsNullOrEmpty(exitIp)) return null;
             if (!string.IsNullOrWhiteSpace(directIp) && string.Equals(exitIp, directIp.Trim(), StringComparison.OrdinalIgnoreCase))
                 return null; // Reject transparent proxies that leak the real IP!
 
@@ -998,16 +1019,21 @@ public static class VeltoVpnService
 
     private static async Task<List<VpnRelayEndpoint>> FetchCandidatesForCountryAsync(string cc, CancellationToken ct)
     {
-        var results = new List<VpnRelayEndpoint>();
-        var t1 = FetchProxyScrapeAsync($"https://api.proxyscrape.com/v2/?request=displayproxies&protocol=http&timeout=4000&country={cc}&ssl=yes&anonymity=elite", ProxyProtocol.Http, cc, ct);
-        var t2 = FetchProxyScrapeAsync($"https://api.proxyscrape.com/v2/?request=displayproxies&protocol=socks5&timeout=4000&country={cc}", ProxyProtocol.Socks5, cc, ct);
-        var t3 = FetchGeonodeAsync($"https://proxylist.geonode.com/api/proxy-list?limit=30&page=1&sort_by=lastChecked&sort_type=desc&country={cc}&protocols=socks5%2Chttp%2Chttps", cc, ct);
-        var t4 = FetchProxiflyJsonAsync(cc, ct);
+        string cacheKey = $"cc:{cc}";
+        if (CandidateCache.TryGetValue(cacheKey, out var cached) && cached.ExpiresUtc > DateTime.UtcNow && cached.Items.Count > 0)
+            return cached.Items;
 
-        var all = await Task.WhenAll(t1, t2, t3, t4).ConfigureAwait(false);
+        var t1 = FetchProxyScrapeAsync($"https://api.proxyscrape.com/v2/?request=displayproxies&protocol=http&timeout=8000&country={cc}&ssl=yes", ProxyProtocol.Http, cc, ct);
+        var t2 = FetchProxyScrapeAsync($"https://api.proxyscrape.com/v2/?request=displayproxies&protocol=socks5&timeout=8000&country={cc}", ProxyProtocol.Socks5, cc, ct);
+        var t3 = FetchGeonodeAsync($"https://proxylist.geonode.com/api/proxy-list?limit=50&page=1&sort_by=lastChecked&sort_type=desc&country={cc}&protocols=socks5%2Chttp%2Chttps", cc, ct);
+        var t4 = FetchProxiflyCountryJsonAsync(cc, ct);
+        var t5 = FetchProxyScrapeV4Async($"https://api.proxyscrape.com/v4/free-proxy-list/get?request=display_proxies&proxy_format=protocolipport&format=text&timeout=8000&country={cc}", cc, ct);
+
+        var all = await Task.WhenAll(t1, t2, t3, t4, t5).ConfigureAwait(false);
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        // Prioritize SOCKS5 and Geonode/Proxifly fresh entries
-        foreach (var list in new[] { all[2], all[1], all[3], all[0] })
+        var results = new List<VpnRelayEndpoint>();
+        // Prioritize fresh Geonode, Proxifly country JSON, ProxyScrape v4, SOCKS5, then HTTP
+        foreach (var list in new[] { all[2], all[3], all[4], all[1], all[0] })
         {
             foreach (var r in list)
             {
@@ -1016,46 +1042,86 @@ public static class VeltoVpnService
                 if (seen.Add(key)) results.Add(r);
             }
         }
+        if (results.Count > 0)
+            CandidateCache[cacheKey] = (DateTime.UtcNow.AddSeconds(90), results);
         return results;
     }
 
     private static async Task<List<VpnRelayEndpoint>> FetchGlobalFastCandidatesAsync(CancellationToken ct)
     {
-        var results = new List<VpnRelayEndpoint>();
-        var t1 = FetchGeonodeAsync("https://proxylist.geonode.com/api/proxy-list?limit=40&page=1&sort_by=speed&sort_type=asc&anonymityLevel=elite&protocols=socks5%2Chttp%2Chttps", "AUTO", ct);
-        var t2 = FetchProxyScrapeAsync("https://api.proxyscrape.com/v2/?request=displayproxies&protocol=socks5&timeout=3500&country=all", ProxyProtocol.Socks5, "AUTO", ct);
-        var t3 = FetchProxyScrapeAsync("https://api.proxyscrape.com/v2/?request=displayproxies&protocol=http&timeout=3500&country=all&ssl=yes&anonymity=elite", ProxyProtocol.Http, "AUTO", ct);
+        const string cacheKey = "global:fast";
+        if (CandidateCache.TryGetValue(cacheKey, out var cached) && cached.ExpiresUtc > DateTime.UtcNow && cached.Items.Count > 0)
+            return cached.Items;
 
-        var all = await Task.WhenAll(t1, t2, t3).ConfigureAwait(false);
+        var t1 = FetchGeonodeAsync("https://proxylist.geonode.com/api/proxy-list?limit=50&page=1&sort_by=lastChecked&sort_type=desc&protocols=socks5%2Chttp%2Chttps", "AUTO", ct);
+        var t2 = FetchProxyScrapeV4Async("https://api.proxyscrape.com/v4/free-proxy-list/get?request=display_proxies&proxy_format=protocolipport&format=text&timeout=7000&country=all", "AUTO", ct);
+        var t3 = FetchProxyScrapeAsync("https://api.proxyscrape.com/v2/?request=displayproxies&protocol=socks5&timeout=7000&country=all", ProxyProtocol.Socks5, "AUTO", ct);
+        var t4 = FetchProxyScrapeAsync("https://api.proxyscrape.com/v2/?request=displayproxies&protocol=http&timeout=7000&country=all&ssl=yes", ProxyProtocol.Http, "AUTO", ct);
+        var t5 = FetchPlainProxyListAsync("https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/socks5.txt", ProxyProtocol.Socks5, "AUTO", 28, ct);
+        var t6 = FetchPlainProxyListAsync("https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/http.txt", ProxyProtocol.Http, "AUTO", 28, ct);
+        var t7 = FetchPlainProxyListAsync("https://raw.githubusercontent.com/TheSpeedX/SOCKS-List/master/socks5.txt", ProxyProtocol.Socks5, "AUTO", 24, ct);
+
+        var all = await Task.WhenAll(t1, t2, t3, t4, t5, t6, t7).ConfigureAwait(false);
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var results = new List<VpnRelayEndpoint>();
         foreach (var list in all)
         {
-            foreach (var r in list.Take(24))
+            foreach (var r in list.Take(28))
             {
                 if (IsUnsafeProxyHost(r.Host)) continue;
                 string key = $"{r.Protocol}:{r.Host}:{r.Port}";
                 if (seen.Add(key)) results.Add(r);
             }
         }
+        if (results.Count > 0)
+            CandidateCache[cacheKey] = (DateTime.UtcNow.AddSeconds(90), results);
         return results;
     }
 
     private static async Task<List<VpnRelayEndpoint>> FetchProxyScrapeAsync(string url, ProxyProtocol proto, string cc, CancellationToken ct)
     {
+        return await FetchPlainProxyListAsync(url, proto, cc, 40, ct).ConfigureAwait(false);
+    }
+
+    private static async Task<List<VpnRelayEndpoint>> FetchPlainProxyListAsync(string url, ProxyProtocol proto, string cc, int limit, CancellationToken ct)
+    {
         var list = new List<VpnRelayEndpoint>();
         try
         {
             using var tCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            tCts.CancelAfter(3500);
+            tCts.CancelAfter(4500);
             string body = await DirectClient.GetStringAsync(url, tCts.Token).ConfigureAwait(false);
             foreach (var line in body.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
             {
-                int colon = line.LastIndexOf(':');
+                string trimmed = line.Trim();
+                int colon = trimmed.LastIndexOf(':');
                 if (colon <= 0) continue;
-                string host = line[..colon].Trim();
-                if (!int.TryParse(line[(colon + 1)..].Trim(), out int port) || port is <= 0 or > 65535) continue;
+                string host = trimmed[..colon].Trim();
+                if (!int.TryParse(trimmed[(colon + 1)..].Trim(), out int port) || port is <= 0 or > 65535) continue;
                 list.Add(new VpnRelayEndpoint(host, port, proto, cc));
-                if (list.Count >= 32) break;
+                if (list.Count >= limit) break;
+            }
+        }
+        catch { }
+        return list;
+    }
+
+    private static async Task<List<VpnRelayEndpoint>> FetchProxyScrapeV4Async(string url, string fallbackCc, CancellationToken ct)
+    {
+        var list = new List<VpnRelayEndpoint>();
+        try
+        {
+            using var tCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            tCts.CancelAfter(4500);
+            string body = await DirectClient.GetStringAsync(url, tCts.Token).ConfigureAwait(false);
+            foreach (var line in body.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                string s = line.Trim();
+                if (TryParseCustomProxy(s, "", out var ep, out _) && ep != null)
+                {
+                    list.Add(ep with { CountryCode = fallbackCc });
+                    if (list.Count >= 40) break;
+                }
             }
         }
         catch { }
@@ -1068,7 +1134,7 @@ public static class VeltoVpnService
         try
         {
             using var tCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            tCts.CancelAfter(4000);
+            tCts.CancelAfter(5000);
             string json = await DirectClient.GetStringAsync(url, tCts.Token).ConfigureAwait(false);
             using var doc = JsonDocument.Parse(json);
             if (!doc.RootElement.TryGetProperty("data", out var dataEl) || dataEl.ValueKind != JsonValueKind.Array)
@@ -1080,17 +1146,25 @@ public static class VeltoVpnService
                 string cc = item.TryGetProperty("country", out var cEl) ? (cEl.GetString() ?? fallbackCc) : fallbackCc;
                 if (string.IsNullOrWhiteSpace(ip) || !int.TryParse(portStr, out int port) || port is <= 0 or > 65535) continue;
                 ProxyProtocol proto = ProxyProtocol.Http;
+                bool supported = false;
                 if (item.TryGetProperty("protocols", out var prEl) && prEl.ValueKind == JsonValueKind.Array)
                 {
                     foreach (var p in prEl.EnumerateArray())
                     {
-                        if (string.Equals(p.GetString(), "socks5", StringComparison.OrdinalIgnoreCase))
+                        string ps = p.GetString() ?? "";
+                        if (ps.Equals("socks5", StringComparison.OrdinalIgnoreCase))
                         {
                             proto = ProxyProtocol.Socks5;
+                            supported = true;
                             break;
+                        }
+                        if (ps.Equals("http", StringComparison.OrdinalIgnoreCase) || ps.Equals("https", StringComparison.OrdinalIgnoreCase))
+                        {
+                            supported = true;
                         }
                     }
                 }
+                if (!supported) continue;
                 list.Add(new VpnRelayEndpoint(ip.Trim(), port, proto, cc.ToUpperInvariant()));
             }
         }
@@ -1098,37 +1172,32 @@ public static class VeltoVpnService
         return list;
     }
 
-    private static async Task<List<VpnRelayEndpoint>> FetchProxiflyJsonAsync(string cc, CancellationToken ct)
+    private static async Task<List<VpnRelayEndpoint>> FetchProxiflyCountryJsonAsync(string cc, CancellationToken ct)
     {
         var list = new List<VpnRelayEndpoint>();
         try
         {
             using var tCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            tCts.CancelAfter(5500);
-            string json = await DirectClient.GetStringAsync("https://cdn.jsdelivr.net/gh/proxifly/free-proxy-list@main/proxies/all/data.json", tCts.Token).ConfigureAwait(false);
+            tCts.CancelAfter(4500);
+            string url = $"https://cdn.jsdelivr.net/gh/proxifly/free-proxy-list@main/proxies/countries/{cc.ToUpperInvariant()}/data.json";
+            string json = await DirectClient.GetStringAsync(url, tCts.Token).ConfigureAwait(false);
             using var doc = JsonDocument.Parse(json);
             if (doc.RootElement.ValueKind != JsonValueKind.Array) return list;
             foreach (var item in doc.RootElement.EnumerateArray())
             {
-                string? country = item.TryGetProperty("geolocation", out var geo) && geo.ValueKind == JsonValueKind.Object && geo.TryGetProperty("country", out var cEl)
-                    ? cEl.GetString()
-                    : null;
-                if (!string.Equals(country, cc, StringComparison.OrdinalIgnoreCase)) continue;
                 string protoStr = item.TryGetProperty("protocol", out var prEl) ? (prEl.GetString() ?? "") : "";
-                ProxyProtocol proto = protoStr.Equals("socks5", StringComparison.OrdinalIgnoreCase)
-                    ? ProxyProtocol.Socks5
-                    : (protoStr.Equals("http", StringComparison.OrdinalIgnoreCase) || protoStr.Equals("https", StringComparison.OrdinalIgnoreCase))
-                        ? ProxyProtocol.Http
-                        : ProxyProtocol.Http;
                 if (!protoStr.Equals("socks5", StringComparison.OrdinalIgnoreCase) &&
                     !protoStr.Equals("http", StringComparison.OrdinalIgnoreCase) &&
                     !protoStr.Equals("https", StringComparison.OrdinalIgnoreCase))
                     continue;
+                ProxyProtocol proto = protoStr.Equals("socks5", StringComparison.OrdinalIgnoreCase)
+                    ? ProxyProtocol.Socks5
+                    : ProxyProtocol.Http;
                 string ip = item.TryGetProperty("ip", out var ipEl) ? (ipEl.GetString() ?? "") : "";
                 int port = item.TryGetProperty("port", out var portEl) && portEl.ValueKind == JsonValueKind.Number ? portEl.GetInt32() : 0;
                 if (string.IsNullOrWhiteSpace(ip) || port is <= 0 or > 65535) continue;
-                list.Add(new VpnRelayEndpoint(ip.Trim(), port, proto, cc));
-                if (list.Count >= 28) break;
+                list.Add(new VpnRelayEndpoint(ip.Trim(), port, proto, cc.ToUpperInvariant()));
+                if (list.Count >= 40) break;
             }
         }
         catch { }

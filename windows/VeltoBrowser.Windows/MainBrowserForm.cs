@@ -3798,6 +3798,15 @@ public sealed class MainBrowserForm : Form
         }
 
         var relays = await VeltoVpnService.DiscoverVerifiedRelaysAsync(srv.Code, directIp);
+        if (relays.Count == 0)
+        {
+            _vpnState = _vpnState with
+            {
+                StatusNote = $"No {srv.CountryName} relay answered — auto-scanning fastest global HTTP & SOCKS5 relays..."
+            };
+            BroadcastVpnState();
+            relays = await VeltoVpnService.DiscoverFastestRelaysAsync(srv.Code, directIp);
+        }
         await ActivateVerifiedRelaysAsync(relays, srv, "", "");
     }
 
@@ -4828,6 +4837,19 @@ public sealed class MainBrowserForm : Form
 
     private Form? _chromeMenuPopup;
 
+    private sealed class VeltoChromeMenuPopupForm : Form
+    {
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                var cp = base.CreateParams;
+                cp.ClassStyle |= 0x20000; // CS_DROPSHADOW
+                return cp;
+            }
+        }
+    }
+
     private void ShowMainMenu()
     {
         if (_chromeMenuPopup != null && !_chromeMenuPopup.IsDisposed)
@@ -4837,16 +4859,32 @@ public sealed class MainBrowserForm : Form
             return;
         }
 
-        const int menuWidth = 304;
+        float dpi = DeviceDpi > 0 ? DeviceDpi / 96f : 1f;
+        int S(int v) => Math.Max(1, (int)Math.Round(v * dpi));
+
+        int menuWidth = S(312);
+        int padX = S(6);
+        int padY = S(6);
+        int rowHeight = S(36);
+        int rowGap = S(1);
+        int sepHeight = S(11);
+        int sbWidth = SystemInformation.VerticalScrollBarWidth;
+        int contentWidth = menuWidth - (padX * 2) - sbWidth - S(4);
+
         var screenArea = Screen.FromControl(_menuBtn).WorkingArea;
-        var btnScreen = _menuBtn.PointToScreen(new Point(_menuBtn.Width, _menuBtn.Height + 4));
-        int maxMenuHeight = Math.Max(280, Math.Min(640, screenArea.Bottom - btnScreen.Y - 12));
-        if (maxMenuHeight < 340)
+        var btnScreen = _menuBtn.PointToScreen(new Point(_menuBtn.Width, _menuBtn.Height + S(4)));
+        int maxMenuHeight = Math.Max(S(300), Math.Min(S(660), screenArea.Bottom - btnScreen.Y - S(12)));
+        if (maxMenuHeight < S(360))
         {
-            maxMenuHeight = Math.Max(320, Math.Min(620, screenArea.Height - 40));
+            maxMenuHeight = Math.Max(S(320), Math.Min(S(640), screenArea.Height - S(40)));
         }
 
-        var popup = new Form
+        var menuFont = new Font("Segoe UI", 9.5f, FontStyle.Regular);
+        var shortcutFont = new Font("Segoe UI", 8.5f, FontStyle.Regular);
+        var zoomValFont = new Font("Segoe UI", 8.75f, FontStyle.Bold);
+        var btnFont = new Font("Segoe UI Symbol", 9.5f, FontStyle.Regular);
+
+        var popup = new VeltoChromeMenuPopupForm
         {
             FormBorderStyle = FormBorderStyle.None,
             StartPosition = FormStartPosition.Manual,
@@ -4875,6 +4913,10 @@ public sealed class MainBrowserForm : Form
         popup.FormClosed += (_, _) =>
         {
             if (ReferenceEquals(_chromeMenuPopup, popup)) _chromeMenuPopup = null;
+            menuFont.Dispose();
+            shortcutFont.Dispose();
+            zoomValFont.Dispose();
+            btnFont.Dispose();
             popup.Dispose();
         };
 
@@ -4883,20 +4925,19 @@ public sealed class MainBrowserForm : Form
             Dock = DockStyle.Fill,
             AutoScroll = true,
             BackColor = _palette.ToolbarBg,
-            Padding = new Padding(6, 6, 6, 8)
+            Padding = new Padding(0)
         };
-        var flow = new FlowLayoutPanel
+        var content = new Panel
         {
-            FlowDirection = FlowDirection.TopDown,
-            WrapContents = false,
-            AutoSize = true,
-            AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            Width = menuWidth - 28,
-            BackColor = _palette.ToolbarBg,
-            Margin = new Padding(0)
+            Location = new Point(padX, padY),
+            Width = contentWidth,
+            Height = 10,
+            BackColor = _palette.ToolbarBg
         };
-        scrollHost.Controls.Add(flow);
+        scrollHost.Controls.Add(content);
         popup.Controls.Add(scrollHost);
+
+        int nextY = 0;
 
         void CloseThen(Action action)
         {
@@ -4904,55 +4945,83 @@ public sealed class MainBrowserForm : Form
             if (!IsDisposed) BeginInvoke(action);
         }
 
+        void ForwardWheel(object? s, MouseEventArgs e)
+        {
+            int cur = -scrollHost.AutoScrollPosition.Y;
+            int step = Math.Max(S(36), Math.Abs(e.Delta) / 2);
+            int next = e.Delta > 0 ? Math.Max(0, cur - step) : cur + step;
+            scrollHost.AutoScrollPosition = new Point(0, next);
+        }
+
         void AddSep()
         {
-            flow.Controls.Add(new Panel
+            var sep = new Panel
             {
-                Width = flow.Width - 4,
-                Height = 1,
-                Margin = new Padding(6, 5, 6, 5),
+                Location = new Point(S(8), nextY + sepHeight / 2),
+                Size = new Size(contentWidth - S(16), 1),
                 BackColor = _palette.Border
-            });
+            };
+            sep.MouseWheel += ForwardWheel;
+            content.Controls.Add(sep);
+            nextY += sepHeight;
         }
 
         void AddMenuRow(string label, VeltoIconKind iconKind, string shortcut, Action onClick, Color? iconTint = null)
         {
             var row = new Panel
             {
-                Width = flow.Width - 2,
-                Height = 34,
-                Margin = new Padding(0, 1, 0, 1),
+                Location = new Point(0, nextY),
+                Size = new Size(contentWidth, rowHeight),
                 Cursor = Cursors.Hand,
-                BackColor = Color.Transparent
+                BackColor = _palette.ToolbarBg
             };
             bool hovered = false;
+            int iconSize = S(16);
+            int iconX = S(10);
+            int iconY = (rowHeight - iconSize) / 2;
+            int textX = S(36);
+            int rightPad = S(10);
+            int shortcutReserve = string.IsNullOrEmpty(shortcut) ? 0 : S(86);
+
             row.Paint += (_, e) =>
             {
                 e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                e.Graphics.Clear(_palette.ToolbarBg);
                 if (hovered)
                 {
                     using var hb = new SolidBrush(_palette.HoverOverlay);
-                    using var gp = VeltoGeometry.RoundedRect(new RectangleF(0, 0, row.Width - 1, row.Height - 1), 8f);
+                    using var gp = VeltoGeometry.RoundedRect(new RectangleF(0, 1, row.Width - 1, row.Height - 2), S(8));
                     e.Graphics.FillPath(hb, gp);
                 }
-                VeltoVectorIcons.Draw(e.Graphics, iconKind, new RectangleF(10, 9, 16, 16), iconTint ?? _palette.TextPrimary, 1.6f);
-                using var textBrush = new SolidBrush(_palette.TextPrimary);
-                using var mainFont = new Font("Segoe UI", 9.1f, FontStyle.Regular);
-                var sf = new StringFormat { LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
-                float shortcutReserve = string.IsNullOrEmpty(shortcut) ? 10f : 92f;
-                e.Graphics.DrawString(label, mainFont, textBrush, new RectangleF(36, 0, row.Width - 36 - shortcutReserve, row.Height), sf);
+                VeltoVectorIcons.Draw(e.Graphics, iconKind, new RectangleF(iconX, iconY, iconSize, iconSize), iconTint ?? _palette.TextPrimary, 1.55f);
+
+                var labelRect = new Rectangle(textX, 0, Math.Max(10, row.Width - textX - rightPad - shortcutReserve), row.Height);
+                TextRenderer.DrawText(
+                    e.Graphics,
+                    label,
+                    menuFont,
+                    labelRect,
+                    _palette.TextPrimary,
+                    TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
+
                 if (!string.IsNullOrEmpty(shortcut))
                 {
-                    using var scBrush = new SolidBrush(_palette.TextMuted);
-                    using var scFont = new Font("Segoe UI", 8.2f, FontStyle.Regular);
-                    var rightSf = new StringFormat { Alignment = StringAlignment.Far, LineAlignment = StringAlignment.Center };
-                    e.Graphics.DrawString(shortcut, scFont, scBrush, new RectangleF(row.Width - 96, 0, 86, row.Height), rightSf);
+                    var scRect = new Rectangle(Math.Max(textX, row.Width - shortcutReserve - rightPad), 0, shortcutReserve, row.Height);
+                    TextRenderer.DrawText(
+                        e.Graphics,
+                        shortcut,
+                        shortcutFont,
+                        scRect,
+                        _palette.TextMuted,
+                        TextFormatFlags.VerticalCenter | TextFormatFlags.Right | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
                 }
             };
             row.MouseEnter += (_, _) => { hovered = true; row.Invalidate(); };
             row.MouseLeave += (_, _) => { hovered = false; row.Invalidate(); };
             row.Click += (_, _) => CloseThen(onClick);
-            flow.Controls.Add(row);
+            row.MouseWheel += ForwardWheel;
+            content.Controls.Add(row);
+            nextY += rowHeight + rowGap;
         }
 
         // Top Account & Shield
@@ -4978,21 +5047,92 @@ public sealed class MainBrowserForm : Form
         AddSep();
 
         // Inline Chrome-style Zoom Row
-        var zoomRow = new Panel { Width = flow.Width - 2, Height = 36, Margin = new Padding(0, 1, 0, 1), BackColor = Color.Transparent };
-        var zoomLbl = new Label { Text = "Zoom", AutoSize = false, Width = 80, Height = 36, Location = new Point(36, 0), TextAlign = ContentAlignment.MiddleLeft, Font = new Font("Segoe UI", 9.1f), ForeColor = _palette.TextPrimary };
-        var zoomOutBtn = new Button { Text = "−", Width = 32, Height = 26, Location = new Point(zoomRow.Width - 150, 5), FlatStyle = FlatStyle.Flat, ForeColor = _palette.TextPrimary, BackColor = _palette.CardBg, Cursor = Cursors.Hand };
+        int zH = S(38);
+        var zoomRow = new Panel
+        {
+            Location = new Point(0, nextY),
+            Size = new Size(contentWidth, zH),
+            BackColor = _palette.ToolbarBg
+        };
+        int fullW = S(30);
+        int zBtnW = S(30);
+        int zValW = S(46);
+        int zGap = S(4);
+        int zRight = contentWidth - S(6);
+        int fullX = zRight - fullW;
+        int plusX = fullX - zGap - zBtnW;
+        int valX = plusX - zValW;
+        int minusX = valX - zBtnW;
+        int zBtnH = S(26);
+        int zBtnY = (zH - zBtnH) / 2;
+
+        var zoomLbl = new Label
+        {
+            Text = "Zoom",
+            AutoSize = false,
+            Location = new Point(S(36), 0),
+            Size = new Size(Math.Max(S(40), minusX - S(40)), zH),
+            TextAlign = ContentAlignment.MiddleLeft,
+            Font = menuFont,
+            ForeColor = _palette.TextPrimary,
+            BackColor = _palette.ToolbarBg
+        };
+        var zoomOutBtn = new Button
+        {
+            Text = "−",
+            Location = new Point(minusX, zBtnY),
+            Size = new Size(zBtnW, zBtnH),
+            FlatStyle = FlatStyle.Flat,
+            Font = btnFont,
+            ForeColor = _palette.TextPrimary,
+            BackColor = _palette.CardBg,
+            Cursor = Cursors.Hand
+        };
         zoomOutBtn.FlatAppearance.BorderColor = _palette.Border;
-        var zoomValLbl = new Label { Text = $"{_settings.ZoomPercent}%", AutoSize = false, Width = 46, Height = 26, Location = new Point(zoomRow.Width - 116, 5), TextAlign = ContentAlignment.MiddleCenter, Font = new Font("Segoe UI", 8.6f, FontStyle.Bold), ForeColor = _palette.TextPrimary };
-        var zoomInBtn = new Button { Text = "+", Width = 32, Height = 26, Location = new Point(zoomRow.Width - 68, 5), FlatStyle = FlatStyle.Flat, ForeColor = _palette.TextPrimary, BackColor = _palette.CardBg, Cursor = Cursors.Hand };
+        var zoomValLbl = new Label
+        {
+            Text = $"{_settings.ZoomPercent}%",
+            AutoSize = false,
+            Location = new Point(valX, zBtnY),
+            Size = new Size(zValW, zBtnH),
+            TextAlign = ContentAlignment.MiddleCenter,
+            Font = zoomValFont,
+            ForeColor = _palette.TextPrimary,
+            BackColor = _palette.ToolbarBg
+        };
+        var zoomInBtn = new Button
+        {
+            Text = "+",
+            Location = new Point(plusX, zBtnY),
+            Size = new Size(zBtnW, zBtnH),
+            FlatStyle = FlatStyle.Flat,
+            Font = btnFont,
+            ForeColor = _palette.TextPrimary,
+            BackColor = _palette.CardBg,
+            Cursor = Cursors.Hand
+        };
         zoomInBtn.FlatAppearance.BorderColor = _palette.Border;
-        var fullBtn = new Button { Text = _isFullscreen ? "⤡" : "⛶", Width = 30, Height = 26, Location = new Point(zoomRow.Width - 32, 5), FlatStyle = FlatStyle.Flat, ForeColor = _palette.TextPrimary, BackColor = _palette.CardBg, Cursor = Cursors.Hand };
+        var fullBtn = new Button
+        {
+            Text = _isFullscreen ? "⤡" : "⛶",
+            Location = new Point(fullX, zBtnY),
+            Size = new Size(fullW, zBtnH),
+            FlatStyle = FlatStyle.Flat,
+            Font = btnFont,
+            ForeColor = _palette.TextPrimary,
+            BackColor = _palette.CardBg,
+            Cursor = Cursors.Hand
+        };
         fullBtn.FlatAppearance.BorderColor = _palette.Border;
         zoomOutBtn.Click += (_, _) => { AdjustZoom(-10); zoomValLbl.Text = $"{_settings.ZoomPercent}%"; };
         zoomInBtn.Click += (_, _) => { AdjustZoom(10); zoomValLbl.Text = $"{_settings.ZoomPercent}%"; };
         fullBtn.Click += (_, _) => CloseThen(ToggleFullscreen);
-        zoomRow.Paint += (_, e) => VeltoVectorIcons.Draw(e.Graphics, VeltoIconKind.Search, new RectangleF(10, 10, 16, 16), _palette.TextMuted, 1.6f);
+        zoomRow.Paint += (_, e) => VeltoVectorIcons.Draw(e.Graphics, VeltoIconKind.Search, new RectangleF(S(10), (zH - S(16)) / 2f, S(16), S(16)), _palette.TextMuted, 1.55f);
         zoomRow.Controls.AddRange(new Control[] { zoomLbl, zoomOutBtn, zoomValLbl, zoomInBtn, fullBtn });
-        flow.Controls.Add(zoomRow);
+        zoomRow.MouseWheel += ForwardWheel;
+        foreach (Control zc in zoomRow.Controls) zc.MouseWheel += ForwardWheel;
+        content.Controls.Add(zoomRow);
+        nextY += zH + rowGap;
         AddSep();
 
         // Core Pages
@@ -5037,17 +5177,13 @@ public sealed class MainBrowserForm : Form
         AddMenuRow("Themes & wallpaper", VeltoIconKind.Palette, "", async () => await OpenThemeStudioAsync());
         AddMenuRow("Settings", VeltoIconKind.Settings, "", async () => await OpenOrFocusInternalTabAsync("velto://settings"));
 
-        // Ensure smooth MouseWheel scrolling anywhere over the popup
-        void ForwardWheel(object? s, MouseEventArgs e)
-        {
-            int nextY = Math.Max(0, scrollHost.VerticalScroll.Value - (e.Delta / 2));
-            scrollHost.AutoScrollPosition = new Point(0, nextY);
-        }
+        content.Height = nextY + padY;
+        scrollHost.AutoScrollMinSize = new Size(0, nextY + padY * 2);
         scrollHost.MouseWheel += ForwardWheel;
-        flow.MouseWheel += ForwardWheel;
-        foreach (Control c in flow.Controls) c.MouseWheel += ForwardWheel;
+        content.MouseWheel += ForwardWheel;
+        popup.MouseWheel += ForwardWheel;
 
-        int desiredHeight = Math.Min(maxMenuHeight, flow.PreferredSize.Height + 16);
+        int desiredHeight = Math.Min(maxMenuHeight, nextY + padY * 2 + 4);
         popup.Height = desiredHeight;
         int x = Math.Max(screenArea.Left + 6, Math.Min(btnScreen.X - menuWidth, screenArea.Right - menuWidth - 6));
         int y = Math.Max(screenArea.Top + 6, Math.Min(btnScreen.Y, screenArea.Bottom - desiredHeight - 6));

@@ -552,12 +552,16 @@ data class NetworkSpeedTestState(
 enum class ShieldBlockCategory(val wireValue: String, val label: String) {
     AD("Ad", "Display Ad"),
     YOUTUBE_AD("YouTubeAd", "YouTube Ad"),
-    TRACKER("Tracker", "Tracker");
+    TRACKER("Tracker", "Tracker"),
+    MALWARE("Malware", "Malware / Phishing"),
+    HTTPS_UPGRADE("HttpsUpgrade", "HTTPS Upgrade");
 
     companion object {
         fun fromWire(value: String?): ShieldBlockCategory = when (value?.trim()?.lowercase()) {
             "youtubead", "youtube_ad", "youtube ad" -> YOUTUBE_AD
             "tracker" -> TRACKER
+            "malware", "phishing" -> MALWARE
+            "httpsupgrade", "https_upgrade", "https upgrade" -> HTTPS_UPGRADE
             else -> AD
         }
     }
@@ -572,15 +576,30 @@ data class ShieldDomainStat(
 )
 
 @Immutable
+data class ShieldEvent(
+    val id: String,
+    val host: String,
+    val category: ShieldBlockCategory,
+    val bytesSaved: Long,
+    val timestampMs: Long
+)
+
+@Immutable
 data class ShieldStatistics(
     val adsBlocked: Int = 0,
     val youtubeAdsBlocked: Int = 0,
     val trackersBlocked: Int = 0,
+    val malwareBlocked: Int = 0,
+    val httpsUpgrades: Int = 0,
     val savedBytes: Long = 0L,
-    val topDomains: List<ShieldDomainStat> = emptyList()
+    val topDomains: List<ShieldDomainStat> = emptyList(),
+    val recentEvents: List<ShieldEvent> = emptyList()
 ) {
     val totalBlocked: Int
-        get() = adsBlocked + youtubeAdsBlocked + trackersBlocked
+        get() = adsBlocked + youtubeAdsBlocked + trackersBlocked + malwareBlocked
+
+    val totalProtectedActions: Int
+        get() = totalBlocked + httpsUpgrades
 
     fun formattedSavedData(): String = formatShieldBytes(savedBytes)
 

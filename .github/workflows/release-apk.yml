@@ -94,22 +94,27 @@ jobs:
           ACTIVE_SHA1: ${{ steps.sign_info.outputs.sha1 }}
         run: |
           if [ -n "$GOOGLE_SERVICES_JSON" ]; then
-            python3 -c 'import textwrap; exec(textwrap.dedent("""
-              import base64, json, os
-              raw = os.environ.get("GOOGLE_SERVICES_JSON", "").strip()
-              if raw:
-                  bom = chr(0xFEFF)
-                  decoded = raw
-                  if not raw.lstrip(bom).startswith("{"):
-                      try:
-                          decoded = base64.b64decode("".join(raw.split())).decode("utf-8-sig")
-                      except Exception:
-                          decoded = raw
-                  decoded = decoded.lstrip(bom)
+            python3 - <<'PY'
+          import base64, json, os, sys
+
+          raw = os.environ.get("GOOGLE_SERVICES_JSON", "").strip()
+          if raw:
+              bom = chr(0xFEFF)
+              decoded = raw
+              if not raw.lstrip(bom).startswith("{"):
+                  try:
+                      decoded = base64.b64decode("".join(raw.split())).decode("utf-8-sig")
+                  except Exception:
+                      decoded = raw
+              decoded = decoded.lstrip(bom)
+              try:
                   json.loads(decoded)
-                  with open("app/google-services.json", "w", encoding="utf-8") as f:
-                      f.write(decoded)
-            """))'
+              except Exception as exc:
+                  print(f"::warning::GOOGLE_SERVICES_JSON secret is not valid JSON ({exc}); keeping repository app/google-services.json if present.")
+                  sys.exit(0)
+              with open("app/google-services.json", "w", encoding="utf-8") as f:
+                  f.write(decoded)
+          PY
           fi
 
           if [ -s app/google-services.json ] && python3 -c "import json,sys; d=json.load(open('app/google-services.json', encoding='utf-8-sig')); clients=d.get('client',[]); has_web=any(c.get('client_type')==3 for cl in clients for c in cl.get('oauth_client',[])) or any(c.get('client_type')==3 for cl in clients for c in cl.get('services',{}).get('appinvite_service',{}).get('other_platform_oauth_client',[])); sys.exit(0 if has_web else 1)" 2>/dev/null; then
@@ -176,16 +181,23 @@ jobs:
       - name: Restore & Publish Velto-Browser Windows (.exe)
         shell: pwsh
         run: |
-          dotnet restore windows/VeltoBrowser.Windows/VeltoBrowser.Windows.csproj
+          $ErrorActionPreference = 'Stop'
+          dotnet restore windows/VeltoBrowser.Windows/VeltoBrowser.Windows.csproj -r win-x64
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           dotnet publish windows/VeltoBrowser.Windows/VeltoBrowser.Windows.csproj `
             -c Release `
             -r win-x64 `
             --self-contained true `
+            --no-restore `
             -p:Version=1.1.${{ github.run_number }} `
             -p:PublishSingleFile=true `
             -p:IncludeNativeLibrariesForSelfExtract=true `
             -p:EnableCompressionInSingleFile=true `
             -o publish-win
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path -LiteralPath "publish-win/Velto-Browser-Windows.exe")) {
+            throw "Expected output publish-win/Velto-Browser-Windows.exe was not generated."
+          }
           New-Item -ItemType Directory -Force -Path release-windows | Out-Null
           Copy-Item publish-win/Velto-Browser-Windows.exe release-windows/Velto-Browser-Windows.exe -Force
 

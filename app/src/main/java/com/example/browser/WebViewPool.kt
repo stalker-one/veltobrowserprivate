@@ -22,6 +22,7 @@ import android.print.PrintAttributes
 import android.print.PrintManager
 import android.net.http.SslError
 import android.webkit.JavascriptInterface
+import android.webkit.SafeBrowsingResponse
 import android.webkit.SslErrorHandler
 import android.webkit.WebResourceError
 import com.example.data.PasswordVaultStore
@@ -42,6 +43,8 @@ import org.json.JSONObject
 
 data class WebExtensionFlags(
     val adBlockEnabled: Boolean = true,
+    val trackerShieldEnabled: Boolean = true,
+    val httpsOnlyEnabled: Boolean = true,
     val youtubeAdBlockEnabled: Boolean = true,
     val sponsorBlockEnabled: Boolean = true,
     val darkReaderEnabled: Boolean = false,
@@ -171,6 +174,21 @@ object WebViewPool {
         "krxd.net",
         "bluekai.com",
         "bat.bing.com"
+    )
+
+    private val malwareHosts = hashSetOf(
+        "coinhive.com",
+        "coin-hive.com",
+        "cryptoloot.pro",
+        "jsecoin.com",
+        "minero.cc",
+        "authedmine.com",
+        "webminepool.com",
+        "crypto-loot.com",
+        "malware.testing.google.test",
+        "testsafebrowsing.appspot.com",
+        "ianfette.org",
+        "amtso.org"
     )
 
     private const val DESKTOP_USER_AGENT =
@@ -1017,6 +1035,29 @@ object WebViewPool {
             }
 
             webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(
+                    view: WebView?,
+                    request: WebResourceRequest?
+                ): Boolean {
+                    val uri = request?.url ?: return false
+                    if (request.isForMainFrame && uri.scheme.equals("http", ignoreCase = true)) {
+                        val flags = extensionFlagsProvider()
+                        val host = uri.host?.lowercase()?.removePrefix("www.").orEmpty()
+                        val isLocalHost = host == "localhost" ||
+                            host == "127.0.0.1" ||
+                            host == "10.0.2.2" ||
+                            host.startsWith("192.168.") ||
+                            host.startsWith("10.")
+                        if (flags.httpsOnlyEnabled && host.isNotBlank() && !isLocalHost) {
+                            val upgraded = uri.toString().replaceFirst(Regex("^http://", RegexOption.IGNORE_CASE), "https://")
+                            onTrackerBlocked(ShieldBlockCategory.HTTPS_UPGRADE, host, 0L)
+                            view?.loadUrl(upgraded)
+                            return true
+                        }
+                    }
+                    return false
+                }
+
                 override fun shouldInterceptRequest(
                     view: WebView?,
                     request: WebResourceRequest?
@@ -1026,7 +1067,14 @@ object WebViewPool {
                     val host = uri?.host?.lowercase()?.removePrefix("www.").orEmpty()
                     val fullUrl = uri?.toString()?.lowercase().orEmpty()
 
-                    val decision = evaluateRequest(host, fullUrl, flags.adBlockEnabled, flags.youtubeAdBlockEnabled)
+                    val decision = evaluateRequest(
+                        host = host,
+                        fullUrl = fullUrl,
+                        adBlockEnabled = flags.adBlockEnabled,
+                        trackerShieldEnabled = flags.trackerShieldEnabled,
+                        youtubeBlockerActive = flags.youtubeAdBlockEnabled,
+                        safeBrowsingEnabled = flags.safeBrowsingEnabled
+                    )
                     if (decision.blocked) {
                         onTrackerBlocked(decision.category, decision.matchedHost, decision.bytesSaved)
                         return WebResourceResponse(
@@ -1120,6 +1168,30 @@ object WebViewPool {
                         )
                     )
                     onMetadataUpdate("Security Warning", false, failUrl, 100)
+                }
+
+                override fun onSafeBrowsingHit(
+                    view: WebView?,
+                    request: WebResourceRequest?,
+                    threatType: Int,
+                    callback: SafeBrowsingResponse?
+                ) {
+                    val failUrl = request?.url?.toString().orEmpty()
+                    val host = request?.url?.host?.lowercase()?.removePrefix("www.").orEmpty().ifBlank { "threat-host" }
+                    onTrackerBlocked(ShieldBlockCategory.MALWARE, host, 0L)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                        callback?.backToSafety(true)
+                    }
+                    onPageError(
+                        VeltoPageError(
+                            url = failUrl,
+                            codeLabel = "VELTO-MALWARE-01",
+                            title = "Dangerous Site Blocked",
+                            message = "Velto Shield malware protection blocked this page because it was flagged for phishing, malware, or unwanted software.",
+                            isSslError = true
+                        )
+                    )
+                    onMetadataUpdate("Threat Blocked", false, failUrl, 100)
                 }
             }
 
@@ -1916,9 +1988,19 @@ object WebViewPool {
         host: String,
         fullUrl: String,
         adBlockEnabled: Boolean,
-        youtubeBlockerActive: Boolean
+        trackerShieldEnabled: Boolean,
+        youtubeBlockerActive: Boolean,
+        safeBrowsingEnabled: Boolean
     ): RequestBlockDecision {
-        if (!adBlockEnabled && !youtubeBlockerActive) return RequestBlockDecision(false)
+        if (!adBlockEnabled && !trackerShieldEnabled && !youtubeBlockerActive && !safeBrowsingEnabled) {
+            return RequestBlockDecision(false)
+        }
+
+        if (safeBrowsingEnabled && host.isNotEmpty()) {
+            findMatchingHost(host, malwareHosts)?.let { matched ->
+                return RequestBlockDecision(true, ShieldBlockCategory.MALWARE, matched, 120_000L)
+            }
+        }
 
         if (host.isNotEmpty() && (adBlockEnabled || youtubeBlockerActive)) {
             findMatchingHost(host, youtubeAdHosts)?.let { matched ->
@@ -1949,6 +2031,9 @@ object WebViewPool {
             findMatchingHost(host, adHosts)?.let { matched ->
                 return RequestBlockDecision(true, ShieldBlockCategory.AD, matched, 85_000L)
             }
+        }
+
+        if (trackerShieldEnabled && host.isNotEmpty()) {
             findMatchingHost(host, trackerHosts)?.let { matched ->
                 return RequestBlockDecision(true, ShieldBlockCategory.TRACKER, matched, 28_000L)
             }

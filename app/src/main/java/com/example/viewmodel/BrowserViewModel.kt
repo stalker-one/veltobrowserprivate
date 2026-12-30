@@ -903,10 +903,11 @@ class BrowserViewModel(
     fun recordBlockedRequest(category: ShieldBlockCategory, host: String, bytesSaved: Long) {
         val safeBytes = bytesSaved.coerceAtLeast(0L)
         val cleanHost = host.trim().lowercase(Locale.US)
+        val nowMs = System.currentTimeMillis()
         var latestStats = ShieldStatistics()
         _uiState.update { state ->
             val prev = state.shieldStats
-            val updatedDomains = if (cleanHost.isNotEmpty()) {
+            val updatedDomains = if (cleanHost.isNotEmpty() && category != ShieldBlockCategory.HTTPS_UPGRADE) {
                 val mutable = prev.topDomains.toMutableList()
                 val existingIdx = mutable.indexOfFirst { it.domain.equals(cleanHost, ignoreCase = true) }
                 if (existingIdx >= 0) {
@@ -931,12 +932,28 @@ class BrowserViewModel(
                 prev.topDomains
             }
 
+            val updatedEvents = if (cleanHost.isNotEmpty()) {
+                val newEvent = com.example.model.ShieldEvent(
+                    id = "sh_${nowMs}_${prev.totalProtectedActions}",
+                    host = cleanHost,
+                    category = category,
+                    bytesSaved = safeBytes,
+                    timestampMs = nowMs
+                )
+                (listOf(newEvent) + prev.recentEvents).take(25)
+            } else {
+                prev.recentEvents
+            }
+
             latestStats = prev.copy(
                 adsBlocked = prev.adsBlocked + if (category == ShieldBlockCategory.AD) 1 else 0,
                 youtubeAdsBlocked = prev.youtubeAdsBlocked + if (category == ShieldBlockCategory.YOUTUBE_AD) 1 else 0,
                 trackersBlocked = prev.trackersBlocked + if (category == ShieldBlockCategory.TRACKER) 1 else 0,
+                malwareBlocked = prev.malwareBlocked + if (category == ShieldBlockCategory.MALWARE) 1 else 0,
+                httpsUpgrades = prev.httpsUpgrades + if (category == ShieldBlockCategory.HTTPS_UPGRADE) 1 else 0,
                 savedBytes = prev.savedBytes + safeBytes,
-                topDomains = updatedDomains
+                topDomains = updatedDomains,
+                recentEvents = updatedEvents
             )
             state.copy(
                 shieldStats = latestStats,
@@ -997,8 +1014,11 @@ class BrowserViewModel(
             adsBlocked = maxOf(local.adsBlocked, remote.adsBlocked),
             youtubeAdsBlocked = maxOf(local.youtubeAdsBlocked, remote.youtubeAdsBlocked),
             trackersBlocked = maxOf(local.trackersBlocked, remote.trackersBlocked),
+            malwareBlocked = maxOf(local.malwareBlocked, remote.malwareBlocked),
+            httpsUpgrades = maxOf(local.httpsUpgrades, remote.httpsUpgrades),
             savedBytes = maxOf(local.savedBytes, remote.savedBytes),
-            topDomains = domainMap.values.sortedByDescending { it.count }.take(15)
+            topDomains = domainMap.values.sortedByDescending { it.count }.take(15),
+            recentEvents = local.recentEvents.ifEmpty { remote.recentEvents }
         )
     }
 
@@ -1006,24 +1026,59 @@ class BrowserViewModel(
         val raw = prefsForScope(uid).getString("cached_shield_stats_json", null) ?: return null
         return runCatching {
             val obj = JSONObject(raw)
+            val eventsJson = obj.optString("recentEventsJson", "[]")
+            val events = runCatching {
+                val arr = org.json.JSONArray(eventsJson)
+                (0 until arr.length()).mapNotNull { idx ->
+                    val o = arr.optJSONObject(idx) ?: return@mapNotNull null
+                    val host = o.optString("host").trim()
+                    if (host.isBlank()) return@mapNotNull null
+                    com.example.model.ShieldEvent(
+                        id = o.optString("id", "ev_$idx"),
+                        host = host,
+                        category = ShieldBlockCategory.fromWire(o.optString("category")),
+                        bytesSaved = o.optLong("bytesSaved", 0L).coerceAtLeast(0L),
+                        timestampMs = o.optLong("timestampMs", 0L)
+                    )
+                }.take(25)
+            }.getOrDefault(emptyList())
+
             ShieldStatistics(
                 adsBlocked = obj.optInt("adsBlocked", 0).coerceAtLeast(0),
                 youtubeAdsBlocked = obj.optInt("youtubeAdsBlocked", 0).coerceAtLeast(0),
                 trackersBlocked = obj.optInt("trackersBlocked", 0).coerceAtLeast(0),
+                malwareBlocked = obj.optInt("malwareBlocked", 0).coerceAtLeast(0),
+                httpsUpgrades = obj.optInt("httpsUpgrades", 0).coerceAtLeast(0),
                 savedBytes = obj.optLong("savedBytes", 0L).coerceAtLeast(0L),
-                topDomains = BrowserRepository.parseTopDomainsJson(obj.optString("topDomainsJson", "[]"))
+                topDomains = BrowserRepository.parseTopDomainsJson(obj.optString("topDomainsJson", "[]")),
+                recentEvents = events
             )
         }.getOrNull()
     }
 
     private fun saveCachedShieldStats(uid: String, stats: ShieldStatistics) {
         runCatching {
+            val eventsArr = org.json.JSONArray()
+            stats.recentEvents.take(25).forEach { ev ->
+                eventsArr.put(
+                    JSONObject().apply {
+                        put("id", ev.id)
+                        put("host", ev.host)
+                        put("category", ev.category.wireValue)
+                        put("bytesSaved", ev.bytesSaved)
+                        put("timestampMs", ev.timestampMs)
+                    }
+                )
+            }
             val obj = JSONObject().apply {
                 put("adsBlocked", stats.adsBlocked)
                 put("youtubeAdsBlocked", stats.youtubeAdsBlocked)
                 put("trackersBlocked", stats.trackersBlocked)
+                put("malwareBlocked", stats.malwareBlocked)
+                put("httpsUpgrades", stats.httpsUpgrades)
                 put("savedBytes", stats.savedBytes)
                 put("topDomainsJson", BrowserRepository.serializeTopDomainsJson(stats.topDomains))
+                put("recentEventsJson", eventsArr.toString())
             }
             prefsForScope(uid).edit().putString("cached_shield_stats_json", obj.toString()).apply()
         }

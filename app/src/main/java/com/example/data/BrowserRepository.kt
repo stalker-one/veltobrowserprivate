@@ -506,6 +506,7 @@ class BrowserRepository(
         val path = "users/$userId/shieldStats/summary"
         return try {
             val domainsJson = serializeTopDomainsJson(stats.topDomains)
+            val cloudTotalBlocked = (stats.adsBlocked + stats.youtubeAdsBlocked + stats.trackersBlocked).coerceAtLeast(0)
             val existing = docRef.get().await()
             if (existing.exists()) {
                 docRef.update(
@@ -513,7 +514,7 @@ class BrowserRepository(
                         "adsBlocked" to stats.adsBlocked.coerceAtLeast(0),
                         "youtubeAdsBlocked" to stats.youtubeAdsBlocked.coerceAtLeast(0),
                         "trackersBlocked" to stats.trackersBlocked.coerceAtLeast(0),
-                        "totalBlocked" to stats.totalBlocked.coerceAtLeast(0),
+                        "totalBlocked" to cloudTotalBlocked,
                         "savedBytes" to stats.savedBytes.coerceAtLeast(0L),
                         "topDomainsJson" to domainsJson,
                         "updatedAt" to FieldValue.serverTimestamp()
@@ -525,7 +526,7 @@ class BrowserRepository(
                         "adsBlocked" to stats.adsBlocked.coerceAtLeast(0),
                         "youtubeAdsBlocked" to stats.youtubeAdsBlocked.coerceAtLeast(0),
                         "trackersBlocked" to stats.trackersBlocked.coerceAtLeast(0),
-                        "totalBlocked" to stats.totalBlocked.coerceAtLeast(0),
+                        "totalBlocked" to cloudTotalBlocked,
                         "savedBytes" to stats.savedBytes.coerceAtLeast(0L),
                         "topDomainsJson" to domainsJson,
                         "createdAt" to FieldValue.serverTimestamp(),

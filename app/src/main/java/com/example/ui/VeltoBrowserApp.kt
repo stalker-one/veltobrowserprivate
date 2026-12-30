@@ -92,6 +92,7 @@ import com.example.firebase.ensureFirebaseAndAppCheckInitialized
 import com.example.model.AppearanceMode
 import com.example.model.PlatformMode
 import com.example.model.SettingsSection
+import com.example.model.ShieldBlockCategory
 import com.example.model.StartupBehavior
 import com.example.model.UpdateDownloadUiState
 import com.example.model.VeltoPage
@@ -834,9 +835,11 @@ private fun AuthenticatedVeltoBrowser(
                 adBlockerEnabled = uiState.settings.adBlockerEnabled,
                 trackerShieldEnabled = uiState.settings.trackerShieldEnabled,
                 httpsOnlyEnabled = uiState.settings.httpsOnlyEnabled,
+                safeBrowsingEnabled = uiState.settings.safeBrowsingEnabled,
                 onToggleAdBlocker = viewModel::toggleAdBlocker,
                 onToggleTrackerShield = viewModel::toggleTrackerShield,
                 onToggleHttpsOnly = viewModel::toggleHttpsOnly,
+                onToggleSafeBrowsing = viewModel::toggleSafeBrowsing,
                 onResetStats = viewModel::resetShieldStats,
                 onOpenPrivacySettings = {
                     viewModel.dismissShieldDashboard()
@@ -986,6 +989,7 @@ private fun VeltoPageViewport(
         val extensionFlags = remember(
             uiState.settings.adBlockerEnabled,
             uiState.settings.trackerShieldEnabled,
+            uiState.settings.httpsOnlyEnabled,
             uiState.settings.doNotTrackEnabled,
             uiState.settings.blockThirdPartyCookies,
             uiState.settings.safeBrowsingEnabled,
@@ -1004,7 +1008,9 @@ private fun VeltoPageViewport(
             uiState.customExtensions
         ) {
             WebExtensionFlags(
-                adBlockEnabled = uiState.settings.adBlockerEnabled && uiState.settings.trackerShieldEnabled,
+                adBlockEnabled = uiState.settings.adBlockerEnabled,
+                trackerShieldEnabled = uiState.settings.trackerShieldEnabled,
+                httpsOnlyEnabled = uiState.settings.httpsOnlyEnabled,
                 youtubeAdBlockEnabled = uiState.youtubeAdBlockEnabled,
                 sponsorBlockEnabled = uiState.sponsorBlockEnabled,
                 darkReaderEnabled = uiState.darkReaderEnabled,
@@ -1064,7 +1070,9 @@ private fun VeltoPageViewport(
             },
             onTrackerBlocked = remember(engineState, viewModel, activeTab.id) {
                 { category, host, bytesSaved ->
-                    engineState.incrementTabTrackerBlocked(activeTab.id)
+                    if (category != ShieldBlockCategory.HTTPS_UPGRADE) {
+                        engineState.incrementTabTrackerBlocked(activeTab.id)
+                    }
                     viewModel.recordBlockedRequest(category, host, bytesSaved)
                 }
             },

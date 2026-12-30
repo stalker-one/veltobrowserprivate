@@ -56,7 +56,9 @@ object VeltoDownloadManager {
         val resolvedUserId = userId?.takeIf { it.isNotBlank() } ?: resolveLastUserId(ctx)
         synchronized(lock) {
             if (!initializedFromDisk) {
-                _downloadSettings.value = loadSettings(ctx)
+                val loadedSettings = loadSettings(ctx)
+                _downloadSettings.value = loadedSettings
+                engine?.setGlobalSpeedLimit(loadedSettings.speedLimitKbps * 1024L)
             }
             if (!initializedFromDisk || resolvedUserId != activeUserId) {
                 val diskItems = loadPersistedDownloads(ctx, resolvedUserId, markOrphanedAsPaused = !initializedFromDisk)
@@ -95,6 +97,7 @@ object VeltoDownloadManager {
         )
         _downloadSettings.value = normalized
         saveSettings(ctx, normalized)
+        ensureEngine(ctx).setGlobalSpeedLimit(normalized.speedLimitKbps * 1024L)
         processQueue(ctx)
     }
 
@@ -530,7 +533,10 @@ object VeltoDownloadManager {
         return engine ?: synchronized(lock) {
             engine ?: FastDownloadEngine(ctx) { snapshot ->
                 onEngineProgress(snapshot)
-            }.also { engine = it }
+            }.also { created ->
+                created.setGlobalSpeedLimit(_downloadSettings.value.speedLimitKbps * 1024L)
+                engine = created
+            }
         }
     }
 
@@ -567,6 +573,9 @@ object VeltoDownloadManager {
                             } else item.totalMb,
                             status = snapshot.status,
                             speedLabel = speedText,
+                            speedBytesPerSec = if (snapshot.status == DownloadStatus.DOWNLOADING) {
+                                snapshot.speedBytesPerSec.coerceAtLeast(0L)
+                            } else 0L,
                             localFilePath = snapshot.localFilePath ?: item.localFilePath
                         )
                         if (snapshot.status == DownloadStatus.COMPLETED && previousStatus != DownloadStatus.COMPLETED) {

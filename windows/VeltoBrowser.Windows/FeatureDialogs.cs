@@ -1790,7 +1790,7 @@ public sealed class VeltoExtensionsPopover : Form
         BackColor = palette.ToolbarBg;
         ForeColor = palette.TextPrimary;
         Font = new Font("Segoe UI", 9f);
-        Size = new Size(ScaleDpi(382), ScaleDpi(496));
+        Size = new Size(ScaleDpi(454), ScaleDpi(520));
         Padding = new Padding(1);
 
         Paint += (_, e) =>
@@ -1870,10 +1870,11 @@ public sealed class VeltoExtensionsPopover : Form
         _devModeCheck = new CheckBox
         {
             Text = "Developer mode (Load unpacked & Pack)",
+            UseMnemonic = false,
             Checked = _getDevMode(),
             AutoSize = true,
             ForeColor = palette.TextMuted,
-            Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
+            Font = new Font("Segoe UI", 8.6f, FontStyle.Bold),
             Cursor = Cursors.Hand,
             Location = new Point(ScaleDpi(2), ScaleDpi(4))
         };
@@ -1918,9 +1919,9 @@ public sealed class VeltoExtensionsPopover : Form
             return b;
         }
 
-        var loadBtn = MakeFootBtn("Load unpacked", primary: false, width: 112);
-        var packBtn = MakeFootBtn("Pack...", primary: false, width: 78);
-        var manageBtn = MakeFootBtn("Manage extensions", primary: true, width: 146);
+        var loadBtn = MakeFootBtn("Load unpacked", primary: false, width: 124);
+        var packBtn = MakeFootBtn("Pack...", primary: false, width: 84);
+        var manageBtn = MakeFootBtn("Manage extensions", primary: true, width: 164);
         loadBtn.Click += (_, _) => { SafeClose(); _onLoadUnpacked(); };
         packBtn.Click += (_, _) => { SafeClose(); _onPackExtension(); };
         manageBtn.Click += (_, _) => { SafeClose(); _onOpenManagePage(); };
@@ -2084,20 +2085,22 @@ public sealed class VeltoExtensionsPopover : Form
         var nameLbl = new Label
         {
             Text = ext.Name,
-            Font = new Font("Segoe UI", 9.2f, FontStyle.Bold),
+            UseMnemonic = false,
+            Font = new Font("Segoe UI", 9.3f, FontStyle.Bold),
             ForeColor = ext.Enabled ? _palette.TextPrimary : _palette.TextMuted,
             AutoEllipsis = true,
-            Bounds = new Rectangle(ScaleDpi(46), ScaleDpi(7), ScaleDpi(176), ScaleDpi(20)),
+            Bounds = new Rectangle(ScaleDpi(48), ScaleDpi(7), ScaleDpi(248), ScaleDpi(20)),
             BackColor = Color.Transparent,
             Cursor = Cursors.Hand
         };
         var subLbl = new Label
         {
             Text = statusSub,
-            Font = new Font("Segoe UI", 7.8f),
+            UseMnemonic = false,
+            Font = new Font("Segoe UI", 8.0f),
             ForeColor = _palette.TextMuted,
             AutoEllipsis = true,
-            Bounds = new Rectangle(ScaleDpi(46), ScaleDpi(27), ScaleDpi(176), ScaleDpi(17)),
+            Bounds = new Rectangle(ScaleDpi(48), ScaleDpi(28), ScaleDpi(248), ScaleDpi(17)),
             BackColor = Color.Transparent,
             Cursor = Cursors.Hand
         };
@@ -2105,17 +2108,17 @@ public sealed class VeltoExtensionsPopover : Form
         var toggleBtn = new Button
         {
             Text = ext.Enabled ? "ON" : "OFF",
-            Size = new Size(ScaleDpi(40), ScaleDpi(24)),
+            Size = new Size(ScaleDpi(42), ScaleDpi(24)),
             Anchor = AnchorStyles.Top | AnchorStyles.Right,
-            Location = new Point(ScaleDpi(230), ScaleDpi(15)),
+            Location = new Point(ScaleDpi(304), ScaleDpi(15)),
             FlatStyle = FlatStyle.Flat,
-            Font = new Font("Segoe UI", 7.5f, FontStyle.Bold),
-            BackColor = ext.Enabled ? Color.FromArgb(35, _palette.Emerald) : _palette.OmniboxBg,
+            Font = new Font("Segoe UI", 7.6f, FontStyle.Bold),
+            BackColor = ext.Enabled ? Color.FromArgb(32, _palette.Emerald) : _palette.OmniboxBg,
             ForeColor = ext.Enabled ? _palette.Emerald : _palette.TextMuted,
             Cursor = Cursors.Hand
         };
         toggleBtn.FlatAppearance.BorderSize = 1;
-        toggleBtn.FlatAppearance.BorderColor = ext.Enabled ? Color.FromArgb(120, _palette.Emerald) : _palette.Border;
+        toggleBtn.FlatAppearance.BorderColor = ext.Enabled ? Color.FromArgb(128, _palette.Emerald) : _palette.Border;
         toggleBtn.Click += (_, _) =>
         {
             _onToggleEnabled(ext, !ext.Enabled);
@@ -2130,7 +2133,7 @@ public sealed class VeltoExtensionsPopover : Form
             IconSize = 14,
             Size = new Size(ScaleDpi(30), ScaleDpi(30)),
             Anchor = AnchorStyles.Top | AnchorStyles.Right,
-            Location = new Point(ScaleDpi(274), ScaleDpi(12))
+            Location = new Point(ScaleDpi(350), ScaleDpi(12))
         };
         pinBtn.Click += (_, _) =>
         {
@@ -2146,7 +2149,7 @@ public sealed class VeltoExtensionsPopover : Form
             IconSize = 14,
             Size = new Size(ScaleDpi(30), ScaleDpi(30)),
             Anchor = AnchorStyles.Top | AnchorStyles.Right,
-            Location = new Point(ScaleDpi(306), ScaleDpi(12))
+            Location = new Point(ScaleDpi(382), ScaleDpi(12))
         };
         moreBtn.Click += (_, _) =>
         {
@@ -2204,7 +2207,7 @@ public sealed class VeltoExtensionsPopover : Form
             "adblock" or "youtube_total_adblock" or "cookie_hider" => VeltoIconKind.Shield,
             "dark_reader" => VeltoIconKind.Palette,
             "video_boost" => VeltoIconKind.SpeedTest,
-            "fake_fill" => VeltoIconKind.Extension,
+            "fake_fill" => VeltoIconKind.FakeFill,
             _ => VeltoIconKind.Extension
         };
     }

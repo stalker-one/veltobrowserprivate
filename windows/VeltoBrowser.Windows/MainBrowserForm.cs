@@ -1254,7 +1254,8 @@ public sealed class MainBrowserForm : Form
         {
             "--enable-gpu-rasterization",
             "--enable-zero-copy",
-            "--enable-quic",
+            "--disable-quic",
+            "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
             "--enable-parallel-downloading",
             "--disk-cache-size=524288000",
             "--disable-background-timer-throttling",
@@ -3664,7 +3665,12 @@ public sealed class MainBrowserForm : Form
         VeltoVpnService.LocalProxy.SetRelays(relays);
 
         var primary = relays[0];
-        string protoLabel = primary.Protocol == ProxyProtocol.Socks5 ? "SOCKS5 Tunnel" : "HTTP/CONNECT Tunnel";
+        string protoLabel = primary.Protocol switch
+        {
+            ProxyProtocol.Socks5 => "SOCKS5 Tunnel",
+            ProxyProtocol.Socks4 => "SOCKS4 Tunnel",
+            _ => "HTTP/CONNECT Tunnel"
+        };
 
         _vpnState = _vpnState with
         {
@@ -5759,13 +5765,13 @@ public sealed class MainBrowserForm : Form
         leftTabs.Controls.Add(MakeHeaderBtn("Console", true, "console"));
         leftTabs.Controls.Add(MakeHeaderBtn("Network", true, "network"));
         leftTabs.Controls.Add(MakeHeaderBtn("Sources", true, "sources"));
-        leftTabs.Controls.Add(MakeHeaderBtn("Storage", true, "storage"));
+        leftTabs.Controls.Add(MakeHeaderBtn("Application", true, "storage"));
         leftTabs.Controls.Add(MakeHeaderBtn("Device", true, "device"));
         leftTabs.Controls.Add(MakeHeaderBtn("Settings", true, "settings"));
 
         _dtCloseBtn = MakeHeaderBtn("✕", false);
         _dtCloseBtn.Click += (_, _) => ToggleInPageDevTools();
-        _dtPopOutBtn = MakeHeaderBtn("Pop Out Chromium", false);
+        _dtPopOutBtn = MakeHeaderBtn("Pop Out Chrome DevTools", false);
         _dtPopOutBtn.Click += (_, _) => _activeTab?.WebView.CoreWebView2?.OpenDevToolsWindow();
         _dtClearBtn = MakeHeaderBtn("Clear", false);
         _dtClearBtn.Click += (_, _) =>
@@ -5798,18 +5804,22 @@ public sealed class MainBrowserForm : Form
         // Elements view (DOM + Selected Element Inspector + Box Model + Live CSS/Class Editor)
         _dtElementsView = new Panel { Dock = DockStyle.Fill, Visible = false };
         var elemTop = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 32, WrapContents = false };
-        var elemPickBtn = new Button { Text = "Pick Element (Ctrl+Shift+C)", AutoSize = true, Height = 26 };
-        var elemInspectBtn = new Button { Text = "Refresh Full DOM", AutoSize = true, Height = 26 };
-        var elemCopyBtn = new Button { Text = "Copy HTML", AutoSize = true, Height = 26 };
-        var elemCopySelBtn = new Button { Text = "Copy Selector", AutoSize = true, Height = 26 };
-        _dtElementsSummaryLbl = new Label { AutoSize = true, Padding = new Padding(8, 6, 0, 0), Text = "Ready" };
+        var elemPickBtn = new Button { Text = "↖ Pick Element", AutoSize = true, Height = 26, FlatStyle = FlatStyle.Flat };
+        elemPickBtn.FlatAppearance.BorderColor = _palette.Border;
+        var elemInspectBtn = new Button { Text = "↻ Format DOM", AutoSize = true, Height = 26, FlatStyle = FlatStyle.Flat };
+        elemInspectBtn.FlatAppearance.BorderColor = _palette.Border;
+        var elemCopyBtn = new Button { Text = "Copy HTML", AutoSize = true, Height = 26, FlatStyle = FlatStyle.Flat };
+        elemCopyBtn.FlatAppearance.BorderColor = _palette.Border;
+        var elemCopySelBtn = new Button { Text = "Copy Selector", AutoSize = true, Height = 26, FlatStyle = FlatStyle.Flat };
+        elemCopySelBtn.FlatAppearance.BorderColor = _palette.Border;
+        _dtElementsSummaryLbl = new Label { AutoSize = true, Padding = new Padding(8, 6, 0, 0), Text = "Ready", ForeColor = _palette.TextMuted };
         elemPickBtn.Click += async (_, _) => await StartInspectElementPickerAsync();
         elemInspectBtn.Click += async (_, _) => await RefreshDevToolsActiveViewAsync(forceDomRefresh: true);
         elemCopyBtn.Click += (_, _) => { if (!string.IsNullOrEmpty(_dtElementsBox?.Text)) Clipboard.SetText(_dtElementsBox.Text); };
         elemCopySelBtn.Click += (_, _) => { if (!string.IsNullOrEmpty(_lastInspectedSelector)) Clipboard.SetText(_lastInspectedSelector); };
         elemTop.Controls.AddRange(new Control[] { elemPickBtn, elemInspectBtn, elemCopyBtn, elemCopySelBtn, _dtElementsSummaryLbl });
 
-        var elemSplit = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Vertical, SplitterDistance = 420 };
+        var elemSplit = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Vertical, SplitterDistance = 520 };
         _dtElementsBox = new TextBox
         {
             Dock = DockStyle.Fill,
@@ -5817,34 +5827,39 @@ public sealed class MainBrowserForm : Form
             ReadOnly = true,
             ScrollBars = ScrollBars.Both,
             WordWrap = false,
-            Font = new Font("Consolas", 9f)
+            Font = new Font("Cascadia Mono", 9.0f)
         };
         elemSplit.Panel1.Controls.Add(_dtElementsBox);
 
-        var inspHost = new Panel { Dock = DockStyle.Fill, Padding = new Padding(6, 0, 0, 0) };
-        _dtElemSelectedLbl = new Label { Dock = DockStyle.Top, Height = 22, Text = "Right-click → Inspect Element or click Pick Element", Font = new Font("Segoe UI", 8.6f, FontStyle.Bold), AutoEllipsis = true };
-        _dtElemBoxModelLbl = new Label { Dock = DockStyle.Top, Height = 20, Text = "Box: --", Font = new Font("Consolas", 8.2f), AutoEllipsis = true };
+        var inspHost = new Panel { Dock = DockStyle.Fill, Padding = new Padding(8, 4, 4, 4) };
+        _dtElemSelectedLbl = new Label { Dock = DockStyle.Top, Height = 22, Text = "Styles · Select an element to inspect", Font = new Font("Segoe UI", 8.8f, FontStyle.Bold), AutoEllipsis = true, UseMnemonic = false };
+        _dtElemBoxModelLbl = new Label { Dock = DockStyle.Top, Height = 22, Text = "Box Model: margin · border · padding · content", Font = new Font("Consolas", 8.2f), AutoEllipsis = true, UseMnemonic = false };
 
         var styleEditRow = new Panel { Dock = DockStyle.Top, Height = 28, Padding = new Padding(0, 2, 0, 2) };
-        var applyStyleBtn = new Button { Dock = DockStyle.Right, Width = 78, Text = "Set Style" };
-        _dtElemInlineStyleInput = new TextBox { Dock = DockStyle.Fill, Font = new Font("Consolas", 8.6f), PlaceholderText = "Inline CSS (e.g. color: red; border: 2px solid cyan)" };
+        var applyStyleBtn = new Button { Dock = DockStyle.Right, Width = 78, Text = "Apply", FlatStyle = FlatStyle.Flat };
+        applyStyleBtn.FlatAppearance.BorderColor = _palette.Border;
+        _dtElemInlineStyleInput = new TextBox { Dock = DockStyle.Fill, Font = new Font("Consolas", 8.6f), PlaceholderText = "element.style { color: #1a73e8; }" };
         applyStyleBtn.Click += async (_, _) => await ApplyInspectedElementMutationAsync("style");
         _dtElemInlineStyleInput.KeyDown += async (_, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; await ApplyInspectedElementMutationAsync("style"); } };
         styleEditRow.Controls.Add(_dtElemInlineStyleInput);
         styleEditRow.Controls.Add(applyStyleBtn);
 
         var classEditRow = new Panel { Dock = DockStyle.Top, Height = 28, Padding = new Padding(0, 2, 0, 2) };
-        var applyClassBtn = new Button { Dock = DockStyle.Right, Width = 78, Text = "Set Class" };
-        _dtElemClassInput = new TextBox { Dock = DockStyle.Fill, Font = new Font("Consolas", 8.6f), PlaceholderText = "Element classes..." };
+        var applyClassBtn = new Button { Dock = DockStyle.Right, Width = 78, Text = "Set Class", FlatStyle = FlatStyle.Flat };
+        applyClassBtn.FlatAppearance.BorderColor = _palette.Border;
+        _dtElemClassInput = new TextBox { Dock = DockStyle.Fill, Font = new Font("Consolas", 8.6f), PlaceholderText = "classList (e.g. card active)..." };
         applyClassBtn.Click += async (_, _) => await ApplyInspectedElementMutationAsync("class");
         _dtElemClassInput.KeyDown += async (_, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; await ApplyInspectedElementMutationAsync("class"); } };
         classEditRow.Controls.Add(_dtElemClassInput);
         classEditRow.Controls.Add(applyClassBtn);
 
         var elemActRow = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 30, WrapContents = false };
-        var elScrollBtn = new Button { Text = "Scroll To", AutoSize = true, Height = 24 };
-        var elHideBtn = new Button { Text = "Toggle Hide", AutoSize = true, Height = 24 };
-        var elDeleteBtn = new Button { Text = "Remove Node", AutoSize = true, Height = 24 };
+        var elScrollBtn = new Button { Text = "Scroll into view", AutoSize = true, Height = 24, FlatStyle = FlatStyle.Flat };
+        elScrollBtn.FlatAppearance.BorderColor = _palette.Border;
+        var elHideBtn = new Button { Text = "Hide element", AutoSize = true, Height = 24, FlatStyle = FlatStyle.Flat };
+        elHideBtn.FlatAppearance.BorderColor = _palette.Border;
+        var elDeleteBtn = new Button { Text = "Delete element", AutoSize = true, Height = 24, FlatStyle = FlatStyle.Flat };
+        elDeleteBtn.FlatAppearance.BorderColor = _palette.Border;
         elScrollBtn.Click += async (_, _) => await ApplyInspectedElementMutationAsync("scroll");
         elHideBtn.Click += async (_, _) => await ApplyInspectedElementMutationAsync("hide");
         elDeleteBtn.Click += async (_, _) => await ApplyInspectedElementMutationAsync("remove");
@@ -5857,7 +5872,7 @@ public sealed class MainBrowserForm : Form
             ReadOnly = true,
             ScrollBars = ScrollBars.Vertical,
             Font = new Font("Consolas", 8.6f),
-            PlaceholderText = "Computed styles appear here when an element is inspected..."
+            PlaceholderText = "Computed styles appear here when you inspect an element..."
         };
         inspHost.Controls.Add(_dtElemStylesBox);
         inspHost.Controls.Add(elemActRow);
@@ -6346,6 +6361,68 @@ public sealed class MainBrowserForm : Form
         PositionStatusBubble();
     }
 
+    private static string FormatHtmlForInspector(string rawHtml)
+    {
+        if (string.IsNullOrWhiteSpace(rawHtml)) return "<!-- Empty document -->";
+        // Collapse huge inline <style> and <script> blocks so the DOM tree reads like Chrome DevTools
+        string compact = System.Text.RegularExpressions.Regex.Replace(
+            rawHtml,
+            @"<style\b([^>]*)>[\s\S]*?</style>",
+            m => $"<style{m.Groups[1].Value}>/* ... styles ({m.Length} chars) ... */</style>",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        compact = System.Text.RegularExpressions.Regex.Replace(
+            compact,
+            @"<script\b([^>]*)>([\s\S]*?)</script>",
+            m => string.IsNullOrWhiteSpace(m.Groups[2].Value)
+                ? m.Value
+                : $"<script{m.Groups[1].Value}>/* ... script ({m.Groups[2].Length} chars) ... */</script>",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+        var voidTags = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"
+        };
+
+        var tokens = System.Text.RegularExpressions.Regex.Split(compact, @"(?=<)|(?<=>)");
+        var sb = new StringBuilder(compact.Length + 512);
+        sb.AppendLine("<!DOCTYPE html>");
+        int indent = 0;
+        foreach (var rawTok in tokens)
+        {
+            string tok = rawTok.Trim();
+            if (tok.Length == 0) continue;
+            if (tok.StartsWith("<!DOCTYPE", StringComparison.OrdinalIgnoreCase)) continue;
+            if (tok.StartsWith("</", StringComparison.Ordinal))
+            {
+                indent = Math.Max(0, indent - 1);
+                sb.Append(' ', indent * 2).AppendLine(tok);
+            }
+            else if (tok.StartsWith("<", StringComparison.Ordinal))
+            {
+                sb.Append(' ', indent * 2).AppendLine(tok);
+                if (!tok.EndsWith("/>", StringComparison.Ordinal) &&
+                    !tok.StartsWith("<!--", StringComparison.Ordinal) &&
+                    !tok.StartsWith("<!", StringComparison.Ordinal))
+                {
+                    var m = System.Text.RegularExpressions.Regex.Match(tok, @"^<([a-zA-Z0-9\-]+)");
+                    if (m.Success && !voidTags.Contains(m.Groups[1].Value))
+                    {
+                        string tag = m.Groups[1].Value;
+                        if (!tok.Contains($"</{tag}>", StringComparison.OrdinalIgnoreCase))
+                            indent = Math.Min(indent + 1, 18);
+                    }
+                }
+            }
+            else
+            {
+                string singleLine = System.Text.RegularExpressions.Regex.Replace(tok, @"\s+", " ");
+                if (singleLine.Length > 120) singleLine = singleLine[..117] + "...";
+                sb.Append(' ', indent * 2).AppendLine(singleLine);
+            }
+        }
+        return sb.ToString();
+    }
+
     private async Task RefreshDevToolsActiveViewAsync(bool forceDomRefresh = false)
     {
         if (!_devToolsOpen || IsDisposed) return;
@@ -6368,8 +6445,8 @@ public sealed class MainBrowserForm : Form
                 int links = data.RootElement.TryGetProperty("links", out var lEl) ? lEl.GetInt32() : 0;
                 int imgs = data.RootElement.TryGetProperty("images", out var iEl) ? iEl.GetInt32() : 0;
                 string html = data.RootElement.TryGetProperty("html", out var hEl) ? (hEl.GetString() ?? "") : "";
-                _dtElementsSummaryLbl.Text = $"DOM: {nodes} nodes · {scripts} scripts · {links} links · {imgs} images";
-                _dtElementsBox.Text = html;
+                _dtElementsSummaryLbl.Text = $"Elements: {nodes} nodes · {scripts} scripts · {links} links · {imgs} images";
+                _dtElementsBox.Text = FormatHtmlForInspector(html);
             }
             catch (Exception ex)
             {

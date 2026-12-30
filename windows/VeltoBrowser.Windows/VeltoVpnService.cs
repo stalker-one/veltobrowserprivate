@@ -17,7 +17,8 @@ namespace VeltoBrowser.Windows;
 public enum ProxyProtocol
 {
     Http,
-    Socks5
+    Socks5,
+    Socks4
 }
 
 public sealed record VpnRelayEndpoint(
@@ -29,7 +30,7 @@ public sealed record VpnRelayEndpoint(
     int LatencyMs = 0
 )
 {
-    public string DisplayLabel => $"{(Protocol == ProxyProtocol.Socks5 ? "SOCKS5" : "HTTP")} · {Host}:{Port}";
+    public string DisplayLabel => $"{(Protocol == ProxyProtocol.Socks5 ? "SOCKS5" : Protocol == ProxyProtocol.Socks4 ? "SOCKS4" : "HTTP")} · {Host}:{Port}";
 }
 
 public sealed record VpnServerInfo(
@@ -301,9 +302,9 @@ public sealed class VeltoLocalProxyServer : IDisposable
             var relay = relays[(start + i) % relays.Length];
             try
             {
-                if (relay.Protocol == ProxyProtocol.Socks5)
+                if (relay.Protocol is ProxyProtocol.Socks5 or ProxyProtocol.Socks4)
                 {
-                    var sock = await TryOpenSocks5TunnelAsync(relay.Host, relay.Port, destHost, destPort, 6000, ct).ConfigureAwait(false);
+                    var sock = await TryOpenTunnelAsync(relay, destHost, destPort, 7000, ct).ConfigureAwait(false);
                     if (sock == null) continue;
                     var s = sock.GetStream();
                     byte[] rewritten = RewriteHttpRequestForOrigin(method, uri, httpVersion, restHeaders);
@@ -339,9 +340,70 @@ public sealed class VeltoLocalProxyServer : IDisposable
         int timeoutMs,
         CancellationToken ct)
     {
-        return relay.Protocol == ProxyProtocol.Socks5
-            ? await TryOpenSocks5TunnelAsync(relay.Host, relay.Port, destHost, destPort, timeoutMs, ct).ConfigureAwait(false)
-            : await TryOpenHttpConnectTunnelAsync(relay.Host, relay.Port, destHost, destPort, timeoutMs, ct).ConfigureAwait(false);
+        return relay.Protocol switch
+        {
+            ProxyProtocol.Socks5 => await TryOpenSocks5TunnelAsync(relay.Host, relay.Port, destHost, destPort, timeoutMs, ct).ConfigureAwait(false),
+            ProxyProtocol.Socks4 => await TryOpenSocks4TunnelAsync(relay.Host, relay.Port, destHost, destPort, timeoutMs, ct).ConfigureAwait(false),
+            _ => await TryOpenHttpConnectTunnelAsync(relay.Host, relay.Port, destHost, destPort, timeoutMs, ct).ConfigureAwait(false)
+        };
+    }
+
+    private static async Task<TcpClient?> TryOpenSocks4TunnelAsync(
+        string proxyHost,
+        int proxyPort,
+        string destHost,
+        int destPort,
+        int timeoutMs,
+        CancellationToken ct)
+    {
+        TcpClient? client = null;
+        try
+        {
+            client = new TcpClient { NoDelay = true };
+            using var tCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            tCts.CancelAfter(timeoutMs);
+            await client.ConnectAsync(proxyHost, proxyPort, tCts.Token).ConfigureAwait(false);
+
+            var stream = client.GetStream();
+            byte[] req;
+            if (IPAddress.TryParse(destHost, out var ipAddr) && ipAddr.AddressFamily == AddressFamily.InterNetwork)
+            {
+                var ipBytes = ipAddr.GetAddressBytes();
+                req = new byte[9];
+                req[0] = 0x04; req[1] = 0x01;
+                req[2] = (byte)(destPort >> 8); req[3] = (byte)(destPort & 0xFF);
+                Array.Copy(ipBytes, 0, req, 4, 4);
+                req[8] = 0x00;
+            }
+            else
+            {
+                // SOCKS4a domain name resolution on proxy side
+                byte[] hostBytes = Encoding.ASCII.GetBytes(destHost);
+                req = new byte[10 + hostBytes.Length];
+                req[0] = 0x04; req[1] = 0x01;
+                req[2] = (byte)(destPort >> 8); req[3] = (byte)(destPort & 0xFF);
+                req[4] = 0x00; req[5] = 0x00; req[6] = 0x00; req[7] = 0x01;
+                req[8] = 0x00;
+                Array.Copy(hostBytes, 0, req, 9, hostBytes.Length);
+                req[9 + hostBytes.Length] = 0x00;
+            }
+
+            await stream.WriteAsync(req, tCts.Token).ConfigureAwait(false);
+            await stream.FlushAsync(tCts.Token).ConfigureAwait(false);
+
+            byte[] resp = new byte[8];
+            if (!await ReadExactAsync(stream, resp, 8, tCts.Token).ConfigureAwait(false) || resp[1] != 0x5A)
+            {
+                client.Dispose();
+                return null;
+            }
+            return client;
+        }
+        catch
+        {
+            client?.Dispose();
+            return null;
+        }
     }
 
     private static async Task<TcpClient?> TryOpenHttpConnectTunnelAsync(
@@ -655,18 +717,42 @@ public static class VeltoVpnService
 
     public static readonly IReadOnlyList<VpnServerInfo> Servers = new List<VpnServerInfo>
     {
-        new("US", "United States", "New York", "1.1.1.1", "1.0.0.1", "Auto Exit", 34),
+        // Americas
+        new("US", "United States", "New York / Dallas", "1.1.1.1", "1.0.0.1", "Auto Exit", 34),
+        new("CA", "Canada", "Toronto / Montreal", "1.1.1.1", "8.8.8.8", "Auto Exit", 38),
+        new("BR", "Brazil", "São Paulo", "1.1.1.1", "9.9.9.9", "Auto Exit", 118),
+        new("MX", "Mexico", "Mexico City", "1.1.1.1", "8.8.4.4", "Auto Exit", 92),
+        new("AR", "Argentina", "Buenos Aires", "1.1.1.1", "1.0.0.1", "Auto Exit", 142),
+        new("CL", "Chile", "Santiago", "1.1.1.1", "9.9.9.9", "Auto Exit", 136),
+        // Europe
         new("GB", "United Kingdom", "London", "1.1.1.1", "9.9.9.9", "Auto Exit", 42),
         new("DE", "Germany", "Frankfurt", "9.9.9.9", "149.112.112.112", "Auto Exit", 48),
         new("NL", "Netherlands", "Amsterdam", "1.1.1.1", "1.0.0.1", "Auto Exit", 46),
-        new("CA", "Canada", "Toronto", "1.1.1.1", "8.8.8.8", "Auto Exit", 38),
-        new("JP", "Japan", "Tokyo", "1.1.1.1", "1.0.0.1", "Auto Exit", 86),
-        new("SG", "Singapore", "Singapore", "1.1.1.1", "8.8.4.4", "Auto Exit", 62),
-        new("AU", "Australia", "Sydney", "1.1.1.1", "1.0.0.1", "Auto Exit", 104),
         new("CH", "Switzerland", "Zurich", "9.9.9.9", "1.1.1.1", "Auto Exit", 52),
         new("FR", "France", "Paris", "9.9.9.9", "1.0.0.1", "Auto Exit", 50),
+        new("SE", "Sweden", "Stockholm", "9.9.9.9", "149.112.112.112", "Auto Exit", 54),
+        new("NO", "Norway", "Oslo", "1.1.1.1", "9.9.9.9", "Auto Exit", 58),
+        new("FI", "Finland", "Helsinki", "1.1.1.1", "1.0.0.1", "Auto Exit", 60),
+        new("ES", "Spain", "Madrid", "1.1.1.1", "8.8.8.8", "Auto Exit", 62),
+        new("IT", "Italy", "Milan", "1.1.1.1", "9.9.9.9", "Auto Exit", 56),
+        new("PL", "Poland", "Warsaw", "9.9.9.9", "1.1.1.1", "Auto Exit", 52),
+        new("IE", "Ireland", "Dublin", "1.1.1.1", "1.0.0.1", "Auto Exit", 49),
+        new("AT", "Austria", "Vienna", "9.9.9.9", "1.1.1.1", "Auto Exit", 55),
+        new("BE", "Belgium", "Brussels", "1.1.1.1", "8.8.8.8", "Auto Exit", 51),
+        new("RO", "Romania", "Bucharest", "1.1.1.1", "9.9.9.9", "Auto Exit", 64),
+        new("CZ", "Czechia", "Prague", "9.9.9.9", "1.0.0.1", "Auto Exit", 57),
+        // Asia-Pacific
+        new("SG", "Singapore", "Singapore", "1.1.1.1", "8.8.4.4", "Auto Exit", 62),
+        new("JP", "Japan", "Tokyo", "1.1.1.1", "1.0.0.1", "Auto Exit", 86),
+        new("HK", "Hong Kong", "Hong Kong", "1.1.1.1", "8.8.8.8", "Auto Exit", 72),
+        new("KR", "South Korea", "Seoul", "1.1.1.1", "1.0.0.1", "Auto Exit", 94),
+        new("TW", "Taiwan", "Taipei", "1.1.1.1", "8.8.4.4", "Auto Exit", 88),
         new("IN", "India", "Mumbai", "1.1.1.1", "8.8.8.8", "Auto Exit", 28),
-        new("SE", "Sweden", "Stockholm", "9.9.9.9", "149.112.112.112", "Auto Exit", 54)
+        new("AU", "Australia", "Sydney", "1.1.1.1", "1.0.0.1", "Auto Exit", 104),
+        // Middle East & Africa
+        new("AE", "UAE", "Dubai", "1.1.1.1", "8.8.8.8", "Auto Exit", 44),
+        new("TR", "Turkey", "Istanbul", "1.1.1.1", "9.9.9.9", "Auto Exit", 59),
+        new("ZA", "South Africa", "Johannesburg", "1.1.1.1", "1.0.0.1", "Auto Exit", 128)
     };
 
     private static readonly HttpClient DirectClient = new()
@@ -795,10 +881,10 @@ public static class VeltoVpnService
             proto = ProxyProtocol.Socks5;
             raw = raw[(raw.IndexOf("://", StringComparison.Ordinal) + 3)..];
         }
-        else if (raw.StartsWith("socks4://", StringComparison.OrdinalIgnoreCase))
+        else if (raw.StartsWith("socks4://", StringComparison.OrdinalIgnoreCase) || raw.StartsWith("socks4a://", StringComparison.OrdinalIgnoreCase))
         {
-            error = "Use SOCKS5 or HTTP/HTTPS proxy format (SOCKS4 is not supported).";
-            return false;
+            proto = ProxyProtocol.Socks4;
+            raw = raw[(raw.IndexOf("://", StringComparison.Ordinal) + 3)..];
         }
         else if (raw.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || raw.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
         {
@@ -954,10 +1040,37 @@ public static class VeltoVpnService
         CancellationToken ct)
     {
         var sw = System.Diagnostics.Stopwatch.StartNew();
+        // Try Cloudflare trace first (fast & rarely blocked), then api.ipify.org, then plain HTTP ip-api fallback
+        string? exitIp = await ProbeHttpsTraceAsync(candidate, "www.cloudflare.com", "/cdn-cgi/trace", true, timeoutMs, ct).ConfigureAwait(false);
+        if (string.IsNullOrEmpty(exitIp))
+        {
+            exitIp = await ProbeHttpsTraceAsync(candidate, "api.ipify.org", "/?format=text", false, timeoutMs, ct).ConfigureAwait(false);
+        }
+        if (string.IsNullOrEmpty(exitIp) && candidate.Protocol == ProxyProtocol.Http)
+        {
+            exitIp = await ProbeHttpPlainIpAsync(candidate, timeoutMs, ct).ConfigureAwait(false);
+        }
+
+        if (string.IsNullOrEmpty(exitIp)) return null;
+        if (!string.IsNullOrWhiteSpace(directIp) && string.Equals(exitIp, directIp.Trim(), StringComparison.OrdinalIgnoreCase))
+            return null; // Reject transparent proxies that leak the real IP!
+
+        sw.Stop();
+        return candidate with { ExitIp = exitIp, LatencyMs = (int)Math.Max(1, sw.ElapsedMilliseconds) };
+    }
+
+    private static async Task<string?> ProbeHttpsTraceAsync(
+        VpnRelayEndpoint candidate,
+        string host,
+        string path,
+        bool isCloudflareTrace,
+        int timeoutMs,
+        CancellationToken ct)
+    {
         TcpClient? tcp = null;
         try
         {
-            tcp = await VeltoLocalProxyServer.TryOpenTunnelAsync(candidate, "api.ipify.org", 443, timeoutMs, ct).ConfigureAwait(false);
+            tcp = await VeltoLocalProxyServer.TryOpenTunnelAsync(candidate, host, 443, timeoutMs, ct).ConfigureAwait(false);
             if (tcp == null) return null;
 
             using var tCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -965,17 +1078,15 @@ public static class VeltoVpnService
             await using var ssl = new SslStream(tcp.GetStream(), leaveInnerStreamOpen: false);
             await ssl.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
             {
-                TargetHost = "api.ipify.org"
+                TargetHost = host
             }, tCts.Token).ConfigureAwait(false);
 
-            byte[] req = Encoding.ASCII.GetBytes("GET /?format=text HTTP/1.1\r\nHost: api.ipify.org\r\nConnection: close\r\nUser-Agent: VeltoBrowser/2.0\r\n\r\n");
+            byte[] req = Encoding.ASCII.GetBytes($"GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\nUser-Agent: VeltoBrowser/2.0\r\n\r\n");
             await ssl.WriteAsync(req, tCts.Token).ConfigureAwait(false);
             await ssl.FlushAsync(tCts.Token).ConfigureAwait(false);
 
-            // Bounded read so keep-alive proxies never hang waiting for EOF
             var sb = new StringBuilder(512);
             var buf = new byte[1024];
-            string exitIp = "";
             while (sb.Length < 4096)
             {
                 int n = await ssl.ReadAsync(buf, tCts.Token).ConfigureAwait(false);
@@ -990,22 +1101,61 @@ public static class VeltoVpnService
                     string statusLine = lineEnd > 0 ? header[..lineEnd] : header;
                     if (!statusLine.Contains(" 200", StringComparison.Ordinal)) return null;
 
-                    string body = raw[(split + 4)..].Trim();
-                    string token = body.Split(new[] { '\r', '\n', ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "";
-                    if (IPAddress.TryParse(token, out var parsedEarly) && !IPAddress.IsLoopback(parsedEarly))
-                    {
-                        exitIp = token;
-                        break;
-                    }
+                    string body = raw[(split + 4)..];
+                    string token = isCloudflareTrace
+                        ? ExtractTraceField(body, "ip")
+                        : body.Trim().Split(new[] { '\r', '\n', ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "";
+                    if (IPAddress.TryParse(token, out var parsed) && !IPAddress.IsLoopback(parsed))
+                        return token;
                 }
             }
+            return null;
+        }
+        catch
+        {
+            return null;
+        }
+        finally
+        {
+            tcp?.Dispose();
+        }
+    }
 
-            if (string.IsNullOrEmpty(exitIp)) return null;
-            if (!string.IsNullOrWhiteSpace(directIp) && string.Equals(exitIp, directIp.Trim(), StringComparison.OrdinalIgnoreCase))
-                return null; // Reject transparent proxies that leak the real IP!
+    private static async Task<string?> ProbeHttpPlainIpAsync(VpnRelayEndpoint candidate, int timeoutMs, CancellationToken ct)
+    {
+        TcpClient? tcp = null;
+        try
+        {
+            tcp = new TcpClient { NoDelay = true };
+            using var tCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            tCts.CancelAfter(timeoutMs);
+            await tcp.ConnectAsync(candidate.Host, candidate.Port, tCts.Token).ConfigureAwait(false);
+            var stream = tcp.GetStream();
+            byte[] req = Encoding.ASCII.GetBytes("GET http://icanhazip.com/ HTTP/1.1\r\nHost: icanhazip.com\r\nConnection: close\r\nUser-Agent: VeltoBrowser/2.0\r\n\r\n");
+            await stream.WriteAsync(req, tCts.Token).ConfigureAwait(false);
+            await stream.FlushAsync(tCts.Token).ConfigureAwait(false);
 
-            sw.Stop();
-            return candidate with { ExitIp = exitIp, LatencyMs = (int)Math.Max(1, sw.ElapsedMilliseconds) };
+            var sb = new StringBuilder(512);
+            var buf = new byte[1024];
+            while (sb.Length < 2048)
+            {
+                int n = await stream.ReadAsync(buf, tCts.Token).ConfigureAwait(false);
+                if (n <= 0) break;
+                sb.Append(Encoding.ASCII.GetString(buf, 0, n));
+                string raw = sb.ToString();
+                int split = raw.IndexOf("\r\n\r\n", StringComparison.Ordinal);
+                if (split >= 0)
+                {
+                    string header = raw[..split];
+                    int lineEnd = header.IndexOf("\r\n", StringComparison.Ordinal);
+                    string statusLine = lineEnd > 0 ? header[..lineEnd] : header;
+                    if (!statusLine.Contains(" 200", StringComparison.Ordinal)) return null;
+                    string token = raw[(split + 4)..].Trim().Split(new[] { '\r', '\n', ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "";
+                    if (IPAddress.TryParse(token, out var parsed) && !IPAddress.IsLoopback(parsed))
+                        return token;
+                }
+            }
+            return null;
         }
         catch
         {
@@ -1023,17 +1173,17 @@ public static class VeltoVpnService
         if (CandidateCache.TryGetValue(cacheKey, out var cached) && cached.ExpiresUtc > DateTime.UtcNow && cached.Items.Count > 0)
             return cached.Items;
 
-        var t1 = FetchProxyScrapeAsync($"https://api.proxyscrape.com/v2/?request=displayproxies&protocol=http&timeout=8000&country={cc}&ssl=yes", ProxyProtocol.Http, cc, ct);
-        var t2 = FetchProxyScrapeAsync($"https://api.proxyscrape.com/v2/?request=displayproxies&protocol=socks5&timeout=8000&country={cc}", ProxyProtocol.Socks5, cc, ct);
-        var t3 = FetchGeonodeAsync($"https://proxylist.geonode.com/api/proxy-list?limit=50&page=1&sort_by=lastChecked&sort_type=desc&country={cc}&protocols=socks5%2Chttp%2Chttps", cc, ct);
-        var t4 = FetchProxiflyCountryJsonAsync(cc, ct);
-        var t5 = FetchProxyScrapeV4Async($"https://api.proxyscrape.com/v4/free-proxy-list/get?request=display_proxies&proxy_format=protocolipport&format=text&timeout=8000&country={cc}", cc, ct);
+        var t1 = FetchProxyScrapeAsync($"https://api.proxyscrape.com/v2/?request=displayproxies&protocol=http&timeout=9000&country={cc}", ProxyProtocol.Http, cc, ct);
+        var t2 = FetchProxyScrapeAsync($"https://api.proxyscrape.com/v2/?request=displayproxies&protocol=socks5&timeout=9000&country={cc}", ProxyProtocol.Socks5, cc, ct);
+        var t3 = FetchProxyScrapeAsync($"https://api.proxyscrape.com/v2/?request=displayproxies&protocol=socks4&timeout=9000&country={cc}", ProxyProtocol.Socks4, cc, ct);
+        var t4 = FetchGeonodeAsync($"https://proxylist.geonode.com/api/proxy-list?limit=60&page=1&sort_by=lastChecked&sort_type=desc&country={cc}&protocols=socks5%2Csocks4%2Chttp%2Chttps", cc, ct);
+        var t5 = FetchProxiflyCountryJsonAsync(cc, ct);
+        var t6 = FetchProxyScrapeV4Async($"https://api.proxyscrape.com/v4/free-proxy-list/get?request=display_proxies&proxy_format=protocolipport&format=text&timeout=9000&country={cc}", cc, ct);
 
-        var all = await Task.WhenAll(t1, t2, t3, t4, t5).ConfigureAwait(false);
+        var all = await Task.WhenAll(t1, t2, t3, t4, t5, t6).ConfigureAwait(false);
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var results = new List<VpnRelayEndpoint>();
-        // Prioritize fresh Geonode, Proxifly country JSON, ProxyScrape v4, SOCKS5, then HTTP
-        foreach (var list in new[] { all[2], all[3], all[4], all[1], all[0] })
+        foreach (var list in new[] { all[3], all[4], all[5], all[1], all[2], all[0] })
         {
             foreach (var r in list)
             {
@@ -1053,20 +1203,22 @@ public static class VeltoVpnService
         if (CandidateCache.TryGetValue(cacheKey, out var cached) && cached.ExpiresUtc > DateTime.UtcNow && cached.Items.Count > 0)
             return cached.Items;
 
-        var t1 = FetchGeonodeAsync("https://proxylist.geonode.com/api/proxy-list?limit=50&page=1&sort_by=lastChecked&sort_type=desc&protocols=socks5%2Chttp%2Chttps", "AUTO", ct);
-        var t2 = FetchProxyScrapeV4Async("https://api.proxyscrape.com/v4/free-proxy-list/get?request=display_proxies&proxy_format=protocolipport&format=text&timeout=7000&country=all", "AUTO", ct);
-        var t3 = FetchProxyScrapeAsync("https://api.proxyscrape.com/v2/?request=displayproxies&protocol=socks5&timeout=7000&country=all", ProxyProtocol.Socks5, "AUTO", ct);
-        var t4 = FetchProxyScrapeAsync("https://api.proxyscrape.com/v2/?request=displayproxies&protocol=http&timeout=7000&country=all&ssl=yes", ProxyProtocol.Http, "AUTO", ct);
+        var t1 = FetchGeonodeAsync("https://proxylist.geonode.com/api/proxy-list?limit=60&page=1&sort_by=lastChecked&sort_type=desc&protocols=socks5%2Csocks4%2Chttp%2Chttps", "AUTO", ct);
+        var t2 = FetchProxyScrapeV4Async("https://api.proxyscrape.com/v4/free-proxy-list/get?request=display_proxies&proxy_format=protocolipport&format=text&timeout=8000&country=all", "AUTO", ct);
+        var t3 = FetchProxyScrapeAsync("https://api.proxyscrape.com/v2/?request=displayproxies&protocol=socks5&timeout=8000&country=all", ProxyProtocol.Socks5, "AUTO", ct);
+        var t4 = FetchProxyScrapeAsync("https://api.proxyscrape.com/v2/?request=displayproxies&protocol=socks4&timeout=8000&country=all", ProxyProtocol.Socks4, "AUTO", ct);
         var t5 = FetchPlainProxyListAsync("https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/socks5.txt", ProxyProtocol.Socks5, "AUTO", 28, ct);
         var t6 = FetchPlainProxyListAsync("https://raw.githubusercontent.com/monosans/proxy-list/main/proxies/http.txt", ProxyProtocol.Http, "AUTO", 28, ct);
         var t7 = FetchPlainProxyListAsync("https://raw.githubusercontent.com/TheSpeedX/SOCKS-List/master/socks5.txt", ProxyProtocol.Socks5, "AUTO", 24, ct);
+        var t8 = FetchPlainProxyListAsync("https://raw.githubusercontent.com/TheSpeedX/SOCKS-List/master/socks4.txt", ProxyProtocol.Socks4, "AUTO", 24, ct);
+        var t9 = FetchPlainProxyListAsync("https://raw.githubusercontent.com/hookzof/socks5_list/master/proxy.txt", ProxyProtocol.Socks5, "AUTO", 24, ct);
 
-        var all = await Task.WhenAll(t1, t2, t3, t4, t5, t6, t7).ConfigureAwait(false);
+        var all = await Task.WhenAll(t1, t2, t3, t4, t5, t6, t7, t8, t9).ConfigureAwait(false);
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var results = new List<VpnRelayEndpoint>();
         foreach (var list in all)
         {
-            foreach (var r in list.Take(28))
+            foreach (var r in list.Take(24))
             {
                 if (IsUnsafeProxyHost(r.Host)) continue;
                 string key = $"{r.Protocol}:{r.Host}:{r.Port}";
@@ -1158,8 +1310,14 @@ public static class VeltoVpnService
                             supported = true;
                             break;
                         }
-                        if (ps.Equals("http", StringComparison.OrdinalIgnoreCase) || ps.Equals("https", StringComparison.OrdinalIgnoreCase))
+                        if (ps.Equals("socks4", StringComparison.OrdinalIgnoreCase))
                         {
+                            proto = ProxyProtocol.Socks4;
+                            supported = true;
+                        }
+                        else if (ps.Equals("http", StringComparison.OrdinalIgnoreCase) || ps.Equals("https", StringComparison.OrdinalIgnoreCase))
+                        {
+                            if (!supported) proto = ProxyProtocol.Http;
                             supported = true;
                         }
                     }
@@ -1187,12 +1345,15 @@ public static class VeltoVpnService
             {
                 string protoStr = item.TryGetProperty("protocol", out var prEl) ? (prEl.GetString() ?? "") : "";
                 if (!protoStr.Equals("socks5", StringComparison.OrdinalIgnoreCase) &&
+                    !protoStr.Equals("socks4", StringComparison.OrdinalIgnoreCase) &&
                     !protoStr.Equals("http", StringComparison.OrdinalIgnoreCase) &&
                     !protoStr.Equals("https", StringComparison.OrdinalIgnoreCase))
                     continue;
                 ProxyProtocol proto = protoStr.Equals("socks5", StringComparison.OrdinalIgnoreCase)
                     ? ProxyProtocol.Socks5
-                    : ProxyProtocol.Http;
+                    : protoStr.Equals("socks4", StringComparison.OrdinalIgnoreCase)
+                        ? ProxyProtocol.Socks4
+                        : ProxyProtocol.Http;
                 string ip = item.TryGetProperty("ip", out var ipEl) ? (ipEl.GetString() ?? "") : "";
                 int port = item.TryGetProperty("port", out var portEl) && portEl.ValueKind == JsonValueKind.Number ? portEl.GetInt32() : 0;
                 if (string.IsNullOrWhiteSpace(ip) || port is <= 0 or > 65535) continue;

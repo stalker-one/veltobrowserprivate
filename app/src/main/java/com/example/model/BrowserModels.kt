@@ -222,6 +222,7 @@ data class DownloadItem(
     val status: DownloadStatus,
     val fileType: String,
     val speedLabel: String = "",
+    val speedBytesPerSec: Long = 0L,
     val localFilePath: String? = null,
     val addedAtMs: Long = System.currentTimeMillis(),
     val category: String = "Other"

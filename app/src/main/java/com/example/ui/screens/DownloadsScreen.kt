@@ -2,6 +2,8 @@ package com.example.ui.screens
 
 import android.app.Activity
 import android.view.WindowManager
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -29,6 +31,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.InstallMobile
 import androidx.compose.material.icons.filled.Layers
@@ -51,19 +54,22 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -87,15 +93,25 @@ import com.example.ui.components.DownloadSettingsDialog
 import com.example.ui.components.DownloadSortDialog
 import com.example.ui.components.DownloadTaskDetailsDialog
 import com.example.ui.components.InAppDownloadViewerDialog
+import com.example.ui.components.TurboSpeedThrottleCard
+import com.example.ui.components.TurboThroughputHeroCard
+import com.example.ui.components.formatDownloadEta
+import com.example.ui.components.formatThrottleLimit
 import com.example.ui.theme.DangerRose
 import com.example.ui.theme.ShieldEmerald
 import com.example.ui.theme.VeltoBlue
+import com.example.ui.theme.VeltoCyan
 import com.example.ui.theme.WarningAmber
 import com.example.viewmodel.BrowserUiState
 import java.util.Locale
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+private const val SPEED_HISTORY_CAPACITY = 36
 
 @Composable
 fun DownloadsScreen(
@@ -142,7 +158,67 @@ fun DownloadsScreen(
     var checksumLoading by remember { mutableStateOf(false) }
     var checksumResult by remember { mutableStateOf<FileChecksumResult?>(null) }
 
-    val keepAwakeActive = downloadSettings.keepScreenAwake && uiState.activeDownloadCount > 0
+    val activeCount = remember(uiState.downloads) {
+        uiState.downloads.count { it.status == DownloadStatus.DOWNLOADING }
+    }
+    val queuedCount = remember(uiState.downloads) {
+        uiState.downloads.count { it.status == DownloadStatus.QUEUED }
+    }
+    val pausedOnlyCount = remember(uiState.downloads) {
+        uiState.downloads.count { it.status == DownloadStatus.PAUSED }
+    }
+    val failedCount = remember(uiState.downloads) {
+        uiState.downloads.count { it.status == DownloadStatus.FAILED }
+    }
+    val pausedOrFailedCount = pausedOnlyCount + failedCount
+    val completedCount = remember(uiState.downloads) {
+        uiState.downloads.count { it.status == DownloadStatus.COMPLETED }
+    }
+
+    val aggregateSpeed = remember(uiState.downloads) {
+        uiState.downloads
+            .filter { it.status == DownloadStatus.DOWNLOADING }
+            .sumOf { it.speedBytesPerSec.coerceAtLeast(0L) }
+    }
+    val pendingDownloads = remember(uiState.downloads) {
+        uiState.downloads.filter {
+            it.status == DownloadStatus.DOWNLOADING ||
+                it.status == DownloadStatus.PAUSED ||
+                it.status == DownloadStatus.QUEUED
+        }
+    }
+    val overallDownloadedMb = remember(pendingDownloads) {
+        pendingDownloads.sumOf { it.downloadedMb.toDouble() }.toFloat()
+    }
+    val overallTotalMb = remember(pendingDownloads) {
+        pendingDownloads.filter { it.totalMb > 0f }.sumOf { it.totalMb.toDouble() }.toFloat()
+    }
+
+    // Real-time throughput sparkline history sampled strictly from live engine telemetry
+    val speedHistory = remember { mutableStateListOf<Long>().apply { repeat(24) { add(0L) } } }
+    var peakSpeed by remember { mutableLongStateOf(0L) }
+    val latestAggregateSpeed by rememberUpdatedState(aggregateSpeed)
+
+    LaunchedEffect(activeCount > 0) {
+        if (activeCount > 0) {
+            while (isActive) {
+                val sample = latestAggregateSpeed
+                if (sample > peakSpeed) peakSpeed = sample
+                speedHistory.add(sample)
+                while (speedHistory.size > SPEED_HISTORY_CAPACITY) {
+                    speedHistory.removeAt(0)
+                }
+                delay(500L)
+            }
+        } else if (speedHistory.lastOrNull() != 0L) {
+            speedHistory.add(0L)
+            while (speedHistory.size > SPEED_HISTORY_CAPACITY) {
+                speedHistory.removeAt(0)
+            }
+        }
+    }
+
+    val keepAwakeActive = downloadSettings.keepScreenAwake && activeCount > 0
     DisposableEffect(keepAwakeActive, context) {
         val window = (context as? Activity)?.window
         if (keepAwakeActive) {
@@ -200,11 +276,6 @@ fun DownloadsScreen(
         }
     }
 
-    val activeCount = remember(uiState.downloads) { uiState.downloads.count { it.status == DownloadStatus.DOWNLOADING } }
-    val queuedCount = remember(uiState.downloads) { uiState.downloads.count { it.status == DownloadStatus.QUEUED } }
-    val completedCount = remember(uiState.downloads) { uiState.downloads.count { it.status == DownloadStatus.COMPLETED } }
-    val failedCount = remember(uiState.downloads) { uiState.downloads.count { it.status == DownloadStatus.FAILED } }
-
     fun launchChecksum(item: DownloadItem) {
         checksumItem = item
         checksumResult = null
@@ -221,26 +292,43 @@ fun DownloadsScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 16.dp, vertical = 12.dp)
+                .padding(horizontal = 16.dp, vertical = 10.dp)
         ) {
             Column(
                 modifier = Modifier
-                    .widthIn(max = 820.dp)
+                    .widthIn(max = 860.dp)
                     .fillMaxSize()
             ) {
-                // Header
+                // Branded Turbo Downloads header
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.fillMaxWidth()
                 ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(VeltoBlue.copy(alpha = 0.14f))
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Bolt,
+                            contentDescription = null,
+                            tint = VeltoBlue,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Downloads",
+                            text = "Turbo Downloads",
                             style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "Fast, private downloads",
+                            text = "${downloadSettings.defaultConnections} streams · ${formatThrottleLimit(downloadSettings.speedLimitKbps)}",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -314,7 +402,7 @@ fun DownloadsScreen(
                                 }
                             )
                             DropdownMenuItem(
-                                text = { Text("Settings") },
+                                text = { Text("Engine settings") },
                                 onClick = {
                                     showTopMenu = false
                                     showSettingsDialog = true
@@ -324,135 +412,151 @@ fun DownloadsScreen(
                     }
                 }
 
-                Spacer(Modifier.height(12.dp))
-
-                // Summary card matching reference browser
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)
-                    ) {
-                        Text(
-                            text = when {
-                                activeCount > 0 -> "$activeCount downloading right now"
-                                queuedCount > 0 -> "$queuedCount queued to start"
-                                else -> "All caught up"
-                            },
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        val countSummary = buildList {
-                            if (activeCount > 0) add("$activeCount active")
-                            if (queuedCount > 0) add("$queuedCount queued")
-                            add("$completedCount complete")
-                        }.joinToString(" · ")
-                        Text(
-                            text = countSummary,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            text = "Storage: Internal • Velto Download Engine Active",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-
-                Spacer(Modifier.height(12.dp))
-
-                // Search bar
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    placeholder = { Text("Search downloads...") },
-                    singleLine = true,
-                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                    shape = RoundedCornerShape(24.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("downloads_search_input")
-                )
-
                 Spacer(Modifier.height(10.dp))
 
-                // 5 filter chips
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
+                LazyColumn(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    contentPadding = PaddingValues(bottom = 104.dp),
+                    modifier = Modifier.fillMaxSize()
                 ) {
-                    DownloadFilter.entries.forEach { filter ->
-                        val selected = selectedFilter == filter
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = if (selected) MaterialTheme.colorScheme.primaryContainer
-                            else MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(
-                                1.dp,
-                                if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
-                                else MaterialTheme.colorScheme.outlineVariant
-                            ),
+                    item(key = "turbo_hero", contentType = "hero") {
+                        TurboThroughputHeroCard(
+                            speedHistory = speedHistory.toList(),
+                            aggregateSpeedBytesPerSec = aggregateSpeed,
+                            peakSpeedBytesPerSec = peakSpeed,
+                            activeCount = activeCount,
+                            queuedCount = queuedCount,
+                            pausedCount = pausedOrFailedCount,
+                            failedCount = failedCount,
+                            completedCount = completedCount,
+                            overallDownloadedMb = overallDownloadedMb,
+                            overallTotalMb = overallTotalMb,
+                            speedLimitKbps = downloadSettings.speedLimitKbps,
+                            onStartAll = onStartAllDownloads,
+                            onPauseAll = onPauseAllDownloads,
+                            onRetryFailed = onRetryFailedDownloads
+                        )
+                    }
+
+                    item(key = "turbo_throttle", contentType = "throttle") {
+                        TurboSpeedThrottleCard(
+                            speedLimitKbps = downloadSettings.speedLimitKbps,
+                            onSpeedLimitChanged = { newLimitKbps ->
+                                onUpdateDownloadSettings(
+                                    downloadSettings.copy(speedLimitKbps = newLimitKbps)
+                                )
+                            }
+                        )
+                    }
+
+                    item(key = "turbo_search", contentType = "search") {
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            placeholder = { Text("Search files, links, or categories...") },
+                            singleLine = true,
+                            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                            shape = RoundedCornerShape(24.dp),
                             modifier = Modifier
-                                .clip(RoundedCornerShape(14.dp))
-                                .clickable { onSelectFilter(filter) }
-                                .testTag("downloads_filter_${filter.name.lowercase()}")
+                                .fillMaxWidth()
+                                .testTag("downloads_search_input")
+                        )
+                    }
+
+                    item(key = "turbo_filters", contentType = "filters") {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
                         ) {
-                            Text(
-                                text = filter.label,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
-                                else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
-                            )
+                            DownloadFilter.entries.forEach { filter ->
+                                val selected = selectedFilter == filter
+                                val count = when (filter) {
+                                    DownloadFilter.ALL -> uiState.downloads.size
+                                    DownloadFilter.ACTIVE -> activeCount
+                                    DownloadFilter.QUEUED -> queuedCount
+                                    DownloadFilter.PAUSED -> pausedOrFailedCount
+                                    DownloadFilter.COMPLETED -> completedCount
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = if (selected) MaterialTheme.colorScheme.primaryContainer
+                                    else MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
+                                        else MaterialTheme.colorScheme.outlineVariant
+                                    ),
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .clickable { onSelectFilter(filter) }
+                                        .testTag("downloads_filter_${filter.name.lowercase()}")
+                                ) {
+                                    Text(
+                                        text = "${filter.label} ($count)",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+                                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                                    )
+                                }
+                            }
                         }
                     }
-                }
 
-                Spacer(Modifier.height(12.dp))
-
-                if (filtered.isEmpty()) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier.fillMaxSize()
-                    ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier.padding(24.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Download,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(44.dp)
-                            )
-                            Spacer(Modifier.height(10.dp))
-                            Text(
-                                text = if (searchQuery.isNotBlank()) "No downloads match \"$searchQuery\"."
-                                else "No downloads here yet. Tap + New download to start a multi-stream resumable transfer.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center
-                            )
+                    if (filtered.isEmpty()) {
+                        item(key = "turbo_empty", contentType = "empty") {
+                            Surface(
+                                shape = RoundedCornerShape(20.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 8.dp)
+                            ) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 32.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Download,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(44.dp)
+                                    )
+                                    Spacer(Modifier.height(10.dp))
+                                    Text(
+                                        text = when {
+                                            searchQuery.isNotBlank() ->
+                                                "No downloads match \"$searchQuery\"."
+                                            selectedFilter == DownloadFilter.ACTIVE ->
+                                                "No active transfers right now."
+                                            selectedFilter == DownloadFilter.PAUSED ->
+                                                "No paused or failed downloads."
+                                            selectedFilter == DownloadFilter.QUEUED ->
+                                                "No queued downloads waiting."
+                                            selectedFilter == DownloadFilter.COMPLETED ->
+                                                "No completed downloads yet."
+                                            else ->
+                                                "Tap + New download to start a multi-stream resumable transfer."
+                                        },
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+                            }
                         }
-                    }
-                } else {
-                    LazyColumn(
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        contentPadding = PaddingValues(bottom = 96.dp),
-                        modifier = Modifier.fillMaxSize()
-                    ) {
+                    } else {
                         items(filtered, key = { it.id }, contentType = { "download_card" }) { item ->
                             val isApk = item.fileName.endsWith(".apk", ignoreCase = true)
                             DownloadCard(
                                 item = item,
                                 isApk = isApk,
+                                threadCount = downloadSettings.defaultConnections,
                                 onCardClick = {
                                     if (item.status == DownloadStatus.COMPLETED) {
                                         if (isApk) onInstallApk(item) else viewingItem = item
@@ -470,7 +574,6 @@ fun DownloadsScreen(
             }
         }
 
-        // Extended FAB "+ New download"
         ExtendedFloatingActionButton(
             onClick = { showUrlDialog = true },
             icon = { Icon(Icons.Filled.Add, contentDescription = null) },
@@ -579,7 +682,7 @@ fun DownloadsScreen(
     if (showUrlDialog) {
         AlertDialog(
             onDismissRequest = { showUrlDialog = false },
-            title = { Text("New download") },
+            title = { Text("New Turbo download") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
@@ -615,7 +718,7 @@ fun DownloadsScreen(
                             showBatchDialog = true
                         }
                     ) {
-                        Icon(Icons.Filled.Layers, null, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Filled.Layers, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
                         Text("Need multiple links? Open Batch Download")
                     }
@@ -646,6 +749,7 @@ fun DownloadsScreen(
 private fun DownloadCard(
     item: DownloadItem,
     isApk: Boolean,
+    threadCount: Int,
     onCardClick: () -> Unit,
     onInspectInApp: () -> Unit,
     onTogglePauseResume: () -> Unit,
@@ -658,18 +762,31 @@ private fun DownloadCard(
         DownloadStatus.COMPLETED -> ShieldEmerald
         DownloadStatus.FAILED -> DangerRose
     }
+    val animatedProgress by animateFloatAsState(
+        targetValue = item.progress,
+        animationSpec = tween(durationMillis = 280),
+        label = "item_progress_${item.id}"
+    )
+    val remainingMb = (item.totalMb - item.downloadedMb).coerceAtLeast(0f)
+    val etaLabel = if (item.status == DownloadStatus.DOWNLOADING && remainingMb > 0f && item.speedBytesPerSec > 0L) {
+        formatDownloadEta(remainingMb, item.speedBytesPerSec)
+    } else ""
 
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        border = BorderStroke(
+            1.dp,
+            if (item.status == DownloadStatus.DOWNLOADING) VeltoCyan.copy(alpha = 0.45f)
+            else MaterialTheme.colorScheme.outlineVariant
+        ),
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(18.dp))
             .clickable { onCardClick() }
             .testTag("download_card_${item.id}")
     ) {
-        Column(modifier = Modifier.padding(14.dp)) {
+        Column(modifier = Modifier.padding(start = 14.dp, end = 6.dp, top = 12.dp, bottom = 12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     contentAlignment = Alignment.Center,
@@ -687,23 +804,45 @@ private fun DownloadCard(
                 }
                 Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = item.fileName,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = item.fileName,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        if (item.status == DownloadStatus.DOWNLOADING && threadCount > 1) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = VeltoCyan.copy(alpha = 0.16f)
+                            ) {
+                                Text(
+                                    text = "${threadCount}x",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = VeltoCyan,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                )
+                            }
+                        }
+                    }
                     val statusDetail = when {
                         item.status == DownloadStatus.COMPLETED && isApk -> "Tap to install APK"
                         item.status == DownloadStatus.COMPLETED -> "${item.category} · Completed"
+                        item.speedLabel.isNotBlank() && etaLabel.isNotBlank() ->
+                            "${item.speedLabel} · $etaLabel"
                         item.speedLabel.isNotBlank() -> item.speedLabel
                         else -> item.status.label
                     }
                     val sizeSummary = if (item.totalMb > 0f) {
                         String.format(
                             Locale.US,
-                            "%.1f MB / %.1f MB · %s",
+                            "%.1f / %.1f MB · %s",
                             item.downloadedMb,
                             item.totalMb,
                             statusDetail
@@ -723,6 +862,7 @@ private fun DownloadCard(
                             DownloadStatus.DOWNLOADING -> VeltoBlue
                             DownloadStatus.COMPLETED -> ShieldEmerald
                             DownloadStatus.FAILED -> DangerRose
+                            DownloadStatus.PAUSED -> WarningAmber
                             else -> MaterialTheme.colorScheme.onSurfaceVariant
                         },
                         maxLines = 1,
@@ -833,26 +973,39 @@ private fun DownloadCard(
                 item.status == DownloadStatus.PAUSED ||
                 item.status == DownloadStatus.QUEUED
             ) {
-                Spacer(Modifier.height(10.dp))
-                if (item.totalMb > 0f && item.status != DownloadStatus.QUEUED) {
-                    LinearProgressIndicator(
-                        progress = { item.progress },
-                        color = badgeColor,
-                        trackColor = MaterialTheme.colorScheme.surfaceVariant,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(6.dp)
-                            .clip(RoundedCornerShape(4.dp))
-                    )
-                } else {
-                    LinearProgressIndicator(
-                        color = badgeColor,
-                        trackColor = MaterialTheme.colorScheme.surfaceVariant,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(6.dp)
-                            .clip(RoundedCornerShape(4.dp))
-                    )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 10.dp, end = 8.dp)
+                ) {
+                    if (item.totalMb > 0f && item.status != DownloadStatus.QUEUED) {
+                        LinearProgressIndicator(
+                            progress = { animatedProgress },
+                            color = badgeColor,
+                            trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                        )
+                        Text(
+                            text = "${(animatedProgress * 100f).roundToInt()}%",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = badgeColor,
+                            fontWeight = FontWeight.Bold
+                        )
+                    } else {
+                        LinearProgressIndicator(
+                            color = badgeColor,
+                            trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                        )
+                    }
                 }
             }
         }

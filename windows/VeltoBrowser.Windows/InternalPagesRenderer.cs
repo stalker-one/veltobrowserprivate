@@ -3259,7 +3259,7 @@ public static class InternalPagesRenderer
       <div class="page-header">
         <div>
           <h1 class="page-title">Network Speed Test</h1>
-          <p class="page-sub">Live Cloudflare Anycast multi-stream throughput, jitter &amp; interface diagnostics.</p>
+          <p class="page-sub">Live multi-stream throughput, ping, jitter &amp; interface diagnostics.</p>
         </div>
         <div id="st-action-wrap">
           ${s.isRunning
@@ -3268,30 +3268,31 @@ public static class InternalPagesRenderer
         </div>
       </div>
 
-      <div class="speed-hero" style="grid-template-columns:minmax(320px,420px) 1fr;gap:20px;align-items:stretch">
-        <div class="gauge-card" style="padding:28px 22px;display:flex;flex-direction:column;align-items:center;justify-content:center;border-radius:24px">
-          <div class="st-gauge-wrap" style="margin-bottom:10px">
-            <canvas id="speed-canvas" style="width:310px;height:244px"></canvas>
+      <div class="speed-hero" style="grid-template-columns:minmax(330px,430px) 1fr;gap:20px;align-items:stretch">
+        <div class="gauge-card" style="background:linear-gradient(180deg,#061B22 0%,#0A2730 56%,#051318 100%);border:1px solid rgba(34,211,238,0.22);color:#f8fafc;padding:28px 22px;display:flex;flex-direction:column;align-items:center;justify-content:center;border-radius:26px">
+          <div style="font-size:11px;font-weight:800;letter-spacing:0.14em;color:#22d3ee;margin-bottom:6px;text-transform:uppercase">Velto Speed Engine</div>
+          <div class="st-gauge-wrap" style="margin-bottom:8px">
+            <canvas id="speed-canvas" style="width:316px;height:248px"></canvas>
             <div class="st-center-readout">
-              <div id="st-mbps" style="font-size:44px;font-weight:800;line-height:1;letter-spacing:-0.03em">${s.gaugeMbps > 0 ? s.gaugeMbps.toFixed(1) : "0.0"}</div>
-              <div style="font-size:11.5px;color:var(--muted);font-weight:700;letter-spacing:0.12em;margin-top:6px">MBPS</div>
+              <div id="st-mbps" style="font-size:48px;font-weight:800;line-height:1;letter-spacing:-0.03em;color:#f8fafc;font-variant-numeric:tabular-nums">${s.gaugeMbps > 0 ? s.gaugeMbps.toFixed(1) : "0.0"}</div>
+              <div style="font-size:11.5px;color:#94a3b8;font-weight:700;letter-spacing:0.14em;margin-top:6px">MBPS</div>
             </div>
           </div>
-          <div id="st-phase" style="font-size:13px;font-weight:700;color:${s.errorMessage ? 'var(--rose)' : 'var(--accent)'};margin-top:2px">${esc(s.errorMessage ? s.errorMessage : (s.phase || "Ready to measure"))}</div>
+          <div id="st-phase" style="font-size:13px;font-weight:700;color:${s.errorMessage ? '#fb7185' : '#22d3ee'};margin-top:2px">${esc(s.errorMessage ? s.errorMessage : (s.phase || "Ready to measure"))}</div>
           <div id="st-steps" class="st-phase-steps" style="margin-top:10px">${renderPhaseSteps(s)}</div>
-          <div style="margin-top:16px">
+          <div style="margin-top:18px">
             ${s.isRunning
-              ? `<button class="btn-danger" style="min-width:132px;height:44px;border-radius:999px;font-size:14px;font-weight:800;justify-content:center" onclick="send('velto_speedtest_stop')">Stop</button>`
-              : `<button class="btn-primary" style="min-width:132px;height:44px;border-radius:999px;font-size:15px;font-weight:800;justify-content:center;letter-spacing:0.06em" onclick="send('velto_speedtest_start')">GO</button>`}
+              ? `<button class="btn-danger" style="min-width:146px;height:46px;border-radius:999px;font-size:14px;font-weight:800;justify-content:center;letter-spacing:0.05em" onclick="send('velto_speedtest_stop')">Stop</button>`
+              : `<button style="min-width:146px;height:46px;border-radius:999px;border:none;background:linear-gradient(135deg,#06b6d4,#10b981);color:#04151a;font-size:15px;font-weight:900;cursor:pointer;letter-spacing:0.08em;box-shadow:0 8px 24px rgba(6,182,212,0.32)" onclick="send('velto_speedtest_start')">GO</button>`}
           </div>
         </div>
 
         <div style="display:flex;flex-direction:column;gap:14px;justify-content:center">
-          <div class="metrics-grid" style="grid-template-columns:repeat(2,minmax(140px,1fr));gap:12px">
-            <div class="metric-box" style="border-radius:18px;padding:18px"><div class="metric-lbl">PING</div><div id="st-ping" class="metric-val" style="font-size:28px">${s.pingMs > 0 ? s.pingMs.toFixed(0) : "--"}<span style="font-size:13px;color:var(--muted);font-weight:600;margin-left:4px">ms</span></div></div>
-            <div class="metric-box" style="border-radius:18px;padding:18px"><div class="metric-lbl">JITTER</div><div id="st-jitter" class="metric-val" style="font-size:28px">${s.jitterMs > 0 ? s.jitterMs.toFixed(1) : "--"}<span style="font-size:13px;color:var(--muted);font-weight:600;margin-left:4px">ms</span></div></div>
-            <div class="metric-box" style="border-radius:18px;padding:18px"><div class="metric-lbl">DOWNLOAD</div><div id="st-dl" class="metric-val" style="font-size:28px;color:var(--accent)">${s.downloadMbps > 0 ? s.downloadMbps.toFixed(1) : "--"}<span style="font-size:13px;color:var(--muted);font-weight:600;margin-left:4px">Mbps</span></div></div>
-            <div class="metric-box" style="border-radius:18px;padding:18px"><div class="metric-lbl">UPLOAD</div><div id="st-ul" class="metric-val" style="font-size:28px;color:var(--emerald)">${s.uploadMbps > 0 ? s.uploadMbps.toFixed(1) : "--"}<span style="font-size:13px;color:var(--muted);font-weight:600;margin-left:4px">Mbps</span></div></div>
+          <div class="metrics-grid" style="grid-template-columns:repeat(2,minmax(145px,1fr));gap:12px">
+            <div class="metric-box" style="border-radius:20px;padding:18px"><div class="metric-lbl">PING</div><div id="st-ping" class="metric-val" style="font-size:30px;font-variant-numeric:tabular-nums">${s.pingMs > 0 ? s.pingMs.toFixed(0) : "--"}<span style="font-size:13px;color:var(--muted);font-weight:600;margin-left:4px">ms</span></div></div>
+            <div class="metric-box" style="border-radius:20px;padding:18px"><div class="metric-lbl">JITTER</div><div id="st-jitter" class="metric-val" style="font-size:30px;font-variant-numeric:tabular-nums">${s.jitterMs > 0 ? s.jitterMs.toFixed(1) : "--"}<span style="font-size:13px;color:var(--muted);font-weight:600;margin-left:4px">ms</span></div></div>
+            <div class="metric-box" style="border-radius:20px;padding:18px"><div class="metric-lbl">DOWNLOAD</div><div id="st-dl" class="metric-val" style="font-size:30px;color:#06b6d4;font-variant-numeric:tabular-nums">${s.downloadMbps > 0 ? s.downloadMbps.toFixed(1) : "--"}<span style="font-size:13px;color:var(--muted);font-weight:600;margin-left:4px">Mbps</span></div></div>
+            <div class="metric-box" style="border-radius:20px;padding:18px"><div class="metric-lbl">UPLOAD</div><div id="st-ul" class="metric-val" style="font-size:30px;color:var(--emerald);font-variant-numeric:tabular-nums">${s.uploadMbps > 0 ? s.uploadMbps.toFixed(1) : "--"}<span style="font-size:13px;color:var(--muted);font-weight:600;margin-left:4px">Mbps</span></div></div>
           </div>
 
           <div class="diag-list" id="st-diag">
@@ -3302,19 +3303,50 @@ public static class InternalPagesRenderer
     `;
   };
 
+  let __vpnRegionFilter = "all";
+  let __vpnSearchQuery = "";
+  const VPN_REGION_MAP = {
+    US:"americas", CA:"americas", BR:"americas", MX:"americas", AR:"americas", CL:"americas",
+    GB:"europe", DE:"europe", NL:"europe", CH:"europe", FR:"europe", SE:"europe", NO:"europe", FI:"europe",
+    ES:"europe", IT:"europe", PL:"europe", IE:"europe", AT:"europe", BE:"europe", RO:"europe", CZ:"europe",
+    SG:"apac", JP:"apac", HK:"apac", KR:"apac", TW:"apac", IN:"apac", AU:"apac",
+    AE:"mea", TR:"mea", ZA:"mea"
+  };
+
+  window.__setVpnFilter = (f) => { __vpnRegionFilter = f; render(); };
+  window.__setVpnSearch = (q) => {
+    __vpnSearchQuery = String(q || "");
+    render();
+    const inp = document.getElementById("vpn-region-search");
+    if (inp) { inp.focus(); const len = inp.value.length; inp.setSelectionRange(len, len); }
+  };
+
   const renderVpn = () => {
     const v = state.vpn || { status: "disconnected", countryCode: "US", countryName: "United States", city: "New York", dnsPrimary: "1.1.1.1", dnsSecondary: "1.0.0.1", latencyMs: 34, customProxyHost: "", customProxyPort: "", publicIp: "Checking...", directIp: "", ipLocation: "Detecting...", isp: "—", statusNote: "", protocolLabel: "Direct", activeRelayCount: 0, localProxyPort: 0, isExitRelayActive: false, isError: false, isBusy: false, servers: [] };
     const isConnected = v.status === "connected" && !!v.isExitRelayActive;
     const isConnecting = v.status === "connecting";
     const isError = !!v.isError && !isConnected && !isConnecting;
-    const stateCls = isConnected ? "connected" : isConnecting ? "connecting" : isError ? "error" : "";
-    const statusColor = isConnected ? "var(--emerald)" : isConnecting ? "#f59e0b" : isError ? "var(--rose)" : "var(--text)";
-    const statusLabel = isConnected ? "Connected · IP Protected" : isConnecting ? "Connecting & Verifying..." : isError ? "Relay Unavailable" : "Disconnected";
+    const ringColor = isConnected ? "#10b981" : isConnecting ? "#f59e0b" : isError ? "#fb7185" : "#22d3ee";
+    const statusLabel = isConnected ? "Connected · IP Protected" : isConnecting ? "Connecting & Verifying..." : isError ? "Relay Unavailable" : "Ready to Protect";
     const directLabel = v.directIp || (!isConnected && v.publicIp && v.publicIp !== "Checking..." ? v.publicIp : "Detecting...");
     const exitLabel = isConnected ? (v.publicIp || "Verified") : "Not Active";
     const ipChanged = isConnected && v.directIp && v.publicIp && v.directIp !== v.publicIp;
 
-    const serverCards = (v.servers || []).map(s => {
+    const allServers = v.servers || [];
+    const q = (__vpnSearchQuery || "").trim().toLowerCase();
+    const filteredServers = allServers.filter(s => {
+      if (q && !String(s.countryName).toLowerCase().includes(q) && !String(s.code).toLowerCase().includes(q) && !String(s.city).toLowerCase().includes(q)) return false;
+      if (__vpnRegionFilter === "fast") return Number(s.latencyMs || 999) < 60;
+      if (__vpnRegionFilter === "all") return true;
+      return VPN_REGION_MAP[String(s.code || "").toUpperCase()] === __vpnRegionFilter;
+    });
+
+    const chipBtn = (id, label) => {
+      const active = __vpnRegionFilter === id;
+      return `<button onclick="window.__setVpnFilter('${id}')" style="padding:7px 14px;border-radius:999px;font-size:12px;font-weight:700;cursor:pointer;border:1px solid ${active ? "#06b6d4" : "var(--border)"};background:${active ? "rgba(6,182,212,0.14)" : "var(--card)"};color:${active ? "#0891b2" : "var(--muted)"}">${label}</button>`;
+    };
+
+    const serverCards = filteredServers.map(s => {
       const selected = s.code === v.countryCode;
       return `
         <button class="vpn-server-card ${selected ? "selected" : ""}" onclick="send('velto_vpn_select_country',{code:'${esc(s.code)}'})">
@@ -3323,7 +3355,7 @@ public static class InternalPagesRenderer
               <span class="vpn-cc-pill">${esc(s.code)}</span>
               <span style="font-weight:700;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(s.countryName)}</span>
             </span>
-            <span style="font-size:11px;font-weight:700;color:${selected ? "var(--emerald)" : "var(--muted)"}">${s.latencyMs} ms</span>
+            <span style="font-size:11px;font-weight:700;color:${selected ? "var(--emerald)" : (s.latencyMs < 60 ? "#10b981" : "var(--muted)")}">${s.latencyMs} ms</span>
           </div>
           <div style="font-size:11.5px;color:var(--muted);margin-top:6px">${esc(s.city)} · DNS ${esc(s.dnsPrimary)}</div>
         </button>
@@ -3334,7 +3366,7 @@ public static class InternalPagesRenderer
       <div class="page-header">
         <div>
           <h1 class="page-title">Velto VPN</h1>
-          <p class="page-sub">Route browser traffic through a verified proxy relay with live exit-IP verification before connecting.</p>
+          <p class="page-sub">Encrypted browser tunnel with QUIC/WebRTC leak protection and live exit-IP verification.</p>
         </div>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
           <button class="btn-soft" onclick="send('velto_vpn_refresh_ip')">Refresh IP</button>
@@ -3342,35 +3374,39 @@ public static class InternalPagesRenderer
         </div>
       </div>
 
-      <div class="vpn-hero ${stateCls}" style="flex-direction:column;text-align:center;padding:30px 24px;border-radius:26px;gap:14px">
-        <button onclick="${isConnected ? "send('velto_vpn_disconnect')" : `send('velto_vpn_connect',{code:'${esc(v.countryCode)}',proxyHost:(document.getElementById('vpn-proxy-host')?.value||''),proxyPort:(document.getElementById('vpn-proxy-port')?.value||'')})`}" ${isConnecting ? "disabled" : ""} style="width:108px;height:108px;border-radius:999px;border:3px solid ${isConnected ? "var(--emerald)" : isConnecting ? "#f59e0b" : "var(--border-strong)"};background:${isConnected ? "rgba(19,115,51,0.14)" : isConnecting ? "rgba(217,119,6,0.14)" : "var(--card-soft)"};display:inline-flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;cursor:pointer;transition:transform .16s ease,border-color .16s ease">
-          ${iconSvg("vpn", 34, isConnected ? "var(--emerald)" : isConnecting ? "#f59e0b" : isError ? "var(--rose)" : "var(--accent)")}
-          <span style="font-size:11px;font-weight:800;letter-spacing:0.06em;color:${statusColor}">${isConnected ? "ON" : isConnecting ? "..." : "TAP"}</span>
-        </button>
-        <div>
-          <div style="display:flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap">
-            <span style="font-size:22px;font-weight:800;color:${statusColor}">${statusLabel}</span>
-            <span class="pill ${isConnected ? "ok" : isError ? "bad" : "accent"}">${esc(v.protocolLabel || "Direct")}</span>
-          </div>
-          <div style="font-size:13px;color:var(--muted);margin-top:6px;max-width:560px;line-height:1.45">${esc(v.statusNote || "Tap the shield button or choose Auto Fastest Relay to route browser traffic through a verified exit IP.")}</div>
+      <div style="background:linear-gradient(180deg,#061B22 0%,#0A2730 56%,#051318 100%);border:1px solid ${isConnected ? "rgba(16,185,129,0.45)" : isError ? "rgba(251,113,133,0.45)" : "rgba(34,211,238,0.25)"};border-radius:28px;padding:30px 24px;display:flex;flex-direction:column;align-items:center;text-align:center;gap:14px;color:#f8fafc;margin-bottom:16px">
+        <div style="display:inline-flex;align-items:center;gap:8px;padding:5px 12px;border-radius:999px;background:rgba(14,43,53,0.85);border:1px solid rgba(255,255,255,0.12);font-size:11.5px;font-weight:700;letter-spacing:0.06em">
+          <span style="width:8px;height:8px;border-radius:99px;background:${ringColor}"></span>
+          <span>${esc(v.countryName)} (${esc(v.countryCode)}) · ${esc(v.protocolLabel || "Direct")}</span>
         </div>
+
+        <button onclick="${isConnected ? "send('velto_vpn_disconnect')" : `send('velto_vpn_connect',{code:'${esc(v.countryCode)}',proxyHost:(document.getElementById('vpn-proxy-host')?.value||''),proxyPort:(document.getElementById('vpn-proxy-port')?.value||'')})`}" ${isConnecting ? "disabled" : ""} style="width:128px;height:128px;border-radius:999px;border:3px solid ${ringColor};box-shadow:0 0 0 10px ${isConnected ? "rgba(16,185,129,0.12)" : isError ? "rgba(251,113,133,0.10)" : "rgba(34,211,238,0.10)"},0 0 0 22px rgba(255,255,255,0.03);background:#0E2B35;display:inline-flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;cursor:pointer;transition:transform .16s ease,border-color .16s ease">
+          ${iconSvg("vpn", 40, ringColor)}
+          <span style="font-size:11px;font-weight:900;letter-spacing:0.1em;color:${ringColor}">${isConnected ? "PROTECTED" : isConnecting ? "CONNECTING" : "TAP"}</span>
+        </button>
+
+        <div>
+          <div style="font-size:24px;font-weight:800;color:${ringColor}">${statusLabel}</div>
+          <div style="font-size:13px;color:#cbd5e1;margin-top:6px;max-width:600px;line-height:1.45">${esc(v.statusNote || "Tap the shield button or choose Auto Fastest Relay to route all browser tabs through a verified exit IP.")}</div>
+        </div>
+
         <div style="display:flex;gap:10px;flex-wrap:wrap;justify-content:center">
           ${isConnected
-            ? `<button class="btn-danger" style="border-radius:999px;padding:10px 22px" onclick="send('velto_vpn_disconnect')">Disconnect</button>`
-            : `<button class="btn-primary" style="border-radius:999px;padding:10px 22px" ${isConnecting ? "disabled" : ""} onclick="send('velto_vpn_connect',{code:'${esc(v.countryCode)}',proxyHost:(document.getElementById('vpn-proxy-host')?.value||''),proxyPort:(document.getElementById('vpn-proxy-port')?.value||'')})">${isConnecting ? "Verifying..." : "Connect " + esc(v.countryCode)}</button>`}
-          <button class="btn-soft" style="border-radius:999px;padding:10px 18px" ${isConnecting ? "disabled" : ""} onclick="send('velto_vpn_connect_auto')">Auto Fastest Relay</button>
+            ? `<button class="btn-danger" style="border-radius:999px;padding:11px 26px;font-weight:800" onclick="send('velto_vpn_disconnect')">Disconnect</button>`
+            : `<button style="border-radius:999px;padding:11px 26px;border:none;background:linear-gradient(135deg,#06b6d4,#10b981);color:#04151a;font-size:13.5px;font-weight:900;cursor:pointer" ${isConnecting ? "disabled" : ""} onclick="send('velto_vpn_connect',{code:'${esc(v.countryCode)}',proxyHost:(document.getElementById('vpn-proxy-host')?.value||''),proxyPort:(document.getElementById('vpn-proxy-port')?.value||'')})">${isConnecting ? "Verifying..." : "Connect " + esc(v.countryCode)}</button>`}
+          <button style="border-radius:999px;padding:11px 20px;border:1px solid rgba(255,255,255,0.2);background:rgba(14,43,53,0.75);color:#f8fafc;font-size:13px;font-weight:700;cursor:pointer" ${isConnecting ? "disabled" : ""} onclick="send('velto_vpn_connect_auto')">⚡ Auto Fastest Relay</button>
         </div>
       </div>
 
       <div class="vpn-compare">
         <div class="metric-box">
           <div class="metric-lbl">Direct (Real) IP</div>
-          <div class="metric-val" style="font-size:19px">${esc(directLabel)}</div>
+          <div class="metric-val" style="font-size:19px;font-variant-numeric:tabular-nums">${esc(directLabel)}</div>
           <div style="font-size:11.5px;color:var(--muted);margin-top:4px">${isConnected ? "Hidden from websites while tunneled" : esc(v.ipLocation)}</div>
         </div>
-        <div class="metric-box" style="border-color:${isConnected ? "rgba(16,185,129,0.45)" : "var(--border)"}">
+        <div class="metric-box" style="border-color:${isConnected ? "rgba(16,185,129,0.5)" : "var(--border)"}">
           <div class="metric-lbl">WebView2 Exit IP</div>
-          <div class="metric-val" style="font-size:19px;color:${isConnected ? "var(--emerald)" : "var(--muted)"}">${esc(exitLabel)}</div>
+          <div class="metric-val" style="font-size:19px;color:${isConnected ? "var(--emerald)" : "var(--muted)"};font-variant-numeric:tabular-nums">${esc(exitLabel)}</div>
           <div style="font-size:11.5px;color:${ipChanged ? "var(--emerald)" : "var(--muted)"};margin-top:4px">${ipChanged ? "Verified different from your real IP" : (isConnected ? esc(v.ipLocation) : "Websites see your direct IP")}</div>
         </div>
         <div class="metric-box">
@@ -3383,24 +3419,32 @@ public static class InternalPagesRenderer
       <div class="card" style="margin-bottom:16px">
         <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px">
           <div>
-            <div style="font-weight:800;font-size:14px">Custom HTTP / SOCKS5 Proxy (Optional)</div>
-            <div style="font-size:12px;color:var(--muted);margin-top:2px">Free public relays can be slow or drop occasionally. Paste your own <code style="color:var(--accent)">socks5://host:port</code> or <code style="color:var(--accent)">http://host:port</code> for rock-solid speed.</div>
+            <div style="font-weight:800;font-size:14px">Custom HTTP / SOCKS5 / SOCKS4 Proxy (Optional)</div>
+            <div style="font-size:12px;color:var(--muted);margin-top:2px">Paste your own <code style="color:var(--accent)">socks5://host:port</code>, <code style="color:var(--accent)">socks4://host:port</code>, or <code style="color:var(--accent)">http://host:port</code> for dedicated fast speed.</div>
           </div>
-          ${v.localProxyPort > 0 ? `<span class="pill accent">Local Forwarder 127.0.0.1:${v.localProxyPort}</span>` : ""}
+          ${v.localProxyPort > 0 ? `<span class="pill accent">Tunnel Port 127.0.0.1:${v.localProxyPort}</span>` : ""}
         </div>
-        <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:4px">
-          <input id="vpn-proxy-host" class="input-field" style="flex:2;min-width:210px" placeholder="e.g. socks5://185.199.108.42:1080 or 185.199.108.42" value="${esc(v.customProxyHost || "")}" />
+        <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:6px">
+          <input id="vpn-proxy-host" class="input-field" style="flex:2;min-width:210px" placeholder="e.g. socks5://185.199.108.42:1080 or http://host:8080" value="${esc(v.customProxyHost || "")}" />
           <input id="vpn-proxy-port" class="input-field" style="flex:1;min-width:110px" placeholder="Port (if omitted)" value="${esc(v.customProxyPort || "")}" />
           <button class="btn-primary" ${isConnecting ? "disabled" : ""} onclick="send('velto_vpn_connect',{code:'${esc(v.countryCode)}',proxyHost:(document.getElementById('vpn-proxy-host')?.value||''),proxyPort:(document.getElementById('vpn-proxy-port')?.value||'')})">Test &amp; Connect</button>
         </div>
       </div>
 
-      <div style="display:flex;align-items:center;justify-content:space-between;margin:10px 0 10px">
-        <div style="font-weight:800;font-size:13.5px;letter-spacing:0.01em">Global Relay Regions (${(v.servers || []).length})</div>
-        <div style="font-size:11.5px;color:var(--muted)">Select a region and click Connect to verify live relays</div>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:12px 0">
+        <div style="font-weight:800;font-size:14px">Global Relay Regions (${filteredServers.length} / ${allServers.length})</div>
+        <input id="vpn-region-search" class="input-field" style="max-width:260px;padding:7px 12px;font-size:12.5px" placeholder="Search country, city, or code..." value="${esc(__vpnSearchQuery)}" oninput="window.__setVpnSearch(this.value)" />
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">
+        ${chipBtn("all", `All (${allServers.length})`)}
+        ${chipBtn("fast", "Fast <60ms")}
+        ${chipBtn("americas", "Americas")}
+        ${chipBtn("europe", "Europe")}
+        ${chipBtn("apac", "Asia-Pacific")}
+        ${chipBtn("mea", "ME & Africa")}
       </div>
       <div class="vpn-server-grid">
-        ${serverCards}
+        ${serverCards || `<div style="grid-column:1/-1;padding:24px;text-align:center;color:var(--muted);background:var(--card);border-radius:16px;border:1px solid var(--border)">No matching regions found.</div>`}
       </div>
     `;
   };

@@ -386,34 +386,34 @@ private fun HistoryRowCard(
             )
             IconButton(
                 onClick = onOpenNewTab,
-                modifier = Modifier.size(36.dp)
+                modifier = Modifier.size(48.dp)
             ) {
                 Icon(
                     Icons.AutoMirrored.Filled.OpenInNew,
                     contentDescription = "Open in new tab",
-                    modifier = Modifier.size(16.dp)
+                    modifier = Modifier.size(18.dp)
                 )
             }
             IconButton(
                 onClick = onCopy,
-                modifier = Modifier.size(36.dp)
+                modifier = Modifier.size(48.dp)
             ) {
                 Icon(
                     Icons.Filled.ContentCopy,
                     contentDescription = "Copy URL",
-                    modifier = Modifier.size(16.dp)
+                    modifier = Modifier.size(18.dp)
                 )
             }
             IconButton(
                 onClick = onRemove,
                 modifier = Modifier
-                    .size(36.dp)
+                    .size(48.dp)
                     .testTag("remove_history_${item.id}")
             ) {
                 Icon(
                     Icons.Filled.Close,
                     contentDescription = "Remove history item",
-                    modifier = Modifier.size(17.dp)
+                    modifier = Modifier.size(18.dp)
                 )
             }
         }

@@ -78,6 +78,19 @@ class FastDownloadEngine(
     private val pauseRequestedIds = ConcurrentHashMap.newKeySet<String>()
     private val deleteRequestedIds = ConcurrentHashMap.newKeySet<String>()
 
+    // -1L means unset (fall back to per-call parameter); >= 0L overrides all active transfers live (0L = unlimited).
+    @Volatile
+    private var globalSpeedLimitBytesPerSec: Long = -1L
+
+    fun setGlobalSpeedLimit(bytesPerSec: Long) {
+        globalSpeedLimitBytesPerSec = bytesPerSec.coerceAtLeast(0L)
+    }
+
+    private fun resolveLiveSpeedLimit(fallbackBytesPerSec: Long): Long {
+        val global = globalSpeedLimitBytesPerSec
+        return if (global >= 0L) global else fallbackBytesPerSec.coerceAtLeast(0L)
+    }
+
     private val stagingDir: File by lazy {
         File(context.filesDir, "velto_downloads").apply { mkdirs() }
     }
@@ -178,9 +191,12 @@ class FastDownloadEngine(
                     }
 
                     downloadedCounter.set(sumProgress(chunkProgress))
-                    val perStreamLimit = if (speedLimitBytesPerSec > 0L && chunkCount > 0) {
-                        (speedLimitBytesPerSec / chunkCount).coerceAtLeast(1024L)
-                    } else 0L
+                    val liveLimitProvider: () -> Long = {
+                        val totalLimit = resolveLiveSpeedLimit(speedLimitBytesPerSec)
+                        if (totalLimit > 0L && chunkCount > 0) {
+                            (totalLimit / chunkCount).coerceAtLeast(1024L)
+                        } else 0L
+                    }
                     try {
                         downloadParallelToRandomAccessFile(
                             url = probe.resolvedUrl.ifBlank { url },
@@ -192,7 +208,7 @@ class FastDownloadEngine(
                             proxy = VpnManager.activeHttpProxy(),
                             withCookies = true,
                             isStopped = { pauseRequestedIds.contains(id) || deleteRequestedIds.contains(id) },
-                            perStreamSpeedLimitBytes = perStreamLimit,
+                            perStreamSpeedLimitProvider = liveLimitProvider,
                             onCheckpoint = {
                                 writeParallelMeta(metaFile, totalBytes, chunkCount, chunkProgress)
                             }
@@ -221,7 +237,7 @@ class FastDownloadEngine(
                             expectedTotalBytes = totalBytes,
                             acceptRanges = probe.acceptRanges,
                             downloadedCounter = downloadedCounter,
-                            speedLimitBytesPerSec = speedLimitBytesPerSec
+                            speedLimitProvider = { resolveLiveSpeedLimit(speedLimitBytesPerSec) }
                         )
                     }
                 }
@@ -667,7 +683,7 @@ class FastDownloadEngine(
         expectedTotalBytes: Long,
         acceptRanges: Boolean,
         downloadedCounter: AtomicLong,
-        speedLimitBytesPerSec: Long = 0L
+        speedLimitProvider: () -> Long = { 0L }
     ) = coroutineScope {
         val canAttemptResume = resumeFromByte > 0L && acceptRanges
         val conn = openHttpConnection(url, method = "GET", proxy = VpnManager.activeHttpProxy(), withCookies = true).apply {
@@ -687,24 +703,32 @@ class FastDownloadEngine(
             if (!appendMode) {
                 downloadedCounter.set(0L)
             }
-            val buffer = ByteArray(if (speedLimitBytesPerSec in 1L..256_000L) 16 * 1024 else IO_BUFFER_SIZE)
+            val buffer = ByteArray(IO_BUFFER_SIZE)
             var throttleWindowStartNs = System.nanoTime()
             var throttleWindowBytes = 0L
+            var lastAppliedLimit = speedLimitProvider()
             conn.inputStream.use { input ->
                 FileOutputStream(targetFile, appendMode).use { output ->
                     while (isActive && !pauseRequestedIds.contains(id) && !deleteRequestedIds.contains(id)) {
-                        val read = input.read(buffer)
+                        val liveLimit = speedLimitProvider()
+                        if (liveLimit != lastAppliedLimit) {
+                            lastAppliedLimit = liveLimit
+                            throttleWindowStartNs = System.nanoTime()
+                            throttleWindowBytes = 0L
+                        }
+                        val maxChunk = if (liveLimit in 1L..256_000L) 16 * 1024 else buffer.size
+                        val read = input.read(buffer, 0, maxChunk)
                         if (read <= 0) break
                         output.write(buffer, 0, read)
                         downloadedCounter.addAndGet(read.toLong())
-                        if (speedLimitBytesPerSec > 0L) {
+                        if (liveLimit > 0L) {
                             throttleWindowBytes += read
-                            val expectedMs = (throttleWindowBytes * 1000L) / speedLimitBytesPerSec
+                            val expectedMs = (throttleWindowBytes * 1000L) / liveLimit
                             val elapsedMs = (System.nanoTime() - throttleWindowStartNs) / 1_000_000L
                             if (expectedMs > elapsedMs) {
-                                delay((expectedMs - elapsedMs).coerceAtMost(1000L))
+                                delay((expectedMs - elapsedMs).coerceAtMost(500L))
                             }
-                            if (elapsedMs > 2000L) {
+                            if (elapsedMs > 1500L) {
                                 throttleWindowStartNs = System.nanoTime()
                                 throttleWindowBytes = 0L
                             }
@@ -878,7 +902,7 @@ class FastDownloadEngine(
             proxy: Proxy?,
             withCookies: Boolean,
             isStopped: () -> Boolean,
-            perStreamSpeedLimitBytes: Long = 0L,
+            perStreamSpeedLimitProvider: () -> Long = { 0L },
             onCheckpoint: () -> Unit = {}
         ) = coroutineScope {
             val ranges = computeChunkRanges(totalBytes, chunkCount)
@@ -904,15 +928,23 @@ class FastDownloadEngine(
                                 throw IOException("Server returned HTTP $code for stream ${range.index}")
                             }
 
-                            val buffer = ByteArray(if (perStreamSpeedLimitBytes in 1L..256_000L) 16 * 1024 else IO_BUFFER_SIZE)
+                            val buffer = ByteArray(IO_BUFFER_SIZE)
                             var remaining = range.expectedSize - alreadyDone
                             var throttleStartNs = System.nanoTime()
                             var throttleBytes = 0L
+                            var lastAppliedLimit = perStreamSpeedLimitProvider()
                             RandomAccessFile(partFile, "rw").use { raf ->
                                 raf.seek(requestStart)
                                 conn.inputStream.use { input ->
                                     while (isActive && !isStopped() && remaining > 0L) {
-                                        val toRead = minOf(buffer.size.toLong(), remaining).toInt()
+                                        val livePerStreamLimit = perStreamSpeedLimitProvider()
+                                        if (livePerStreamLimit != lastAppliedLimit) {
+                                            lastAppliedLimit = livePerStreamLimit
+                                            throttleStartNs = System.nanoTime()
+                                            throttleBytes = 0L
+                                        }
+                                        val maxChunk = if (livePerStreamLimit in 1L..256_000L) 16 * 1024 else buffer.size
+                                        val toRead = minOf(maxChunk.toLong(), remaining).toInt()
                                         val read = input.read(buffer, 0, toRead)
                                         if (read <= 0) break
                                         raf.write(buffer, 0, read)
@@ -923,14 +955,14 @@ class FastDownloadEngine(
                                         if (totalStep % (512L * 1024L) < IO_BUFFER_SIZE) {
                                             onCheckpoint()
                                         }
-                                        if (perStreamSpeedLimitBytes > 0L) {
+                                        if (livePerStreamLimit > 0L) {
                                             throttleBytes += read
-                                            val expectedMs = (throttleBytes * 1000L) / perStreamSpeedLimitBytes
+                                            val expectedMs = (throttleBytes * 1000L) / livePerStreamLimit
                                             val elapsedMs = (System.nanoTime() - throttleStartNs) / 1_000_000L
                                             if (expectedMs > elapsedMs) {
-                                                delay((expectedMs - elapsedMs).coerceAtMost(1000L))
+                                                delay((expectedMs - elapsedMs).coerceAtMost(500L))
                                             }
-                                            if (elapsedMs > 2000L) {
+                                            if (elapsedMs > 1500L) {
                                                 throttleStartNs = System.nanoTime()
                                                 throttleBytes = 0L
                                             }

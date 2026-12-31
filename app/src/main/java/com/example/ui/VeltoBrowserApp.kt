@@ -109,14 +109,49 @@ import com.example.vpn.VpnManager
 import com.example.widgets.VeltoWidgetHelper
 import android.app.Activity
 import android.speech.RecognizerIntent
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Bedtime
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.EnhancedEncryption
+import androidx.compose.material.icons.filled.Extension
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.VerticalSplit
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.Workspaces
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import com.example.model.BrowserTab
+import com.example.model.MouseGestureAction
+import com.example.model.ShortcutAction
+import com.example.model.SplitViewOrientation
 import com.example.ui.components.AddBookmarkDialog
 import com.example.ui.components.AndroidBrowserShell
 import com.example.ui.components.ClearBrowsingDataDialog
+import com.example.ui.components.CommandPaletteDialog
+import com.example.ui.components.CommandPaletteItem
 import com.example.ui.components.DesktopBrowserShell
 import com.example.ui.components.DetectedMediaSheet
 import com.example.ui.components.DownloadSettingsDialog
+import com.example.ui.components.KeyboardShortcutManager
+import com.example.ui.components.MouseGestureLayer
+import com.example.ui.components.MouseGestureManager
 import com.example.ui.components.PageQrCodeDialog
 import com.example.ui.components.QrBarcodeScannerDialog
+import com.example.ui.components.SplitViewWorkspace
 import com.example.ui.components.ThemeStudioSheet
 import com.example.ui.components.UserscriptsQuickSheet
 import com.example.ui.components.VeltoAiSheet
@@ -295,15 +330,44 @@ private fun AuthenticatedVeltoBrowser(
     var clearDialogCookiesCacheOnly by rememberSaveable { mutableStateOf(false) }
     var appliedStartupBehavior by rememberSaveable { mutableStateOf(false) }
 
+    var shortcutBindings by remember { mutableStateOf(KeyboardShortcutManager.loadBindings(context)) }
+    var mouseGestureMappings by remember { mutableStateOf(MouseGestureManager.loadMappings(context)) }
+
     val lifecycleOwner = LocalLifecycleOwner.current
-    LaunchedEffect(engineState.tabs, engineState.activeTabId, engineState.recentlyClosedTabs) {
+    LaunchedEffect(
+        engineState.tabs,
+        engineState.activeTabId,
+        engineState.recentlyClosedTabs,
+        engineState.workspaces,
+        engineState.activeWorkspaceId,
+        engineState.tabGroups
+    ) {
         BrowserEngineState.persistSessionToDisk(
             context = context,
             tabs = engineState.tabs,
             activeTabId = engineState.activeTabId,
             recentlyClosedTabs = engineState.recentlyClosedTabs,
+            workspaces = engineState.workspaces,
+            activeWorkspaceId = engineState.activeWorkspaceId,
+            tabGroups = engineState.tabGroups,
             commitNow = false
         )
+    }
+    // Periodic automatic tab unloading (Memory Saver) respecting pinned, split, active & downloading tabs
+    LaunchedEffect(uiState.settings.autoUnloadMinutes, uiState.activeDownloadCount) {
+        val threshold = uiState.settings.autoUnloadMinutes
+        if (threshold > 0) {
+            while (true) {
+                kotlinx.coroutines.delay(60_000L)
+                val protectedIds = if (latestUiState.activeDownloadCount > 0) {
+                    setOf(engineState.activeTabId)
+                } else emptySet()
+                val unloaded = engineState.unloadInactiveTabs(threshold, protectedTabIds = protectedIds)
+                if (unloaded > 0) {
+                    viewModel.showToast("Put $unloaded inactive tab${if (unloaded == 1) "" else "s"} to sleep")
+                }
+            }
+        }
     }
     DisposableEffect(lifecycleOwner, engineState, context) {
         val observer = LifecycleEventObserver { _, event ->
@@ -313,6 +377,9 @@ private fun AuthenticatedVeltoBrowser(
                     tabs = engineState.tabs,
                     activeTabId = engineState.activeTabId,
                     recentlyClosedTabs = engineState.recentlyClosedTabs,
+                    workspaces = engineState.workspaces,
+                    activeWorkspaceId = engineState.activeWorkspaceId,
+                    tabGroups = engineState.tabGroups,
                     commitNow = true
                 )
             }
@@ -324,6 +391,9 @@ private fun AuthenticatedVeltoBrowser(
                 tabs = engineState.tabs,
                 activeTabId = engineState.activeTabId,
                 recentlyClosedTabs = engineState.recentlyClosedTabs,
+                workspaces = engineState.workspaces,
+                activeWorkspaceId = engineState.activeWorkspaceId,
+                tabGroups = engineState.tabGroups,
                 commitNow = true
             )
             lifecycleOwner.lifecycle.removeObserver(observer)
@@ -618,6 +688,8 @@ private fun AuthenticatedVeltoBrowser(
     val backHandlerEnabled by remember(drawerState, engineState, uiState.showAiSheet, uiState.showUpdateModal, uiState.showShieldDashboard) {
         derivedStateOf {
             drawerState.isOpen ||
+                engineState.showCommandPalette ||
+                engineState.isDistractionFreeMode ||
                 engineState.showFindInPage ||
                 engineState.showSearchOverlay ||
                 uiState.showShieldDashboard ||
@@ -631,6 +703,8 @@ private fun AuthenticatedVeltoBrowser(
     BackHandler(enabled = backHandlerEnabled) {
         when {
             drawerState.isOpen -> scope.launch { drawerState.close() }
+            engineState.showCommandPalette -> engineState.setCommandPaletteVisible(false)
+            engineState.isDistractionFreeMode -> engineState.updateDistractionFreeMode(false)
             engineState.showFindInPage -> engineState.setFindInPageVisible(false)
             engineState.showSearchOverlay -> engineState.setSearchOverlayVisible(false)
             uiState.showShieldDashboard -> viewModel.dismissShieldDashboard()
@@ -682,7 +756,36 @@ private fun AuthenticatedVeltoBrowser(
             }
         ) {
             Surface(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .onPreviewKeyEvent { keyEvent ->
+                        val matched = KeyboardShortcutManager.matchAction(keyEvent, shortcutBindings)
+                            ?: return@onPreviewKeyEvent false
+                        when (matched) {
+                            ShortcutAction.NEW_TAB -> onNewTab(false)
+                            ShortcutAction.NEW_INCOGNITO_TAB -> onNewTab(true)
+                            ShortcutAction.CLOSE_TAB -> engineState.closeTab(engineState.activeTabId)
+                            ShortcutAction.REOPEN_CLOSED_TAB -> onReopenClosedTab()
+                            ShortcutAction.NEXT_TAB -> engineState.cycleActiveTab(1)
+                            ShortcutAction.PREV_TAB -> engineState.cycleActiveTab(-1)
+                            ShortcutAction.RELOAD_PAGE -> reloadActiveTab()
+                            ShortcutAction.FOCUS_ADDRESS_BAR -> engineState.triggerFocusAddressBar()
+                            ShortcutAction.COMMAND_PALETTE -> engineState.setCommandPaletteVisible(!engineState.showCommandPalette)
+                            ShortcutAction.TOGGLE_SPLIT_VIEW -> {
+                                if (engineState.isSplitViewEnabled) engineState.exitSplitView()
+                                else engineState.openSplitView()
+                            }
+                            ShortcutAction.NEXT_WORKSPACE -> engineState.cycleWorkspace(1)
+                            ShortcutAction.TOGGLE_SIDEBAR -> {
+                                scope.launch {
+                                    if (drawerState.isOpen) drawerState.close() else drawerState.open()
+                                }
+                            }
+                            ShortcutAction.TOGGLE_ZEN_MODE -> engineState.toggleDistractionFreeMode()
+                            ShortcutAction.FIND_IN_PAGE -> onOpenFindInPage()
+                        }
+                        true
+                    },
                 color = MaterialTheme.colorScheme.background,
                 contentColor = MaterialTheme.colorScheme.onBackground
             ) {
@@ -747,30 +850,90 @@ private fun AuthenticatedVeltoBrowser(
                             isIncognito = isIncognitoTheme,
                             incognitoTabCount = engineState.incognitoTabCount,
                             onToggleIncognitoMode = onToggleIncognitoMode,
-                            onExitIncognitoAndClear = onExitIncognitoAndClear
-                        ) {
-                            VeltoPageViewport(
-                                engineState = engineState,
-                                uiState = uiState,
-                                isDesktopMode = true,
-                                viewModel = viewModel,
-                                navigateUrl = navigateUrl,
-                                navigateInput = navigateInput,
-                                onSignOut = onSignOutAction,
-                                onOpenThemeStudio = { showThemeStudioSheet = true },
-                                onOpenUserscripts = { showUserscriptsSheet = true },
-                                onOpenDownloadSettings = { showDownloadSettingsDialog = true },
-                                onOpenClearAllData = {
-                                    clearDialogCookiesCacheOnly = false
-                                    viewModel.refreshCacheSizeEstimate()
-                                    engineState.setClearHistoryDialogVisible(true)
-                                },
-                                onOpenClearCookiesCache = {
-                                    clearDialogCookiesCacheOnly = true
-                                    viewModel.refreshCacheSizeEstimate()
-                                    engineState.setClearHistoryDialogVisible(true)
+                            onExitIncognitoAndClear = onExitIncognitoAndClear,
+                            workspaces = engineState.workspaces,
+                            activeWorkspaceId = engineState.activeWorkspaceId,
+                            tabGroups = engineState.tabGroups,
+                            isSplitViewEnabled = engineState.isSplitViewEnabled,
+                            isDistractionFreeMode = engineState.isDistractionFreeMode,
+                            focusAddressBarNonce = engineState.focusAddressBarNonce,
+                            onSelectWorkspace = engineState::selectWorkspace,
+                            onCreateWorkspace = { name, colorHex ->
+                                engineState.createWorkspace(name, colorHex = colorHex)
+                            },
+                            onDeleteWorkspace = { wsId ->
+                                if (!engineState.deleteWorkspace(wsId)) {
+                                    viewModel.showToast("At least one workspace is required")
                                 }
-                            )
+                            },
+                            onMoveTabToWorkspace = engineState::moveTabToWorkspace,
+                            onDuplicateTab = engineState::duplicateTab,
+                            onTogglePinTab = { id ->
+                                val pinned = engineState.togglePinTab(id)
+                                viewModel.showToast(if (pinned) "Tab pinned" else "Tab unpinned")
+                            },
+                            onUnloadTab = { id ->
+                                if (engineState.unloadTab(id)) {
+                                    viewModel.showToast("Tab put to sleep to save memory")
+                                }
+                            },
+                            onCreateTabGroup = { name, colorHex, initialTabId ->
+                                engineState.createTabGroup(name, colorHex, initialTabId)
+                            },
+                            onAssignTabToGroup = engineState::assignTabToGroup,
+                            onCloseTabsToLeft = { id -> engineState.closeTabsToLeft(id); Unit },
+                            onCloseTabsToRight = { id -> engineState.closeTabsToRight(id); Unit },
+                            onCloseOtherTabs = { id -> engineState.closeOtherTabs(id); Unit },
+                            onCloseTabsInGroup = { gid -> engineState.closeTabsInGroup(gid); Unit },
+                            onToggleSplitView = {
+                                if (engineState.isSplitViewEnabled) engineState.exitSplitView()
+                                else engineState.openSplitView()
+                            },
+                            onOpenTabInSplitView = { tabId -> engineState.openSplitView(tabId) },
+                            onOpenCommandPalette = { engineState.setCommandPaletteVisible(true) },
+                            onToggleDistractionFreeMode = { engineState.toggleDistractionFreeMode(); Unit }
+                        ) {
+                            MouseGestureLayer(
+                                enabled = uiState.settings.mouseGesturesEnabled,
+                                mappings = mouseGestureMappings,
+                                onAction = { action ->
+                                    when (action) {
+                                        MouseGestureAction.GO_BACK -> onGoBack()
+                                        MouseGestureAction.GO_FORWARD -> onGoForward()
+                                        MouseGestureAction.RELOAD -> reloadActiveTab()
+                                        MouseGestureAction.NEW_TAB -> onNewTab(false)
+                                        MouseGestureAction.CLOSE_TAB -> engineState.closeTab(engineState.activeTabId)
+                                        MouseGestureAction.NEXT_TAB -> engineState.cycleActiveTab(1)
+                                        MouseGestureAction.PREV_TAB -> engineState.cycleActiveTab(-1)
+                                        MouseGestureAction.NONE -> Unit
+                                    }
+                                }
+                            ) {
+                                VeltoPageViewport(
+                                    engineState = engineState,
+                                    uiState = uiState,
+                                    isDesktopMode = true,
+                                    viewModel = viewModel,
+                                    navigateUrl = navigateUrl,
+                                    navigateInput = navigateInput,
+                                    onSignOut = onSignOutAction,
+                                    onOpenThemeStudio = { showThemeStudioSheet = true },
+                                    onOpenUserscripts = { showUserscriptsSheet = true },
+                                    onOpenDownloadSettings = { showDownloadSettingsDialog = true },
+                                    onOpenClearAllData = {
+                                        clearDialogCookiesCacheOnly = false
+                                        viewModel.refreshCacheSizeEstimate()
+                                        engineState.setClearHistoryDialogVisible(true)
+                                    },
+                                    onOpenClearCookiesCache = {
+                                        clearDialogCookiesCacheOnly = true
+                                        viewModel.refreshCacheSizeEstimate()
+                                        engineState.setClearHistoryDialogVisible(true)
+                                    },
+                                    onShortcutsChanged = { shortcutBindings = it },
+                                    onMouseGesturesChanged = { mouseGestureMappings = it }
+                                )
+                            }
                         }
                     }
                     PlatformMode.ANDROID_FULLSCREEN -> {
@@ -825,6 +988,7 @@ private fun AuthenticatedVeltoBrowser(
                                     context = context,
                                     title = activeTab.title,
                                     url = activeTab.url,
+                                    tabId = activeTab.id,
                                     onToast = viewModel::showToast
                                 )
                             },
@@ -836,6 +1000,13 @@ private fun AuthenticatedVeltoBrowser(
                             incognitoTabCount = engineState.incognitoTabCount,
                             onToggleIncognitoMode = onToggleIncognitoMode,
                             onExitIncognitoAndClear = onExitIncognitoAndClear,
+                            isDistractionFreeMode = engineState.isDistractionFreeMode,
+                            onOpenCommandPalette = { engineState.setCommandPaletteVisible(true) },
+                            onToggleSplitView = {
+                                if (engineState.isSplitViewEnabled) engineState.exitSplitView()
+                                else engineState.openSplitView()
+                            },
+                            onToggleDistractionFreeMode = { engineState.toggleDistractionFreeMode(); Unit },
                             onShowToast = viewModel::showToast
                         ) {
                             VeltoPageViewport(
@@ -858,7 +1029,9 @@ private fun AuthenticatedVeltoBrowser(
                                     clearDialogCookiesCacheOnly = true
                                     viewModel.refreshCacheSizeEstimate()
                                     engineState.setClearHistoryDialogVisible(true)
-                                }
+                                },
+                                onShortcutsChanged = { shortcutBindings = it },
+                                onMouseGesturesChanged = { mouseGestureMappings = it }
                             )
                         }
                     }
@@ -1042,6 +1215,7 @@ private fun AuthenticatedVeltoBrowser(
                     clipboard.setText(AnnotatedString(activeTab.url))
                     viewModel.showToast("Page URL copied")
                 },
+                onShowToast = viewModel::showToast,
                 onDismiss = { showPageQrDialog = false }
             )
         }
@@ -1054,6 +1228,64 @@ private fun AuthenticatedVeltoBrowser(
                 onDismiss = { showDownloadSettingsDialog = false }
             )
         }
+
+        if (engineState.showCommandPalette) {
+            val commands = remember(
+                engineState.tabs,
+                engineState.workspaces,
+                engineState.isSplitViewEnabled,
+                engineState.isDistractionFreeMode,
+                shortcutBindings
+            ) {
+                buildList {
+                    add(CommandPaletteItem("new_tab", "New Tab", "Open a fresh Start Page tab", "Tabs", Icons.Filled.Add, shortcutBindings[ShortcutAction.NEW_TAB]) { onNewTab(false) })
+                    add(CommandPaletteItem("new_incognito", "New Incognito Tab", "Browse privately", "Tabs", Icons.Filled.VisibilityOff, shortcutBindings[ShortcutAction.NEW_INCOGNITO_TAB]) { onNewTab(true) })
+                    add(CommandPaletteItem("close_tab", "Close Active Tab", activeTab.title, "Tabs", Icons.Filled.Close, shortcutBindings[ShortcutAction.CLOSE_TAB]) { engineState.closeTab(engineState.activeTabId) })
+                    if (engineState.canReopenClosedTab) {
+                        add(CommandPaletteItem("reopen_tab", "Reopen Closed Tab", "Restore last closed tab", "Tabs", Icons.Filled.Restore, shortcutBindings[ShortcutAction.REOPEN_CLOSED_TAB]) { onReopenClosedTab() })
+                    }
+                    add(CommandPaletteItem("toggle_pin", if (activeTab.isPinned) "Unpin Active Tab" else "Pin Active Tab", activeTab.title, "Tabs", Icons.Filled.Bookmark) { engineState.togglePinTab(activeTab.id) })
+                    add(CommandPaletteItem("reload", "Reload Page", activeTab.url, "Page", Icons.Filled.Refresh, shortcutBindings[ShortcutAction.RELOAD_PAGE]) { reloadActiveTab() })
+                    add(CommandPaletteItem("split_view", if (engineState.isSplitViewEnabled) "Exit Split View" else "Open Split View", "Browse two tabs side by side", "Layout", Icons.Filled.VerticalSplit, shortcutBindings[ShortcutAction.TOGGLE_SPLIT_VIEW]) {
+                        if (engineState.isSplitViewEnabled) engineState.exitSplitView() else engineState.openSplitView()
+                    })
+                    add(CommandPaletteItem("zen_mode", if (engineState.isDistractionFreeMode) "Exit Distraction-Free Mode" else "Enter Distraction-Free Mode", "Hide nonessential browser chrome", "Layout", Icons.Filled.Fullscreen, shortcutBindings[ShortcutAction.TOGGLE_ZEN_MODE]) { engineState.toggleDistractionFreeMode() })
+                    add(CommandPaletteItem("sleep_tabs", "Sleep Inactive Tabs", "Unload background tabs to free memory", "Tabs", Icons.Filled.Bedtime) {
+                        val n = engineState.unloadInactiveTabs(thresholdMinutes = 1)
+                        viewModel.showToast(if (n > 0) "Slept $n inactive tab(s)" else "No eligible inactive tabs")
+                    })
+                    add(CommandPaletteItem("find", "Find in Page", "Search inside current page", "Page", Icons.Filled.Search, shortcutBindings[ShortcutAction.FIND_IN_PAGE]) { onOpenFindInPage() })
+                    add(CommandPaletteItem("qr", "Share & Page QR Code", "Generate, save or share QR PNG", "Page", Icons.Filled.QrCode2) { showPageQrDialog = true })
+                    add(CommandPaletteItem("ai", "Ask Velto AI / Page Brief", "Summarize or analyze current page", "Tools", Icons.Filled.AutoAwesome) { onSummarizeActivePage() })
+                    add(CommandPaletteItem("shield", "Velto Shield Dashboard", "Trackers, ads & HTTPS protection", "Privacy", Icons.Filled.Shield) { viewModel.openShieldDashboard() })
+                    add(CommandPaletteItem("vpn", "Velto VPN", "Connect or change exit region", "Privacy", Icons.Filled.EnhancedEncryption) { navigateUrl("velto://vpn", "Velto VPN") })
+                    add(CommandPaletteItem("speed", "Network Speed Test", "Measure ping, download & upload", "Tools", Icons.Filled.Speed) { navigateUrl("velto://speedtest", "Speed Test") })
+                    add(CommandPaletteItem("bookmarks", "Bookmarks", "Open saved bookmarks", "Pages", Icons.Filled.Bookmark) { navigateUrl("velto://bookmarks", "Bookmarks") })
+                    add(CommandPaletteItem("history", "Browsing History", "Search and clear history", "Pages", Icons.Filled.History) { navigateUrl("velto://history", "History") })
+                    add(CommandPaletteItem("downloads", "Downloads", "Manage active & saved files", "Pages", Icons.Filled.Download) { navigateUrl("velto://downloads", "Downloads") })
+                    add(CommandPaletteItem("passwords", "Passwords Vault", "Saved logins & autofill", "Pages", Icons.Filled.Key) { navigateUrl("velto://passwords", "Passwords") })
+                    add(CommandPaletteItem("extensions", "Extensions", "Manage scripts & blockers", "Pages", Icons.Filled.Extension) { navigateUrl("velto://extensions", "Extensions") })
+                    add(CommandPaletteItem("themes", "Theme Studio", "Customize colors, font & corners", "Appearance", Icons.Filled.Palette) { showThemeStudioSheet = true })
+                    add(CommandPaletteItem("settings", "Settings", "Preferences, shortcuts & gestures", "Pages", Icons.Filled.Settings) { navigateUrl("velto://settings", "Settings") })
+                    add(CommandPaletteItem("home", "Start Page", "Go to home Start Page", "Pages", Icons.Filled.Home) { onGoHome() })
+                    engineState.workspaces.forEach { ws ->
+                        add(CommandPaletteItem("ws_${ws.id}", "Switch Workspace: ${ws.name}", "View tabs in ${ws.name}", "Workspaces", Icons.Filled.Workspaces, keywords = ws.name) {
+                            engineState.selectWorkspace(ws.id)
+                        })
+                    }
+                    engineState.tabs.take(15).forEach { tab ->
+                        add(CommandPaletteItem("tab_${tab.id}", tab.title.ifBlank { "Untitled Tab" }, tab.url, "Open Tab", Icons.Filled.Language, keywords = tab.url) {
+                            engineState.selectTab(tab.id)
+                        })
+                    }
+                }
+            }
+            CommandPaletteDialog(
+                commands = commands,
+                onDismiss = { engineState.setCommandPaletteVisible(false) },
+                onSubmitQueryAsNavigation = { query -> navigateInput(query) }
+            )
+        }
     }
 }
 
@@ -1061,6 +1293,7 @@ private fun pinShortcutToHomeScreen(
     context: Context,
     title: String,
     url: String,
+    tabId: String? = null,
     onToast: (String) -> Unit
 ) {
     if (!url.startsWith("http://", ignoreCase = true) &&
@@ -1073,20 +1306,34 @@ private fun pinShortcutToHomeScreen(
         onToast("Your launcher does not support pinned shortcuts")
         return
     }
-    val label = title.ifBlank {
-        runCatching { Uri.parse(url).host }.getOrNull().orEmpty()
-    }.ifBlank { "Webpage" }.take(30)
-    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
-        setPackage(context.packageName)
+    val doPin: (String, String) -> Unit = { resolvedName, modeNote ->
+        val label = resolvedName.ifBlank {
+            runCatching { Uri.parse(url).host }.getOrNull().orEmpty()
+        }.ifBlank { "Webpage" }.take(30)
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+            setPackage(context.packageName)
+        }
+        val shortcut = ShortcutInfoCompat.Builder(context, "velto_pin_${url.hashCode()}")
+            .setShortLabel(label)
+            .setLongLabel(label)
+            .setIcon(IconCompat.createWithResource(context, R.mipmap.ic_launcher))
+            .setIntent(intent)
+            .build()
+        ShortcutManagerCompat.requestPinShortcut(context, shortcut, null)
+        onToast("$modeNote: $label")
     }
-    val shortcut = ShortcutInfoCompat.Builder(context, "velto_pin_${url.hashCode()}")
-        .setShortLabel(label)
-        .setLongLabel(label)
-        .setIcon(IconCompat.createWithResource(context, R.mipmap.ic_launcher))
-        .setIntent(intent)
-        .build()
-    ShortcutManagerCompat.requestPinShortcut(context, shortcut, null)
-    onToast("Shortcut request sent for $label")
+    if (tabId != null) {
+        WebViewPool.detectWebAppManifest(tabId) { info ->
+            val note = if (info.hasManifest) {
+                "Web app manifest detected (${info.displayMode.ifBlank { "browser" }}); pinned as Velto shortcut"
+            } else {
+                "No web app manifest found; pinned as browser shortcut"
+            }
+            doPin(info.shortName.ifBlank { info.name.ifBlank { title } }, note)
+        }
+    } else {
+        doPin(title, "Shortcut request sent")
+    }
 }
 
 @Composable
@@ -1102,10 +1349,130 @@ private fun VeltoPageViewport(
     onOpenUserscripts: () -> Unit,
     onOpenDownloadSettings: () -> Unit,
     onOpenClearAllData: () -> Unit = {},
-    onOpenClearCookiesCache: () -> Unit = {}
+    onOpenClearCookiesCache: () -> Unit = {},
+    onShortcutsChanged: (Map<ShortcutAction, String>) -> Unit = {},
+    onMouseGesturesChanged: (Map<com.example.model.MouseGesturePattern, MouseGestureAction>) -> Unit = {}
 ) {
     val activeTab = engineState.activeTab
     val currentPage = engineState.currentPage
+
+    if (engineState.isSplitViewEnabled) {
+        val secondaryTab = engineState.tabs.firstOrNull {
+            it.id == engineState.splitSecondaryTabId && it.id != activeTab.id
+        }
+        SplitViewWorkspace(
+            primaryTab = activeTab,
+            secondaryTab = secondaryTab,
+            availableTabs = engineState.tabs,
+            orientation = engineState.splitOrientation,
+            splitFraction = engineState.splitFraction,
+            onSplitFractionChange = engineState::updateSplitFraction,
+            onToggleOrientation = {
+                val next = if (engineState.splitOrientation == SplitViewOrientation.HORIZONTAL) {
+                    SplitViewOrientation.VERTICAL
+                } else SplitViewOrientation.HORIZONTAL
+                engineState.updateSplitOrientation(next)
+            },
+            onSwapPanes = engineState::swapSplitPanes,
+            onSelectSecondaryTab = { id -> engineState.setSplitSecondaryTab(id) },
+            onCreateSecondaryTab = {
+                val created = BrowserTab(
+                    id = "tab_${java.util.UUID.randomUUID().toString().take(8)}",
+                    url = "velto://start",
+                    title = "Start Page",
+                    workspaceId = engineState.activeWorkspaceId
+                )
+                engineState.createNewTab("velto://start", isIncognito = false)
+                val newId = engineState.activeTabId
+                engineState.selectTab(activeTab.id)
+                engineState.setSplitSecondaryTab(newId)
+                @Suppress("UNUSED_VARIABLE")
+                val unused = created
+            },
+            onPaneBack = { id -> WebViewPool.goBack(id) },
+            onPaneReload = { id ->
+                val t = engineState.tabs.firstOrNull { it.id == id }
+                if (t != null) WebViewPool.reloadOrLoad(id, t.url)
+            },
+            onExitSplitView = engineState::exitSplitView
+        ) { paneTab, _ ->
+            val panePage = VeltoPage.fromUrl(paneTab.url, paneTab.title)
+            if (panePage is VeltoPage.Web) {
+                val bundle = remember(paneTab.id) { engineState.consumeWebBundle(paneTab.id) }
+                WebPageScreen(
+                    tabId = paneTab.id,
+                    url = panePage.webUrl,
+                    isIncognito = paneTab.isIncognito,
+                    isDesktopSite = uiState.settings.isDesktopSite || isDesktopMode,
+                    zoomPercent = uiState.settings.zoomPercent,
+                    savedBundle = bundle,
+                    progressProvider = remember(engineState, paneTab.id) { { engineState.progressForTab(paneTab.id) } },
+                    extensionFlags = WebExtensionFlags(
+                        adBlockEnabled = uiState.settings.adBlockerEnabled,
+                        trackerShieldEnabled = uiState.settings.trackerShieldEnabled,
+                        httpsOnlyEnabled = uiState.settings.httpsOnlyEnabled,
+                        doNotTrackEnabled = uiState.settings.doNotTrackEnabled,
+                        blockThirdPartyCookies = uiState.settings.blockThirdPartyCookies,
+                        safeBrowsingEnabled = uiState.settings.safeBrowsingEnabled,
+                        blockPopupsEnabled = uiState.settings.blockPopupsEnabled,
+                        forceDarkWebPages = uiState.settings.forceDarkWebPages,
+                        javaScriptEnabled = uiState.settings.javaScriptEnabled
+                    ),
+                    showFindInPage = false,
+                    findQuery = "",
+                    findActiveOrdinal = 0,
+                    findTotalMatches = 0,
+                    onFindQueryChange = {},
+                    onFindStep = {},
+                    onCloseFindInPage = {},
+                    matchingPasswords = emptyList(),
+                    pendingPasswordSavePrompt = null,
+                    onSaveWebBundle = { b -> engineState.saveWebBundle(paneTab.id, b) },
+                    onMetadataUpdate = { title, loading, currentUrl, progress ->
+                        engineState.updateActiveWebMetadata(paneTab.id, title, loading, currentUrl, progress)
+                    },
+                    onTrackerBlocked = { category, host, bytesSaved ->
+                        if (category != ShieldBlockCategory.HTTPS_UPGRADE) {
+                            engineState.incrementTabTrackerBlocked(paneTab.id)
+                        }
+                        viewModel.recordBlockedRequest(category, host, bytesSaved)
+                    },
+                    onStartDownload = viewModel::enqueueRealDownload,
+                    onCredentialsCaptured = viewModel::onLoginCredentialsCaptured,
+                    onAutofillCredentials = { item -> viewModel.autofillTabCredentials(paneTab.id, item) },
+                    onConfirmSavePassword = viewModel::confirmSavePendingPassword,
+                    onDismissSavePassword = viewModel::dismissPendingPasswordPrompt,
+                    onOpenNewTab = { newUrl -> engineState.createNewTab(newUrl, isIncognito = paneTab.isIncognito) },
+                    onGoBack = { WebViewPool.goBack(paneTab.id); Unit },
+                    onGoHome = { engineState.selectTab(paneTab.id); engineState.goHome(uiState.settings.httpsOnlyEnabled) },
+                    onOpenSpeedTest = { navigateUrl("velto://speedtest", "Speed Test") },
+                    onShowToast = viewModel::showToast
+                )
+            } else {
+                StartPageScreen(
+                    uiState = uiState,
+                    isDesktopMode = isDesktopMode,
+                    onSearchSubmit = { raw ->
+                        engineState.selectTab(paneTab.id)
+                        navigateInput(raw)
+                    },
+                    onOpenUrl = { u, t ->
+                        engineState.selectTab(paneTab.id)
+                        navigateUrl(u, t)
+                    },
+                    onAskVeltoAi = viewModel::askVeltoAi,
+                    onCycleWallpaper = viewModel::cycleWallpaper,
+                    onAddSpeedDial = viewModel::addSpeedDialShortcut,
+                    onRemoveSpeedDial = viewModel::removeSpeedDialShortcut,
+                    onOpenShieldDashboard = viewModel::openShieldDashboard,
+                    onOpenThemeStudio = onOpenThemeStudio,
+                    onOpenUserscripts = onOpenUserscripts,
+                    onShowToast = viewModel::showToast
+                )
+            }
+        }
+        return
+    }
 
     if (currentPage is VeltoPage.Web) {
         val savedBundle = remember(activeTab.id) { engineState.consumeWebBundle(activeTab.id) }
@@ -1297,7 +1664,13 @@ private fun VeltoPageViewport(
                         }
                     },
                     onMoveTab = engineState::moveTab,
-                    onDuplicateTab = engineState::duplicateTab
+                    onDuplicateTab = engineState::duplicateTab,
+                    workspaces = engineState.workspaces,
+                    activeWorkspaceId = engineState.activeWorkspaceId,
+                    onSelectWorkspace = engineState::selectWorkspace,
+                    onTogglePinTab = { id -> engineState.togglePinTab(id); Unit },
+                    onUnloadTab = { id -> engineState.unloadTab(id); Unit },
+                    onOpenInSplitView = { id -> engineState.openSplitView(id) }
                 )
             }
             is VeltoPage.Incognito -> {
@@ -1473,7 +1846,14 @@ private fun VeltoPageViewport(
                     onSelectStartupBehavior = viewModel::setStartupBehavior,
                     onSetHomepageUrl = viewModel::setHomepageUrl,
                     onOpenDownloadSettings = onOpenDownloadSettings,
-                    onOpenClearBrowsingData = onOpenClearAllData
+                    onOpenClearBrowsingData = onOpenClearAllData,
+                    onSelectTabStripDensity = viewModel::setTabStripDensity,
+                    onSelectSidebarPosition = viewModel::setSidebarPosition,
+                    onSetSidebarWidthDp = viewModel::setSidebarWidthDp,
+                    onSetAutoUnloadMinutes = viewModel::setAutoUnloadMinutes,
+                    onToggleMouseGestures = viewModel::toggleMouseGestures,
+                    onShortcutsChanged = onShortcutsChanged,
+                    onMouseGesturesChanged = onMouseGesturesChanged
                 )
             }
             is VeltoPage.Auth -> {

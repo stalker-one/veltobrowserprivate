@@ -92,7 +92,25 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Bedtime
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.Tab
+import androidx.compose.material.icons.filled.VerticalSplit
+import androidx.compose.material.icons.filled.Workspaces
+import com.example.model.BrowserTab
+import com.example.model.BrowserWorkspace
+import com.example.model.TabGroup
+import com.example.ui.theme.IncognitoAccent
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.ui.unit.Dp
+
 enum class DesktopPanelTab(val label: String, val icon: ImageVector) {
+    WORKSPACES("Spaces", Icons.Filled.Workspaces),
+    TABS("Tabs", Icons.Filled.Tab),
     VPN("VPN", Icons.Filled.EnhancedEncryption),
     NETWORK("Net", Icons.Filled.Speed),
     AI("AI", Icons.Filled.AutoAwesome),
@@ -110,6 +128,21 @@ fun DesktopRightSidePanel(
     onOpenShieldDashboard: () -> Unit,
     bookmarks: List<BookmarkItem>,
     shieldStats: ShieldStatistics,
+    workspaces: List<BrowserWorkspace> = emptyList(),
+    activeWorkspaceId: String = BrowserWorkspace.DEFAULT_PERSONAL_ID,
+    tabs: List<BrowserTab> = emptyList(),
+    activeTabId: String = "",
+    tabGroups: List<TabGroup> = emptyList(),
+    panelWidth: Dp = 320.dp,
+    onSelectWorkspace: (String) -> Unit = {},
+    onCreateWorkspace: (name: String, colorHex: Long) -> Unit = { _, _ -> },
+    onDeleteWorkspace: (String) -> Unit = {},
+    onSelectBrowserTab: (String) -> Unit = {},
+    onCloseBrowserTab: (String) -> Unit = {},
+    onTogglePinTab: (String) -> Unit = {},
+    onUnloadTab: (String) -> Unit = {},
+    onOpenInSplitView: (String) -> Unit = {},
+    onNewTabInWorkspace: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -127,7 +160,7 @@ fun DesktopRightSidePanel(
         color = MaterialTheme.colorScheme.surface,
         tonalElevation = 2.dp,
         modifier = modifier
-            .width(304.dp)
+            .width(panelWidth.coerceIn(280.dp, 500.dp))
             .fillMaxHeight()
             .testTag("desktop_right_side_panel")
     ) {
@@ -251,6 +284,25 @@ fun DesktopRightSidePanel(
                             .padding(12.dp)
                     ) {
                         when (tab) {
+                            DesktopPanelTab.WORKSPACES -> DesktopWorkspacesPanelContent(
+                                workspaces = workspaces,
+                                activeWorkspaceId = activeWorkspaceId,
+                                tabs = tabs,
+                                onSelectWorkspace = onSelectWorkspace,
+                                onCreateWorkspace = onCreateWorkspace,
+                                onDeleteWorkspace = onDeleteWorkspace
+                            )
+                            DesktopPanelTab.TABS -> DesktopTabsPanelContent(
+                                tabs = tabs,
+                                activeTabId = activeTabId,
+                                tabGroups = tabGroups,
+                                onSelectTab = onSelectBrowserTab,
+                                onCloseTab = onCloseBrowserTab,
+                                onTogglePin = onTogglePinTab,
+                                onUnload = onUnloadTab,
+                                onOpenInSplit = onOpenInSplitView,
+                                onNewTab = onNewTabInWorkspace
+                            )
                             DesktopPanelTab.VPN -> DesktopVpnPanelContent(
                                 vpnConnected = vpnState.status == VpnConnectionStatus.CONNECTED,
                                 vpnConnecting = vpnState.status == VpnConnectionStatus.CONNECTING,
@@ -907,6 +959,274 @@ private fun DesktopBookmarksPanelContent(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DesktopWorkspacesPanelContent(
+    workspaces: List<BrowserWorkspace>,
+    activeWorkspaceId: String,
+    tabs: List<BrowserTab>,
+    onSelectWorkspace: (String) -> Unit,
+    onCreateWorkspace: (name: String, colorHex: Long) -> Unit,
+    onDeleteWorkspace: (String) -> Unit
+) {
+    var showCreateDialog by remember { mutableStateOf(false) }
+    var newName by remember { mutableStateOf("") }
+    var newColor by remember { mutableStateOf(BrowserWorkspace.paletteHexes.first()) }
+
+    Text(
+        text = "Workspaces organize tabs into focused spaces. Note: Android WebView shares cookies/storage across workspaces; use Incognito for private sessions.",
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+
+    workspaces.forEach { ws ->
+        val isActive = ws.id == activeWorkspaceId
+        val wsTabCount = tabs.count { !it.isIncognito && it.workspaceId == ws.id }
+        Surface(
+            onClick = { onSelectWorkspace(ws.id) },
+            shape = RoundedCornerShape(12.dp),
+            color = if (isActive) Color(ws.colorHex).copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+            border = if (isActive) BorderStroke(1.dp, Color(ws.colorHex)) else null,
+            modifier = Modifier.fillMaxWidth().testTag("side_panel_ws_${ws.id}")
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(14.dp)
+                        .clip(CircleShape)
+                        .background(Color(ws.colorHex))
+                )
+                Spacer(Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = ws.name,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "$wsTabCount ${if (wsTabCount == 1) "tab" else "tabs"}" + if (isActive) " · Active" else "",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (workspaces.size > 1) {
+                    IconButton(
+                        onClick = { onDeleteWorkspace(ws.id) },
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Delete,
+                            contentDescription = "Delete workspace ${ws.name}",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    OutlinedButton(
+        onClick = {
+            newName = ""
+            newColor = BrowserWorkspace.paletteHexes[workspaces.size % BrowserWorkspace.paletteHexes.size]
+            showCreateDialog = true
+        },
+        modifier = Modifier.fillMaxWidth().testTag("side_panel_add_workspace")
+    ) {
+        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+        Spacer(Modifier.width(6.dp))
+        Text("New Workspace")
+    }
+
+    if (showCreateDialog) {
+        AlertDialog(
+            onDismissRequest = { showCreateDialog = false },
+            title = { Text("Create Workspace") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedTextField(
+                        value = newName,
+                        onValueChange = { newName = it.take(28) },
+                        label = { Text("Workspace Name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        BrowserWorkspace.paletteHexes.forEach { hex ->
+                            Box(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(hex))
+                                    .border(
+                                        width = if (newColor == hex) 2.5.dp else 0.dp,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        shape = CircleShape
+                                    )
+                                    .clickable { newColor = hex }
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (newName.isNotBlank()) {
+                            onCreateWorkspace(newName.trim(), newColor)
+                            showCreateDialog = false
+                        }
+                    },
+                    enabled = newName.isNotBlank()
+                ) { Text("Create") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCreateDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+}
+
+@Composable
+private fun DesktopTabsPanelContent(
+    tabs: List<BrowserTab>,
+    activeTabId: String,
+    tabGroups: List<TabGroup>,
+    onSelectTab: (String) -> Unit,
+    onCloseTab: (String) -> Unit,
+    onTogglePin: (String) -> Unit,
+    onUnload: (String) -> Unit,
+    onOpenInSplit: (String) -> Unit,
+    onNewTab: () -> Unit
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Text(
+            text = "${tabs.size} tabs in view",
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.Bold
+        )
+        OutlinedButton(onClick = onNewTab) {
+            Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(4.dp))
+            Text("New")
+        }
+    }
+
+    tabs.forEach { tab ->
+        val isActive = tab.id == activeTabId
+        val grp = tabGroups.firstOrNull { it.id == tab.groupId }
+        Surface(
+            onClick = { onSelectTab(tab.id) },
+            shape = RoundedCornerShape(12.dp),
+            color = if (isActive) {
+                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+            } else {
+                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+            },
+            border = when {
+                grp != null -> BorderStroke(1.dp, Color(grp.colorHex).copy(alpha = 0.7f))
+                isActive -> BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
+                else -> null
+            },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (tab.isPinned) {
+                        Icon(
+                            Icons.Filled.PushPin,
+                            contentDescription = "Pinned",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                    }
+                    if (tab.isUnloaded) {
+                        Icon(
+                            Icons.Filled.Bedtime,
+                            contentDescription = "Unloaded tab",
+                            tint = WarningAmber,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                    }
+                    Text(
+                        text = tab.title.ifBlank { tab.url },
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
+                        color = if (tab.isIncognito) IncognitoAccent else MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = when {
+                            tab.isUnloaded -> "Sleeping · Tap to restore"
+                            grp != null -> grp.name
+                            else -> tab.url.removePrefix("https://").removePrefix("http://").take(26)
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(onClick = { onTogglePin(tab.id) }) {
+                        Icon(
+                            Icons.Filled.PushPin,
+                            contentDescription = if (tab.isPinned) "Unpin" else "Pin",
+                            tint = if (tab.isPinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                    if (tab.id != activeTabId) {
+                        IconButton(onClick = { onOpenInSplit(tab.id) }) {
+                            Icon(
+                                Icons.Filled.VerticalSplit,
+                                contentDescription = "Open in split view",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+                    }
+                    if (!tab.isUnloaded && tab.id != activeTabId && tab.url.startsWith("http", ignoreCase = true)) {
+                        IconButton(onClick = { onUnload(tab.id) }) {
+                            Icon(
+                                Icons.Filled.Bedtime,
+                                contentDescription = "Unload tab",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+                    }
+                    IconButton(onClick = { onCloseTab(tab.id) }) {
+                        Icon(
+                            Icons.Filled.Close,
+                            contentDescription = "Close tab",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(15.dp)
                         )
                     }
                 }

@@ -104,6 +104,20 @@ import com.example.model.SavedPasswordItem
 import com.example.model.SpeedTestPhase
 import com.example.model.VpnConnectionStatus
 import com.example.network.NetworkSpeedTestEngine
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.material.icons.filled.Bedtime
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.FullscreenExit
+import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.VerticalSplit
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import com.example.model.BrowserWorkspace
+import com.example.model.SidebarPosition
+import com.example.model.TabGroup
+import com.example.model.TabStripDensity
 import com.example.ui.theme.IncognitoAccent
 import com.example.ui.theme.ShieldEmerald
 import com.example.ui.theme.VeltoBlue
@@ -152,16 +166,47 @@ fun DesktopBrowserShell(
     incognitoTabCount: Int = 0,
     onToggleIncognitoMode: () -> Unit = {},
     onExitIncognitoAndClear: () -> Unit = {},
+    workspaces: List<BrowserWorkspace> = emptyList(),
+    activeWorkspaceId: String = BrowserWorkspace.DEFAULT_PERSONAL_ID,
+    tabGroups: List<TabGroup> = emptyList(),
+    isSplitViewEnabled: Boolean = false,
+    isDistractionFreeMode: Boolean = false,
+    focusAddressBarNonce: Int = 0,
+    onSelectWorkspace: (String) -> Unit = {},
+    onCreateWorkspace: (name: String, colorHex: Long) -> Unit = { _, _ -> },
+    onDeleteWorkspace: (String) -> Unit = {},
+    onMoveTabToWorkspace: (tabId: String, workspaceId: String) -> Unit = { _, _ -> },
+    onDuplicateTab: (String) -> Unit = {},
+    onTogglePinTab: (String) -> Unit = {},
+    onUnloadTab: (String) -> Unit = {},
+    onCreateTabGroup: (name: String, colorHex: Long, initialTabId: String?) -> Unit = { _, _, _ -> },
+    onAssignTabToGroup: (tabId: String, groupId: String?) -> Unit = { _, _ -> },
+    onCloseTabsToLeft: (String) -> Unit = {},
+    onCloseTabsToRight: (String) -> Unit = {},
+    onCloseOtherTabs: (String) -> Unit = {},
+    onCloseTabsInGroup: (String) -> Unit = {},
+    onToggleSplitView: () -> Unit = {},
+    onOpenTabInSplitView: (String) -> Unit = {},
+    onOpenCommandPalette: () -> Unit = {},
+    onToggleDistractionFreeMode: () -> Unit = {},
     content: @Composable () -> Unit
 ) {
     var omniboxText by rememberSaveable(activeTab.id, activeTab.url) { mutableStateOf(activeTab.url) }
     var omniboxFocused by remember { mutableStateOf(false) }
     var showDesktopVaultMenu by remember { mutableStateOf(false) }
     var showRightPanel by rememberSaveable { mutableStateOf(true) }
-    var selectedRightPanelTab by rememberSaveable { mutableStateOf(DesktopPanelTab.VPN) }
+    var selectedRightPanelTab by rememberSaveable { mutableStateOf(DesktopPanelTab.WORKSPACES) }
+    var pendingGroupTabId by remember { mutableStateOf<String?>(null) }
+    val omniboxFocusRequester = remember { FocusRequester() }
     val context = LocalContext.current
     val speedState by NetworkSpeedTestEngine.state.collectAsStateWithLifecycle()
     val vpnState by VpnManager.state.collectAsStateWithLifecycle()
+
+    LaunchedEffect(focusAddressBarNonce) {
+        if (focusAddressBarNonce > 0) {
+            runCatching { omniboxFocusRequester.requestFocus() }
+        }
+    }
 
     if (showDesktopMenu) {
         DisposableEffect(context) {
@@ -211,22 +256,47 @@ fun DesktopBrowserShell(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .clip(RoundedCornerShape(14.dp))
-                .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(14.dp))
+                .clip(RoundedCornerShape(if (isDistractionFreeMode) 0.dp else 14.dp))
+                .border(
+                    width = if (isDistractionFreeMode) 0.dp else 1.dp,
+                    color = MaterialTheme.colorScheme.outline,
+                    shape = RoundedCornerShape(if (isDistractionFreeMode) 0.dp else 14.dp)
+                )
                 .background(MaterialTheme.colorScheme.background)
         ) {
-            // 1. Authentic Chromium-style Tab Strip
-            DesktopTabStrip(
-                tabs = tabs,
-                activeTabId = activeTab.id,
-                isIncognitoActive = isIncognito,
-                showBrandText = windowWidth >= 860.dp,
-                onOpenSidebar = onOpenSidebar,
-                onSelectTab = onSelectTab,
-                onCloseTab = onCloseTab,
-                onNewTab = { onNewTab(false) },
-                onNewIncognitoTab = { onNewTab(true) }
-            )
+            AnimatedVisibility(visible = !isDistractionFreeMode) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    // 1. Floorp-style Workspaces + Chromium-style Tab Strip
+                    DesktopTabStrip(
+                        tabs = tabs,
+                        activeTabId = activeTab.id,
+                        isIncognitoActive = isIncognito,
+                        showBrandText = windowWidth >= 860.dp,
+                        density = uiState.settings.tabStripDensity,
+                        workspaces = workspaces,
+                        activeWorkspaceId = activeWorkspaceId,
+                        tabGroups = tabGroups,
+                        canReopenClosed = canReopenClosedTab,
+                        onOpenSidebar = onOpenSidebar,
+                        onSelectWorkspace = onSelectWorkspace,
+                        onSelectTab = onSelectTab,
+                        onCloseTab = onCloseTab,
+                        onNewTab = { onNewTab(false) },
+                        onNewIncognitoTab = { onNewTab(true) },
+                        onDuplicateTab = onDuplicateTab,
+                        onTogglePinTab = onTogglePinTab,
+                        onUnloadTab = onUnloadTab,
+                        onReloadTab = { onReload() },
+                        onReopenClosed = onReopenClosedTab,
+                        onOpenInSplitView = onOpenTabInSplitView,
+                        onMoveToWorkspace = onMoveTabToWorkspace,
+                        onAssignToGroup = onAssignTabToGroup,
+                        onRequestNewGroup = { pendingGroupTabId = it },
+                        onCloseLeft = onCloseTabsToLeft,
+                        onCloseRight = onCloseTabsToRight,
+                        onCloseOthers = onCloseOtherTabs,
+                        onCloseGroup = onCloseTabsInGroup
+                    )
 
             // 2. Responsive Navigation & Pill Omnibox Toolbar
             Surface(
@@ -354,7 +424,7 @@ fun DesktopBrowserShell(
                             imeAction = ImeAction.Go,
                             onImeAction = { onNavigateInput(omniboxText) },
                             onFocusChanged = { omniboxFocused = it },
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f).focusRequester(omniboxFocusRequester)
                         )
 
                         IconButton(
@@ -633,7 +703,54 @@ fun DesktopBrowserShell(
                         )
                     }
 
-                    // Right-Side Panel Toggle (Velto Deck: VPN / Net / AI / Bookmarks)
+                    // Command Palette (Ctrl+K)
+                    IconButton(
+                        onClick = onOpenCommandPalette,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .testTag("desktop_command_palette_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Search,
+                            contentDescription = "Command Palette (Ctrl+K)",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+
+                    // Split View Toggle
+                    IconButton(
+                        onClick = onToggleSplitView,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .testTag("desktop_split_view_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.VerticalSplit,
+                            contentDescription = if (isSplitViewEnabled) "Exit Split View" else "Split View",
+                            tint = if (isSplitViewEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+
+                    // Distraction-Free (Zen) Mode Toggle
+                    if (showExtendedToolbar) {
+                        IconButton(
+                            onClick = onToggleDistractionFreeMode,
+                            modifier = Modifier
+                                .size(40.dp)
+                                .testTag("desktop_zen_mode_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Fullscreen,
+                                contentDescription = "Distraction-Free Mode",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+
+                    // Side Panel Toggle (Velto Deck: Workspaces / Tabs / VPN / Net / AI / Bookmarks)
                     IconButton(
                         onClick = { showRightPanel = !showRightPanel },
                         modifier = Modifier
@@ -881,6 +998,30 @@ fun DesktopBrowserShell(
                                 }
                             )
                             DropdownMenuItem(
+                                text = { Text("Command Palette (Ctrl+K)") },
+                                leadingIcon = { Icon(Icons.Filled.Search, null) },
+                                onClick = {
+                                    onToggleDesktopMenu(false)
+                                    onOpenCommandPalette()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(if (isSplitViewEnabled) "Exit Split View" else "Split View") },
+                                leadingIcon = { Icon(Icons.Filled.VerticalSplit, null) },
+                                onClick = {
+                                    onToggleDesktopMenu(false)
+                                    onToggleSplitView()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Distraction-Free Mode") },
+                                leadingIcon = { Icon(Icons.Filled.Fullscreen, null) },
+                                onClick = {
+                                    onToggleDesktopMenu(false)
+                                    onToggleDistractionFreeMode()
+                                }
+                            )
+                            DropdownMenuItem(
                                 text = { Text("Settings") },
                                 leadingIcon = { Icon(Icons.Outlined.Settings, null) },
                                 onClick = {
@@ -908,16 +1049,16 @@ fun DesktopBrowserShell(
                 incognitoTabCount = incognitoTabCount,
                 onExitAndClear = onExitIncognitoAndClear
             )
-
-            // 4. Page Viewport + Collapsible Right-Side Utility Panel
-            Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                Box(modifier = Modifier.weight(1f).fillMaxSize()) {
-                    content()
                 }
+            }
+
+            // 4. Page Viewport + Collapsible Side Utility Panel (Left or Right per settings)
+            val panelOnLeft = uiState.settings.sidebarPosition == SidebarPosition.LEFT
+            val sidePanelComposable: @Composable () -> Unit = {
                 AnimatedVisibility(
-                    visible = showRightPanel && windowWidth >= 680.dp,
-                    enter = expandHorizontally(expandFrom = Alignment.End) + fadeIn(),
-                    exit = shrinkHorizontally(shrinkTowards = Alignment.End) + fadeOut()
+                    visible = !isDistractionFreeMode && showRightPanel && windowWidth >= 680.dp,
+                    enter = expandHorizontally(expandFrom = if (panelOnLeft) Alignment.Start else Alignment.End) + fadeIn(),
+                    exit = shrinkHorizontally(shrinkTowards = if (panelOnLeft) Alignment.Start else Alignment.End) + fadeOut()
                 ) {
                     DesktopRightSidePanel(
                         selectedTab = selectedRightPanelTab,
@@ -928,30 +1069,119 @@ fun DesktopBrowserShell(
                         onAskVeltoAi = onAskVeltoAi,
                         onOpenShieldDashboard = onOpenShieldDashboard,
                         bookmarks = uiState.bookmarks,
-                        shieldStats = uiState.shieldStats
+                        shieldStats = uiState.shieldStats,
+                        workspaces = workspaces,
+                        activeWorkspaceId = activeWorkspaceId,
+                        tabs = tabs,
+                        activeTabId = activeTab.id,
+                        tabGroups = tabGroups,
+                        panelWidth = uiState.settings.sidebarWidthDp.dp,
+                        onSelectWorkspace = onSelectWorkspace,
+                        onCreateWorkspace = onCreateWorkspace,
+                        onDeleteWorkspace = onDeleteWorkspace,
+                        onSelectBrowserTab = onSelectTab,
+                        onCloseBrowserTab = onCloseTab,
+                        onTogglePinTab = onTogglePinTab,
+                        onUnloadTab = onUnloadTab,
+                        onOpenInSplitView = onOpenTabInSplitView,
+                        onNewTabInWorkspace = { onNewTab(false) }
                     )
+                }
+            }
+
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                Row(modifier = Modifier.fillMaxSize()) {
+                    if (panelOnLeft) sidePanelComposable()
+                    Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                        content()
+                    }
+                    if (!panelOnLeft) sidePanelComposable()
+                }
+
+                if (isDistractionFreeMode) {
+                    Surface(
+                        onClick = onToggleDistractionFreeMode,
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.88f),
+                        shadowElevation = 6.dp,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(14.dp)
+                            .testTag("exit_zen_mode_pill")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.FullscreenExit,
+                                contentDescription = "Exit distraction-free mode",
+                                tint = MaterialTheme.colorScheme.inverseOnSurface,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "Exit Zen Mode",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.inverseOnSurface
+                            )
+                        }
+                    }
                 }
             }
         }
     }
+
+    pendingGroupTabId?.let { targetTabId ->
+        CreateTabGroupDialog(
+            onDismiss = { pendingGroupTabId = null },
+            onCreate = { name, colorHex ->
+                onCreateTabGroup(name, colorHex, targetTabId)
+                pendingGroupTabId = null
+            }
+        )
+    }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun DesktopTabStrip(
     tabs: List<BrowserTab>,
     activeTabId: String,
     isIncognitoActive: Boolean,
     showBrandText: Boolean,
+    density: TabStripDensity,
+    workspaces: List<BrowserWorkspace>,
+    activeWorkspaceId: String,
+    tabGroups: List<TabGroup>,
+    canReopenClosed: Boolean,
     onOpenSidebar: () -> Unit,
+    onSelectWorkspace: (String) -> Unit,
     onSelectTab: (String) -> Unit,
     onCloseTab: (String) -> Unit,
     onNewTab: () -> Unit,
-    onNewIncognitoTab: () -> Unit
+    onNewIncognitoTab: () -> Unit,
+    onDuplicateTab: (String) -> Unit,
+    onTogglePinTab: (String) -> Unit,
+    onUnloadTab: (String) -> Unit,
+    onReloadTab: () -> Unit,
+    onReopenClosed: () -> Unit,
+    onOpenInSplitView: (String) -> Unit,
+    onMoveToWorkspace: (tabId: String, workspaceId: String) -> Unit,
+    onAssignToGroup: (tabId: String, groupId: String?) -> Unit,
+    onRequestNewGroup: (String) -> Unit,
+    onCloseLeft: (String) -> Unit,
+    onCloseRight: (String) -> Unit,
+    onCloseOthers: (String) -> Unit,
+    onCloseGroup: (String) -> Unit
 ) {
     val listState = rememberLazyListState()
     val activeIndex by remember(tabs, activeTabId) {
         derivedStateOf { tabs.indexOfFirst { it.id == activeTabId } }
     }
+    val tabHeight = if (density == TabStripDensity.COMPACT) 30.dp else 38.dp
+    val tabMaxWidth = if (density == TabStripDensity.COMPACT) 168.dp else 220.dp
 
     LaunchedEffect(activeIndex) {
         if (activeIndex >= 0) {
@@ -986,6 +1216,72 @@ private fun DesktopTabStrip(
             }
         }
 
+        // Compact Workspace Switcher Pill
+        if (workspaces.size > 1 && showBrandText) {
+            Spacer(Modifier.width(4.dp))
+            var wsMenuOpen by remember { mutableStateOf(false) }
+            val currentWs = workspaces.firstOrNull { it.id == activeWorkspaceId } ?: workspaces.first()
+            Box {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = Color(currentWs.colorHex).copy(alpha = 0.16f),
+                    border = BorderStroke(1.dp, Color(currentWs.colorHex).copy(alpha = 0.5f)),
+                    modifier = Modifier
+                        .height(28.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { wsMenuOpen = true }
+                        .testTag("desktop_workspace_switcher")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        modifier = Modifier.padding(horizontal = 8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(Color(currentWs.colorHex))
+                        )
+                        Text(
+                            text = currentWs.name,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1
+                        )
+                    }
+                }
+                DropdownMenu(
+                    expanded = wsMenuOpen,
+                    onDismissRequest = { wsMenuOpen = false }
+                ) {
+                    workspaces.forEach { ws ->
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = ws.name + if (ws.id == activeWorkspaceId) " ✓" else "",
+                                    fontWeight = if (ws.id == activeWorkspaceId) FontWeight.Bold else FontWeight.Normal
+                                )
+                            },
+                            leadingIcon = {
+                                Box(
+                                    modifier = Modifier
+                                        .size(10.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(ws.colorHex))
+                                )
+                            },
+                            onClick = {
+                                wsMenuOpen = false
+                                onSelectWorkspace(ws.id)
+                            }
+                        )
+                    }
+                }
+            }
+        }
+
         Spacer(Modifier.width(8.dp))
 
         // Open Tabs Row
@@ -1003,60 +1299,110 @@ private fun DesktopTabStrip(
                 val isSelected by remember(activeTabId, tab.id) {
                     derivedStateOf { tab.id == activeTabId }
                 }
+                val grp = remember(tab.groupId, tabGroups) {
+                    tabGroups.firstOrNull { it.id == tab.groupId }
+                }
+                var tabMenuOpen by remember { mutableStateOf(false) }
                 val selectAction = remember(tab.id, onSelectTab) { { onSelectTab(tab.id) } }
                 val closeAction = remember(tab.id, onCloseTab) { { onCloseTab(tab.id) } }
                 val tabShape = RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp)
-                Surface(
-                    shape = tabShape,
-                    color = if (isSelected) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surface.copy(alpha = 0.42f),
-                    border = if (isSelected) BorderStroke(1.dp, MaterialTheme.colorScheme.outline) else null,
-                    modifier = Modifier
-                        .widthIn(min = 124.dp, max = 210.dp)
-                        .height(36.dp)
-                        .clip(tabShape)
-                        .clickable(onClick = selectAction)
-                        .testTag("desktop_tab_${tab.id}")
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(start = 12.dp, end = 6.dp)
+                Box {
+                    Surface(
+                        shape = tabShape,
+                        color = if (isSelected) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surface.copy(alpha = 0.42f),
+                        border = when {
+                            grp != null -> BorderStroke(1.dp, Color(grp.colorHex).copy(alpha = 0.75f))
+                            isSelected -> BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                            else -> null
+                        },
+                        modifier = Modifier
+                            .widthIn(min = if (tab.isPinned) 52.dp else 112.dp, max = if (tab.isPinned) 88.dp else tabMaxWidth)
+                            .height(tabHeight)
+                            .clip(tabShape)
+                            .combinedClickable(
+                                onClick = selectAction,
+                                onLongClick = { tabMenuOpen = true }
+                            )
+                            .testTag("desktop_tab_${tab.id}")
                     ) {
-                        if (tab.isIncognito) {
-                            Icon(
-                                Icons.Outlined.VisibilityOff,
-                                contentDescription = "Incognito",
-                                tint = IncognitoAccent,
-                                modifier = Modifier.size(15.dp)
-                            )
-                        } else {
-                            VeltoCompassLogo(size = 14.dp)
-                        }
-                        Spacer(Modifier.width(7.dp))
-                        Text(
-                            text = tab.title,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (isSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .size(24.dp)
-                                .clip(CircleShape)
-                                .clickable(onClick = closeAction)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(start = 10.dp, end = 6.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.Close,
-                                contentDescription = "Close tab",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(14.dp)
-                            )
+                            when {
+                                tab.isPinned -> Icon(
+                                    Icons.Filled.PushPin,
+                                    contentDescription = "Pinned tab",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                tab.isUnloaded -> Icon(
+                                    Icons.Filled.Bedtime,
+                                    contentDescription = "Sleeping tab",
+                                    tint = WarningAmber,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                tab.isIncognito -> Icon(
+                                    Icons.Outlined.VisibilityOff,
+                                    contentDescription = "Incognito",
+                                    tint = IncognitoAccent,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                else -> VeltoCompassLogo(size = 13.dp)
+                            }
+                            if (!tab.isPinned) {
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = tab.title,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (tab.isUnloaded) MaterialTheme.colorScheme.onSurfaceVariant else if (isSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .size(22.dp)
+                                        .clip(CircleShape)
+                                        .clickable(onClick = closeAction)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Close,
+                                        contentDescription = "Close tab",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                }
+                            }
                         }
                     }
+
+                    TabContextMenu(
+                        expanded = tabMenuOpen,
+                        tab = tab,
+                        workspaces = workspaces,
+                        groups = tabGroups,
+                        canReopenClosed = canReopenClosed,
+                        onDismiss = { tabMenuOpen = false },
+                        onNewTab = onNewTab,
+                        onDuplicate = { onDuplicateTab(tab.id) },
+                        onTogglePin = { onTogglePinTab(tab.id) },
+                        onOpenInSplitView = { onOpenInSplitView(tab.id) },
+                        onUnloadTab = { onUnloadTab(tab.id) },
+                        onReload = onReloadTab,
+                        onReopenClosed = onReopenClosed,
+                        onMoveToWorkspace = { wsId -> onMoveToWorkspace(tab.id, wsId) },
+                        onAssignToGroup = { grpId -> onAssignToGroup(tab.id, grpId) },
+                        onRequestNewGroup = { onRequestNewGroup(tab.id) },
+                        onCloseTab = { onCloseTab(tab.id) },
+                        onCloseLeft = { onCloseLeft(tab.id) },
+                        onCloseRight = { onCloseRight(tab.id) },
+                        onCloseOthers = { onCloseOthers(tab.id) },
+                        onCloseGroup = onCloseGroup
+                    )
                 }
             }
 

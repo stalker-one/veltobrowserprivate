@@ -30,6 +30,7 @@ import com.example.model.DetectedMediaItem
 import com.example.model.ExtensionItem
 import com.example.model.ShieldBlockCategory
 import com.example.model.VeltoPageError
+import com.example.model.WebAppManifestInfo
 import com.example.vpn.VpnManager
 import java.io.ByteArrayInputStream
 import java.io.FilterInputStream
@@ -1683,6 +1684,110 @@ object WebViewPool {
     fun saveTabState(tabId: String): Bundle? {
         val wv = pool[tabId] ?: return null
         return Bundle().also { wv.saveState(it) }
+    }
+
+    data class WebHitTestInfo(
+        val type: Int,
+        val extra: String,
+        val isLink: Boolean,
+        val isImage: Boolean,
+        val isEmail: Boolean,
+        val isPhone: Boolean
+    )
+
+    fun getHitTestInfo(tabId: String): WebHitTestInfo? {
+        val hit = pool[tabId]?.hitTestResult ?: return null
+        val extra = hit.extra.orEmpty()
+        val isLink = hit.type == WebView.HitTestResult.SRC_ANCHOR_TYPE ||
+            hit.type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE
+        val isImage = hit.type == WebView.HitTestResult.IMAGE_TYPE ||
+            hit.type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE
+        return WebHitTestInfo(
+            type = hit.type,
+            extra = extra,
+            isLink = isLink,
+            isImage = isImage,
+            isEmail = hit.type == WebView.HitTestResult.EMAIL_TYPE,
+            isPhone = hit.type == WebView.HitTestResult.PHONE_TYPE
+        )
+    }
+
+    fun readSelectedText(tabId: String, onResult: (String) -> Unit) {
+        val wv = pool[tabId]
+        if (wv == null) {
+            onResult("")
+            return
+        }
+        wv.evaluateJavascript("(function(){try{return window.getSelection().toString()||'';}catch(e){return '';}})();") { raw ->
+            val decoded = runCatching { JSONArray("[$raw]").optString(0, "") }.getOrDefault("")
+            onResult(decoded.trim())
+        }
+    }
+
+    fun detectWebAppManifest(tabId: String, onResult: (WebAppManifestInfo) -> Unit) {
+        val wv = pool[tabId]
+        if (wv == null) {
+            onResult(WebAppManifestInfo(hasManifest = false))
+            return
+        }
+        val js = """
+            (function(){
+                try {
+                    var link = document.querySelector('link[rel="manifest"]');
+                    var metaCapable = document.querySelector('meta[name="mobile-web-app-capable"], meta[name="apple-mobile-web-app-capable"]');
+                    var appName = document.querySelector('meta[name="application-name"], meta[name="apple-mobile-web-app-title"]');
+                    var hasManifest = Boolean(link && link.href);
+                    var href = hasManifest ? link.href : '';
+                    var name = (appName && appName.content) || document.title || '';
+                    if (!hasManifest) {
+                        return JSON.stringify({
+                            hasManifest: false,
+                            name: name,
+                            shortName: '',
+                            manifestUrl: '',
+                            displayMode: (metaCapable && metaCapable.content === 'yes') ? 'standalone' : 'browser'
+                        });
+                    }
+                    fetch(href, { credentials: 'same-origin' })
+                        .then(function(r){ return r.ok ? r.json() : null; })
+                        .then(function(m){
+                            window.__veltoManifestCache = {
+                                hasManifest: true,
+                                name: (m && m.name) || name,
+                                shortName: (m && m.short_name) || '',
+                                manifestUrl: href,
+                                displayMode: (m && m.display) || 'browser'
+                            };
+                        })
+                        .catch(function(){});
+                    return JSON.stringify(window.__veltoManifestCache && window.__veltoManifestCache.manifestUrl === href
+                        ? window.__veltoManifestCache
+                        : {
+                            hasManifest: true,
+                            name: name,
+                            shortName: '',
+                            manifestUrl: href,
+                            displayMode: (metaCapable && metaCapable.content === 'yes') ? 'standalone' : 'browser'
+                        });
+                } catch (e) {
+                    return JSON.stringify({ hasManifest: false, name: '', shortName: '', manifestUrl: '', displayMode: '' });
+                }
+            })();
+        """.trimIndent()
+        wv.evaluateJavascript(js) { raw ->
+            val info = runCatching {
+                val jsonStr = JSONArray("[$raw]").optString(0, "{}")
+                val obj = JSONObject(jsonStr)
+                WebAppManifestInfo(
+                    hasManifest = obj.optBoolean("hasManifest", false),
+                    name = obj.optString("name", ""),
+                    shortName = obj.optString("shortName", ""),
+                    manifestUrl = obj.optString("manifestUrl", ""),
+                    displayMode = obj.optString("displayMode", "")
+                )
+            }.getOrDefault(WebAppManifestInfo(hasManifest = false))
+            onResult(info)
+        }
     }
 
     fun canGoBack(tabId: String): Boolean = pool[tabId]?.canGoBack() == true

@@ -15,10 +15,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import com.example.model.BrowserTab
+import com.example.model.BrowserWorkspace
 import com.example.model.DownloadFilter
 import com.example.model.PlatformMode
 import com.example.model.SearchEngine
 import com.example.model.SettingsSection
+import com.example.model.SplitViewOrientation
+import com.example.model.TabGroup
 import com.example.model.VeltoPage
 import java.net.URLEncoder
 import java.util.UUID
@@ -41,7 +44,10 @@ class BrowserEngineState(
     initialShowClearHistoryDialog: Boolean = false,
     initialShowQrScannerDialog: Boolean = false,
     initialWebBundles: Map<String, Bundle> = emptyMap(),
-    initialRecentlyClosedTabs: List<BrowserTab> = emptyList()
+    initialRecentlyClosedTabs: List<BrowserTab> = emptyList(),
+    initialWorkspaces: List<BrowserWorkspace> = BrowserWorkspace.defaults(),
+    initialActiveWorkspaceId: String = initialWorkspaces.firstOrNull()?.id ?: BrowserWorkspace.DEFAULT_PERSONAL_ID,
+    initialTabGroups: List<TabGroup> = emptyList()
 ) {
     var tabs by mutableStateOf(initialTabs.ifEmpty { listOf(defaultInitialTab()) })
         private set
@@ -97,6 +103,40 @@ class BrowserEngineState(
     var recentlyClosedTabs by mutableStateOf(initialRecentlyClosedTabs)
         private set
 
+    var workspaces by mutableStateOf(initialWorkspaces.ifEmpty { BrowserWorkspace.defaults() })
+        private set
+
+    var activeWorkspaceId by mutableStateOf(
+        initialActiveWorkspaceId.takeIf { id -> initialWorkspaces.any { it.id == id } }
+            ?: initialWorkspaces.firstOrNull()?.id
+            ?: BrowserWorkspace.DEFAULT_PERSONAL_ID
+    )
+        private set
+
+    var tabGroups by mutableStateOf(initialTabGroups)
+        private set
+
+    var isSplitViewEnabled by mutableStateOf(false)
+        private set
+
+    var splitSecondaryTabId by mutableStateOf<String?>(null)
+        private set
+
+    var splitOrientation by mutableStateOf(SplitViewOrientation.HORIZONTAL)
+        private set
+
+    var splitFraction by mutableStateOf(0.5f)
+        private set
+
+    var isDistractionFreeMode by mutableStateOf(false)
+        private set
+
+    var showCommandPalette by mutableStateOf(false)
+        private set
+
+    var focusAddressBarNonce by mutableIntStateOf(0)
+        private set
+
     var refreshNonce by mutableIntStateOf(0)
         private set
 
@@ -117,6 +157,21 @@ class BrowserEngineState(
     }
 
     val tabCount: Int by derivedStateOf { tabs.size }
+
+    val activeWorkspace: BrowserWorkspace by derivedStateOf {
+        workspaces.firstOrNull { it.id == activeWorkspaceId } ?: workspaces.first()
+    }
+
+    /**
+     * Tabs visible in the active workspace, ordered with pinned tabs first.
+     */
+    val workspaceTabs: List<BrowserTab> by derivedStateOf {
+        val wsTabs = tabs.filter { it.isIncognito || it.workspaceId == activeWorkspaceId }
+        val base = wsTabs.ifEmpty { tabs }
+        base.sortedByDescending { it.isPinned }
+    }
+
+    val unloadedTabCount: Int by derivedStateOf { tabs.count { it.isUnloaded } }
 
     val isCurrentTabIncognito: Boolean by derivedStateOf {
         activeTab.isIncognito || currentPage is VeltoPage.Incognito
@@ -157,21 +212,42 @@ class BrowserEngineState(
     }
 
     fun selectTab(tabId: String) {
-        if (tabs.any { it.id == tabId }) {
-            activeTabId = tabId
-            showBottomMenuSheet = false
-            showDesktopMenu = false
+        val target = tabs.firstOrNull { it.id == tabId } ?: return
+        val now = System.currentTimeMillis()
+        if (!target.isIncognito && target.workspaceId != activeWorkspaceId &&
+            workspaces.any { it.id == target.workspaceId }
+        ) {
+            activeWorkspaceId = target.workspaceId
         }
+        if (target.isUnloaded || now - target.lastActiveAtMs > 5_000L) {
+            tabs = tabs.map { tab ->
+                if (tab.id == tabId) {
+                    tab.copy(
+                        isUnloaded = false,
+                        lastActiveAtMs = now,
+                        isLoading = if (tab.isUnloaded && tab.url.startsWith("http", true)) true else tab.isLoading
+                    )
+                } else tab
+            }
+        }
+        activeTabId = tabId
+        showBottomMenuSheet = false
+        showDesktopMenu = false
+        showCommandPalette = false
+        webNavigationRevision++
     }
 
     fun createNewTab(
         url: String = "velto://start",
         isIncognito: Boolean = false,
+        workspaceId: String = activeWorkspaceId,
+        groupId: String? = null,
         onRecordHistory: ((title: String, url: String) -> Unit)? = null
     ) {
         val targetUrl = if (isIncognito && url == "velto://start") "velto://incognito" else url
         val page = VeltoPage.fromUrl(targetUrl, formatTitleFromUrl(targetUrl))
         val isWeb = page is VeltoPage.Web
+        val resolvedWsId = workspaces.firstOrNull { it.id == workspaceId }?.id ?: activeWorkspaceId
         val newTab = BrowserTab(
             id = "tab_${UUID.randomUUID().toString().take(8)}",
             url = page.url,
@@ -179,7 +255,12 @@ class BrowserEngineState(
             isIncognito = isIncognito,
             isLoading = isWeb,
             loadProgress = if (isWeb) 12 else 100,
-            trackersBlocked = 0
+            trackersBlocked = 0,
+            workspaceId = resolvedWsId,
+            groupId = groupId,
+            isPinned = false,
+            isUnloaded = false,
+            lastActiveAtMs = System.currentTimeMillis()
         )
         if (isWeb) {
             _tabLoadProgress[newTab.id] = 12
@@ -188,10 +269,315 @@ class BrowserEngineState(
         activeTabId = newTab.id
         showBottomMenuSheet = false
         showDesktopMenu = false
+        showCommandPalette = false
         if (!isIncognito && isWeb) {
             onRecordHistory?.invoke(page.title, page.url)
         }
         webNavigationRevision++
+    }
+
+    // --- Workspaces ---
+
+    fun selectWorkspace(workspaceId: String) {
+        if (workspaces.none { it.id == workspaceId }) return
+        activeWorkspaceId = workspaceId
+        val inWorkspace = tabs.filter { !it.isIncognito && it.workspaceId == workspaceId }
+        if (inWorkspace.isNotEmpty()) {
+            val next = inWorkspace.maxByOrNull { it.lastActiveAtMs } ?: inWorkspace.first()
+            selectTab(next.id)
+        } else {
+            createNewTab(url = "velto://start", isIncognito = false, workspaceId = workspaceId)
+        }
+    }
+
+    fun cycleWorkspace(delta: Int = 1) {
+        if (workspaces.size <= 1) return
+        val idx = workspaces.indexOfFirst { it.id == activeWorkspaceId }.coerceAtLeast(0)
+        val nextIdx = (idx + delta).mod(workspaces.size)
+        selectWorkspace(workspaces[nextIdx].id)
+    }
+
+    fun createWorkspace(
+        name: String,
+        iconKey: String = "globe",
+        colorHex: Long = BrowserWorkspace.paletteHexes[workspaces.size % BrowserWorkspace.paletteHexes.size]
+    ): BrowserWorkspace? {
+        val cleanName = name.trim().take(28)
+        if (cleanName.isEmpty()) return null
+        val ws = BrowserWorkspace(
+            id = "ws_${UUID.randomUUID().toString().take(8)}",
+            name = cleanName,
+            iconKey = iconKey,
+            colorHex = colorHex,
+            sortOrder = workspaces.size
+        )
+        workspaces = workspaces + ws
+        return ws
+    }
+
+    fun renameWorkspace(workspaceId: String, newName: String, colorHex: Long? = null, iconKey: String? = null) {
+        val cleanName = newName.trim().take(28)
+        if (cleanName.isEmpty()) return
+        workspaces = workspaces.map { ws ->
+            if (ws.id == workspaceId) {
+                ws.copy(
+                    name = cleanName,
+                    colorHex = colorHex ?: ws.colorHex,
+                    iconKey = iconKey ?: ws.iconKey
+                )
+            } else ws
+        }
+    }
+
+    fun reorderWorkspace(workspaceId: String, delta: Int) {
+        val idx = workspaces.indexOfFirst { it.id == workspaceId }
+        if (idx < 0) return
+        val target = (idx + delta).coerceIn(0, workspaces.lastIndex)
+        if (target == idx) return
+        val mutable = workspaces.toMutableList()
+        val moved = mutable.removeAt(idx)
+        mutable.add(target, moved)
+        workspaces = mutable.mapIndexed { i, ws -> ws.copy(sortOrder = i) }
+    }
+
+    fun deleteWorkspace(workspaceId: String): Boolean {
+        if (workspaces.size <= 1) return false
+        val remainingWs = workspaces.filterNot { it.id == workspaceId }
+        if (remainingWs.size == workspaces.size) return false
+        val fallbackWsId = remainingWs.first().id
+        tabs = tabs.map { tab ->
+            if (tab.workspaceId == workspaceId) tab.copy(workspaceId = fallbackWsId, groupId = null)
+            else tab
+        }
+        tabGroups = tabGroups.filterNot { it.workspaceId == workspaceId }
+        workspaces = remainingWs.mapIndexed { i, ws -> ws.copy(sortOrder = i) }
+        if (activeWorkspaceId == workspaceId) {
+            activeWorkspaceId = fallbackWsId
+        }
+        return true
+    }
+
+    fun moveTabToWorkspace(tabId: String, workspaceId: String) {
+        if (workspaces.none { it.id == workspaceId }) return
+        val target = tabs.firstOrNull { it.id == tabId } ?: return
+        if (target.isIncognito) return
+        tabs = tabs.map { tab ->
+            if (tab.id == tabId) tab.copy(workspaceId = workspaceId, groupId = null) else tab
+        }
+        if (activeTabId == tabId && activeWorkspaceId != workspaceId) {
+            val stayTab = tabs.firstOrNull { !it.isIncognito && it.workspaceId == activeWorkspaceId }
+            if (stayTab != null) {
+                activeTabId = stayTab.id
+            } else {
+                activeWorkspaceId = workspaceId
+            }
+        }
+    }
+
+    // --- Tab Groups & Pinning ---
+
+    fun togglePinTab(tabId: String): Boolean {
+        var nowPinned = false
+        tabs = tabs.map { tab ->
+            if (tab.id == tabId) {
+                nowPinned = !tab.isPinned
+                tab.copy(isPinned = nowPinned)
+            } else tab
+        }
+        return nowPinned
+    }
+
+    fun createTabGroup(name: String, colorHex: Long, initialTabId: String? = null): TabGroup? {
+        val cleanName = name.trim().take(24)
+        if (cleanName.isEmpty()) return null
+        val group = TabGroup(
+            id = "grp_${UUID.randomUUID().toString().take(8)}",
+            name = cleanName,
+            colorHex = colorHex,
+            isCollapsed = false,
+            workspaceId = activeWorkspaceId
+        )
+        tabGroups = tabGroups + group
+        if (initialTabId != null) {
+            assignTabToGroup(initialTabId, group.id)
+        }
+        return group
+    }
+
+    fun renameTabGroup(groupId: String, newName: String, colorHex: Long? = null) {
+        val clean = newName.trim().take(24)
+        if (clean.isEmpty()) return
+        tabGroups = tabGroups.map { g ->
+            if (g.id == groupId) g.copy(name = clean, colorHex = colorHex ?: g.colorHex) else g
+        }
+    }
+
+    fun toggleTabGroupCollapsed(groupId: String) {
+        tabGroups = tabGroups.map { g ->
+            if (g.id == groupId) g.copy(isCollapsed = !g.isCollapsed) else g
+        }
+    }
+
+    fun assignTabToGroup(tabId: String, groupId: String?) {
+        tabs = tabs.map { tab ->
+            if (tab.id == tabId) tab.copy(groupId = groupId) else tab
+        }
+    }
+
+    fun closeTabsInGroup(groupId: String): Int {
+        val toClose = tabs.filter { it.groupId == groupId }
+        toClose.forEach { closeTab(it.id) }
+        tabGroups = tabGroups.filterNot { it.id == groupId }
+        return toClose.size
+    }
+
+    fun closeTabsToLeft(tabId: String): Int {
+        val ordered = workspaceTabs
+        val idx = ordered.indexOfFirst { it.id == tabId }
+        if (idx <= 0) return 0
+        val toClose = ordered.take(idx).filterNot { it.isPinned }
+        toClose.forEach { closeTab(it.id) }
+        return toClose.size
+    }
+
+    fun closeTabsToRight(tabId: String): Int {
+        val ordered = workspaceTabs
+        val idx = ordered.indexOfFirst { it.id == tabId }
+        if (idx < 0 || idx >= ordered.lastIndex) return 0
+        val toClose = ordered.drop(idx + 1).filterNot { it.isPinned }
+        toClose.forEach { closeTab(it.id) }
+        return toClose.size
+    }
+
+    fun closeOtherTabs(tabId: String): Int {
+        val toClose = workspaceTabs.filter { it.id != tabId && !it.isPinned }
+        toClose.forEach { closeTab(it.id) }
+        return toClose.size
+    }
+
+    fun cycleActiveTab(delta: Int = 1) {
+        val ordered = workspaceTabs
+        if (ordered.size <= 1) return
+        val idx = ordered.indexOfFirst { it.id == activeTabId }.coerceAtLeast(0)
+        val next = ordered[(idx + delta).mod(ordered.size)]
+        selectTab(next.id)
+    }
+
+    // --- Automatic & Manual Tab Unloading (Memory Saver) ---
+
+    fun unloadTab(tabId: String): Boolean {
+        val target = tabs.firstOrNull { it.id == tabId } ?: return false
+        if (target.id == activeTabId || target.id == splitSecondaryTabId || target.isUnloaded) return false
+        if (!target.url.startsWith("http", ignoreCase = true)) return false
+        WebViewPool.saveTabState(tabId)?.let { bundle ->
+            _savedWebBundles[tabId] = bundle
+        }
+        WebViewPool.destroyTab(tabId)
+        _tabLoadProgress.remove(tabId)
+        tabs = tabs.map { tab ->
+            if (tab.id == tabId) tab.copy(isUnloaded = true, isLoading = false, loadProgress = 0)
+            else tab
+        }
+        return true
+    }
+
+    fun unloadInactiveTabs(
+        thresholdMinutes: Int,
+        protectedTabIds: Set<String> = emptySet(),
+        nowMs: Long = System.currentTimeMillis()
+    ): Int {
+        if (thresholdMinutes <= 0) return 0
+        val cutoffMs = nowMs - thresholdMinutes * 60_000L
+        val eligible = tabs.filter { tab ->
+            !tab.isUnloaded &&
+                !tab.isPinned &&
+                !tab.isLoading &&
+                tab.id != activeTabId &&
+                tab.id != splitSecondaryTabId &&
+                tab.id !in protectedTabIds &&
+                tab.url.startsWith("http", ignoreCase = true) &&
+                tab.lastActiveAtMs <= cutoffMs
+        }
+        var count = 0
+        eligible.forEach { if (unloadTab(it.id)) count++ }
+        return count
+    }
+
+    // --- Split-View Browsing ---
+
+    fun openSplitView(secondaryTabId: String? = null, orientation: SplitViewOrientation = splitOrientation) {
+        val candidate = secondaryTabId
+            ?.takeIf { id -> id != activeTabId && tabs.any { it.id == id } }
+            ?: tabs.firstOrNull { it.id != activeTabId && !it.isIncognito }?.id
+        splitOrientation = orientation
+        splitSecondaryTabId = candidate
+        isSplitViewEnabled = true
+        showCommandPalette = false
+        showDesktopMenu = false
+        showBottomMenuSheet = false
+    }
+
+    fun setSplitSecondaryTab(tabId: String?) {
+        if (tabId == null || (tabId != activeTabId && tabs.any { it.id == tabId })) {
+            if (tabId != null) {
+                tabs = tabs.map { tab ->
+                    if (tab.id == tabId && tab.isUnloaded) {
+                        tab.copy(isUnloaded = false, lastActiveAtMs = System.currentTimeMillis())
+                    } else tab
+                }
+            }
+            splitSecondaryTabId = tabId
+        }
+    }
+
+    fun updateSplitOrientation(orientation: SplitViewOrientation) {
+        splitOrientation = orientation
+    }
+
+    fun updateSplitFraction(fraction: Float) {
+        splitFraction = fraction.coerceIn(0.28f, 0.72f)
+    }
+
+    fun swapSplitPanes() {
+        val secondary = splitSecondaryTabId ?: return
+        if (secondary == activeTabId || tabs.none { it.id == secondary }) return
+        val oldActive = activeTabId
+        activeTabId = secondary
+        splitSecondaryTabId = oldActive
+        splitFraction = (1f - splitFraction).coerceIn(0.28f, 0.72f)
+        webNavigationRevision++
+    }
+
+    fun exitSplitView() {
+        isSplitViewEnabled = false
+        splitSecondaryTabId = null
+    }
+
+    // --- Distraction-Free (Zen) Mode & Command Palette ---
+
+    fun toggleDistractionFreeMode(): Boolean {
+        isDistractionFreeMode = !isDistractionFreeMode
+        showCommandPalette = false
+        showDesktopMenu = false
+        showBottomMenuSheet = false
+        return isDistractionFreeMode
+    }
+
+    fun updateDistractionFreeMode(enabled: Boolean) {
+        isDistractionFreeMode = enabled
+    }
+
+    fun setCommandPaletteVisible(visible: Boolean) {
+        showCommandPalette = visible
+        if (visible) {
+            showDesktopMenu = false
+            showBottomMenuSheet = false
+        }
+    }
+
+    fun triggerFocusAddressBar() {
+        focusAddressBarNonce++
+        showCommandPalette = false
     }
 
     fun closeTab(tabId: String) {
@@ -207,6 +593,9 @@ class BrowserEngineState(
         WebViewPool.destroyTab(tabId)
         _tabLoadProgress.remove(tabId)
         _savedWebBundles.remove(tabId)
+        if (splitSecondaryTabId == tabId) {
+            splitSecondaryTabId = null
+        }
         if (activeTabId == tabId) {
             showFindInPage = false
             findQuery = ""
@@ -685,11 +1074,17 @@ class BrowserEngineState(
         private const val KEY_SHOW_QR = "show_qr"
         private const val KEY_WEB_BUNDLES = "web_bundles"
         private const val KEY_RECENTLY_CLOSED_JSON = "recently_closed_json"
+        private const val KEY_WORKSPACES_JSON = "workspaces_json"
+        private const val KEY_ACTIVE_WORKSPACE_ID = "active_workspace_id"
+        private const val KEY_TAB_GROUPS_JSON = "tab_groups_json"
 
         private const val SESSION_PREFS = "velto_browser_session"
         private const val PREF_OPEN_TABS_JSON = "open_tabs_json"
         private const val PREF_ACTIVE_TAB_ID = "active_tab_id"
         private const val PREF_RECENTLY_CLOSED_JSON = "recently_closed_tabs_json"
+        private const val PREF_WORKSPACES_JSON = "workspaces_json"
+        private const val PREF_ACTIVE_WORKSPACE_ID = "active_workspace_id"
+        private const val PREF_TAB_GROUPS_JSON = "tab_groups_json"
         private const val PREF_STARTUP_BEHAVIOR = "startup_behavior_mirror"
 
         fun defaultInitialTab(): BrowserTab = BrowserTab(
@@ -726,6 +1121,9 @@ class BrowserEngineState(
                     putBoolean(KEY_SHOW_QR, state.showQrScannerDialog)
                     putBundle(KEY_WEB_BUNDLES, webBundles)
                     putString(KEY_RECENTLY_CLOSED_JSON, serializeTabs(state.recentlyClosedTabs))
+                    putString(KEY_WORKSPACES_JSON, serializeWorkspaces(state.workspaces))
+                    putString(KEY_ACTIVE_WORKSPACE_ID, state.activeWorkspaceId)
+                    putString(KEY_TAB_GROUPS_JSON, serializeTabGroups(state.tabGroups))
                 }
             },
             restore = { bundle ->
@@ -769,7 +1167,12 @@ class BrowserEngineState(
                     initialShowClearHistoryDialog = bundle.getBoolean(KEY_SHOW_CLEAR_HISTORY, false),
                     initialShowQrScannerDialog = bundle.getBoolean(KEY_SHOW_QR, false),
                     initialWebBundles = restoredWebBundles,
-                    initialRecentlyClosedTabs = deserializeTabs(bundle.getString(KEY_RECENTLY_CLOSED_JSON))
+                    initialRecentlyClosedTabs = deserializeTabs(bundle.getString(KEY_RECENTLY_CLOSED_JSON)),
+                    initialWorkspaces = deserializeWorkspaces(bundle.getString(KEY_WORKSPACES_JSON))
+                        .ifEmpty { BrowserWorkspace.defaults() },
+                    initialActiveWorkspaceId = bundle.getString(KEY_ACTIVE_WORKSPACE_ID)
+                        ?: BrowserWorkspace.DEFAULT_PERSONAL_ID,
+                    initialTabGroups = deserializeTabGroups(bundle.getString(KEY_TAB_GROUPS_JSON))
                 )
             }
         )
@@ -783,6 +1186,9 @@ class BrowserEngineState(
             tabs: List<BrowserTab>,
             activeTabId: String,
             recentlyClosedTabs: List<BrowserTab>,
+            workspaces: List<BrowserWorkspace> = BrowserWorkspace.defaults(),
+            activeWorkspaceId: String = BrowserWorkspace.DEFAULT_PERSONAL_ID,
+            tabGroups: List<TabGroup> = emptyList(),
             commitNow: Boolean = false
         ) {
             runCatching {
@@ -796,6 +1202,9 @@ class BrowserEngineState(
                     editor.putString(PREF_ACTIVE_TAB_ID, persistedActiveId)
                 }
                 editor.putString(PREF_RECENTLY_CLOSED_JSON, serializeTabs(recentlyClosedTabs.take(12)))
+                editor.putString(PREF_WORKSPACES_JSON, serializeWorkspaces(workspaces))
+                editor.putString(PREF_ACTIVE_WORKSPACE_ID, activeWorkspaceId)
+                editor.putString(PREF_TAB_GROUPS_JSON, serializeTabGroups(tabGroups))
                 if (commitNow) editor.commit() else editor.apply()
             }
         }
@@ -806,12 +1215,21 @@ class BrowserEngineState(
         ): BrowserEngineState {
             return runCatching {
                 val prefs = context.applicationContext.getSharedPreferences(SESSION_PREFS, Context.MODE_PRIVATE)
+                val savedWorkspaces = deserializeWorkspaces(prefs.getString(PREF_WORKSPACES_JSON, null))
+                    .ifEmpty { BrowserWorkspace.defaults() }
+                val savedActiveWsId = prefs.getString(PREF_ACTIVE_WORKSPACE_ID, null)
+                    ?.takeIf { id -> savedWorkspaces.any { it.id == id } }
+                    ?: savedWorkspaces.first().id
+                val savedGroups = deserializeTabGroups(prefs.getString(PREF_TAB_GROUPS_JSON, null))
                 val savedOpen = deserializeTabs(prefs.getString(PREF_OPEN_TABS_JSON, null))
                     .filter { !it.isIncognito }
                     .map { tab ->
+                        val wsId = tab.workspaceId.takeIf { id -> savedWorkspaces.any { it.id == id } }
+                            ?: savedWorkspaces.first().id
                         tab.copy(
-                            isLoading = tab.url.startsWith("http", ignoreCase = true),
-                            loadProgress = if (tab.url.startsWith("http", ignoreCase = true)) 12 else 100
+                            workspaceId = wsId,
+                            isLoading = !tab.isUnloaded && tab.url.startsWith("http", ignoreCase = true),
+                            loadProgress = if (!tab.isUnloaded && tab.url.startsWith("http", ignoreCase = true)) 12 else 100
                         )
                     }
                 val savedRecent = deserializeTabs(prefs.getString(PREF_RECENTLY_CLOSED_JSON, null))
@@ -829,11 +1247,12 @@ class BrowserEngineState(
                         initialTabs = savedOpen,
                         initialActiveTabId = savedActiveId,
                         initialPlatformMode = defaultPlatformMode,
-                        initialRecentlyClosedTabs = savedRecent
+                        initialRecentlyClosedTabs = savedRecent,
+                        initialWorkspaces = savedWorkspaces,
+                        initialActiveWorkspaceId = savedActiveWsId,
+                        initialTabGroups = savedGroups
                     )
                 } else {
-                    // Even when user explicitly chooses Start Page/Homepage, keep previous open
-                    // non-start tabs inside Recent Tabs so nothing is ever lost.
                     val archivedPrevious = savedOpen.filter {
                         !it.url.equals("velto://start", ignoreCase = true) &&
                             !it.url.equals("velto://tabs", ignoreCase = true)
@@ -843,7 +1262,10 @@ class BrowserEngineState(
                         .take(12)
                     BrowserEngineState(
                         initialPlatformMode = defaultPlatformMode,
-                        initialRecentlyClosedTabs = mergedRecent
+                        initialRecentlyClosedTabs = mergedRecent,
+                        initialWorkspaces = savedWorkspaces,
+                        initialActiveWorkspaceId = savedActiveWsId,
+                        initialTabGroups = savedGroups
                     )
                 }
             }.getOrElse {
@@ -862,6 +1284,11 @@ class BrowserEngineState(
                     put("trackersBlocked", tab.trackersBlocked)
                     put("backStack", JSONArray(tab.backStack))
                     put("forwardStack", JSONArray(tab.forwardStack))
+                    put("workspaceId", tab.workspaceId)
+                    put("groupId", tab.groupId ?: "")
+                    put("isPinned", tab.isPinned)
+                    put("isUnloaded", tab.isUnloaded)
+                    put("lastActiveAtMs", tab.lastActiveAtMs)
                 })
             }
             return arr.toString()
@@ -875,6 +1302,7 @@ class BrowserEngineState(
                     val o = arr.getJSONObject(i)
                     val backArr = o.optJSONArray("backStack")
                     val forwardArr = o.optJSONArray("forwardStack")
+                    val grp = o.optString("groupId", "").takeIf { it.isNotBlank() }
                     BrowserTab(
                         id = o.getString("id"),
                         url = o.getString("url"),
@@ -886,7 +1314,79 @@ class BrowserEngineState(
                         } else emptyList(),
                         forwardStack = if (forwardArr != null) {
                             (0 until forwardArr.length()).map { forwardArr.getString(it) }
-                        } else emptyList()
+                        } else emptyList(),
+                        workspaceId = o.optString("workspaceId", BrowserWorkspace.DEFAULT_PERSONAL_ID)
+                            .ifBlank { BrowserWorkspace.DEFAULT_PERSONAL_ID },
+                        groupId = grp,
+                        isPinned = o.optBoolean("isPinned", false),
+                        isUnloaded = o.optBoolean("isUnloaded", false),
+                        lastActiveAtMs = o.optLong("lastActiveAtMs", System.currentTimeMillis())
+                    )
+                }
+            } catch (_: Exception) {
+                emptyList()
+            }
+        }
+
+        private fun serializeWorkspaces(items: List<BrowserWorkspace>): String {
+            val arr = JSONArray()
+            items.forEach { ws ->
+                arr.put(JSONObject().apply {
+                    put("id", ws.id)
+                    put("name", ws.name)
+                    put("iconKey", ws.iconKey)
+                    put("colorHex", ws.colorHex)
+                    put("sortOrder", ws.sortOrder)
+                })
+            }
+            return arr.toString()
+        }
+
+        private fun deserializeWorkspaces(raw: String?): List<BrowserWorkspace> {
+            if (raw.isNullOrBlank()) return emptyList()
+            return try {
+                val arr = JSONArray(raw)
+                (0 until arr.length()).map { i ->
+                    val o = arr.getJSONObject(i)
+                    BrowserWorkspace(
+                        id = o.getString("id"),
+                        name = o.getString("name"),
+                        iconKey = o.optString("iconKey", "globe"),
+                        colorHex = o.optLong("colorHex", 0xFF2563EB),
+                        sortOrder = o.optInt("sortOrder", i)
+                    )
+                }.sortedBy { it.sortOrder }
+            } catch (_: Exception) {
+                emptyList()
+            }
+        }
+
+        private fun serializeTabGroups(items: List<TabGroup>): String {
+            val arr = JSONArray()
+            items.forEach { g ->
+                arr.put(JSONObject().apply {
+                    put("id", g.id)
+                    put("name", g.name)
+                    put("colorHex", g.colorHex)
+                    put("isCollapsed", g.isCollapsed)
+                    put("workspaceId", g.workspaceId)
+                })
+            }
+            return arr.toString()
+        }
+
+        private fun deserializeTabGroups(raw: String?): List<TabGroup> {
+            if (raw.isNullOrBlank()) return emptyList()
+            return try {
+                val arr = JSONArray(raw)
+                (0 until arr.length()).map { i ->
+                    val o = arr.getJSONObject(i)
+                    TabGroup(
+                        id = o.getString("id"),
+                        name = o.getString("name"),
+                        colorHex = o.optLong("colorHex", 0xFF2563EB),
+                        isCollapsed = o.optBoolean("isCollapsed", false),
+                        workspaceId = o.optString("workspaceId", BrowserWorkspace.DEFAULT_PERSONAL_ID)
                     )
                 }
             } catch (_: Exception) {

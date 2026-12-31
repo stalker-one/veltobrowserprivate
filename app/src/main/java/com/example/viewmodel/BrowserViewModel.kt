@@ -49,9 +49,11 @@ import com.example.model.SearchEngine
 import com.example.model.ShieldBlockCategory
 import com.example.model.ShieldDomainStat
 import com.example.model.ShieldStatistics
+import com.example.model.SidebarPosition
 import com.example.model.SpeedDialItem
 import com.example.model.SpeedTestHistoryEntry
 import com.example.model.StartupBehavior
+import com.example.model.TabStripDensity
 import com.example.model.ThemeStyle
 import com.example.model.UiCornerStyle
 import com.example.model.UpdateDownloadUiState
@@ -779,7 +781,18 @@ class BrowserViewModel(
                 homepageUrl = prefs.getString("homepage_url", "velto://start").orEmpty().ifBlank { "velto://start" },
                 startupBehavior = StartupBehavior.entries.firstOrNull {
                     it.name == prefs.getString("startup_behavior", StartupBehavior.CONTINUE_LAST.name)
-                } ?: StartupBehavior.CONTINUE_LAST
+                } ?: StartupBehavior.CONTINUE_LAST,
+                tabStripDensity = TabStripDensity.entries.firstOrNull {
+                    it.name == prefs.getString("tab_strip_density", TabStripDensity.EXPANDED.name)
+                } ?: TabStripDensity.EXPANDED,
+                sidebarPosition = SidebarPosition.entries.firstOrNull {
+                    it.name == prefs.getString("sidebar_position", SidebarPosition.RIGHT.name)
+                } ?: SidebarPosition.RIGHT,
+                sidebarWidthDp = prefs.getInt("sidebar_width_dp", 360).coerceIn(280, 520),
+                autoUnloadMinutes = prefs.getInt("auto_unload_minutes", 0).coerceIn(0, 120),
+                mouseGesturesEnabled = prefs.getBoolean("mouse_gestures_enabled", true),
+                commandPaletteShortcut = prefs.getString("command_palette_shortcut", "Ctrl+K")
+                    .orEmpty().ifBlank { "Ctrl+K" }
             )
         }.getOrNull()
     }
@@ -811,6 +824,12 @@ class BrowserViewModel(
                 .putBoolean("javascript_enabled", settings.javaScriptEnabled)
                 .putString("homepage_url", settings.homepageUrl)
                 .putString("startup_behavior", settings.startupBehavior.name)
+                .putString("tab_strip_density", settings.tabStripDensity.name)
+                .putString("sidebar_position", settings.sidebarPosition.name)
+                .putInt("sidebar_width_dp", settings.sidebarWidthDp.coerceIn(280, 520))
+                .putInt("auto_unload_minutes", settings.autoUnloadMinutes.coerceIn(0, 120))
+                .putBoolean("mouse_gestures_enabled", settings.mouseGesturesEnabled)
+                .putString("command_palette_shortcut", settings.commandPaletteShortcut)
                 .apply()
             getApplication<Application>().getSharedPreferences("velto_browser_session", Context.MODE_PRIVATE)
                 .edit()
@@ -2913,6 +2932,34 @@ class BrowserViewModel(
 
     fun cycleWallpaper() {
         updateSettings { it.copy(wallpaperIndex = (it.wallpaperIndex + 1) % 3) }
+    }
+
+    fun setTabStripDensity(density: TabStripDensity) {
+        updateSettings { it.copy(tabStripDensity = density) }
+    }
+
+    fun setSidebarPosition(position: SidebarPosition) {
+        updateSettings { it.copy(sidebarPosition = position) }
+    }
+
+    fun setSidebarWidthDp(widthDp: Int) {
+        val clamped = widthDp.coerceIn(280, 520)
+        updateSettings { it.copy(sidebarWidthDp = clamped) }
+    }
+
+    fun setAutoUnloadMinutes(minutes: Int) {
+        val clamped = minutes.coerceIn(0, 120)
+        updateSettings { it.copy(autoUnloadMinutes = clamped) }
+    }
+
+    fun toggleMouseGestures() {
+        val next = !_uiState.value.settings.mouseGesturesEnabled
+        updateSettings { it.copy(mouseGesturesEnabled = next) }
+    }
+
+    fun setCommandPaletteShortcut(combo: String) {
+        val clean = combo.trim().ifBlank { "Ctrl+K" }
+        updateSettings { it.copy(commandPaletteShortcut = clean) }
     }
 
     fun signOut(context: Context) {

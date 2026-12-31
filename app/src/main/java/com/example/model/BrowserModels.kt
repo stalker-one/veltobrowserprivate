@@ -90,7 +90,12 @@ data class BrowserTab(
     val forwardStack: List<String> = emptyList(),
     val trackersBlocked: Int = 0,
     val isLoading: Boolean = false,
-    val loadProgress: Int = 0
+    val loadProgress: Int = 0,
+    val workspaceId: String = BrowserWorkspace.DEFAULT_PERSONAL_ID,
+    val groupId: String? = null,
+    val isPinned: Boolean = false,
+    val isUnloaded: Boolean = false,
+    val lastActiveAtMs: Long = System.currentTimeMillis()
 )
 
 @Immutable
@@ -357,7 +362,13 @@ data class BrowserSettings(
     val forceDarkWebPages: Boolean = false,
     val javaScriptEnabled: Boolean = true,
     val homepageUrl: String = "velto://start",
-    val startupBehavior: StartupBehavior = StartupBehavior.CONTINUE_LAST
+    val startupBehavior: StartupBehavior = StartupBehavior.CONTINUE_LAST,
+    val tabStripDensity: TabStripDensity = TabStripDensity.EXPANDED,
+    val sidebarPosition: SidebarPosition = SidebarPosition.RIGHT,
+    val sidebarWidthDp: Int = 332,
+    val autoUnloadMinutes: Int = 0, // 0 = Disabled, else inactivity threshold in minutes
+    val mouseGesturesEnabled: Boolean = true,
+    val commandPaletteShortcut: String = "Ctrl+K"
 )
 
 @Immutable

@@ -181,6 +181,10 @@ fun AndroidBrowserShell(
     incognitoTabCount: Int = 0,
     onToggleIncognitoMode: () -> Unit = {},
     onExitIncognitoAndClear: () -> Unit = {},
+    isDistractionFreeMode: Boolean = false,
+    onOpenCommandPalette: () -> Unit = {},
+    onToggleSplitView: () -> Unit = {},
+    onToggleDistractionFreeMode: () -> Unit = {},
     onShowToast: (String) -> Unit,
     content: @Composable () -> Unit
 ) {
@@ -201,46 +205,48 @@ fun AndroidBrowserShell(
             .background(MaterialTheme.colorScheme.background)
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            if (!isBottomAddress) {
-                AndroidAddressBar(
-                    url = activeTab.url,
-                    isIncognito = isIncognito,
-                    trackersBlocked = shieldBadgeCount,
-                    isBookmarked = isBookmarked,
-                    applyStatusBarInsets = true,
-                    showSidebarButton = true,
-                    showIncognitoToggle = true,
-                    onOpenSidebar = onOpenSidebar,
-                    onOpenShieldDashboard = onOpenShieldDashboard,
-                    onTapOmnibox = {
-                        autoStartVoice = false
-                        onOpenSearchOverlay(true)
-                    },
-                    onTapVoiceSearch = {
-                        autoStartVoice = true
-                        onOpenSearchOverlay(true)
-                    },
-                    onOpenQrScanner = onOpenQrScanner,
-                    onToggleBookmark = onToggleBookmark,
-                    onToggleIncognitoMode = onToggleIncognitoMode,
-                    onReload = onReload
-                )
-            } else {
-                AndroidTopSidebarHeader(
-                    isIncognito = isIncognito,
-                    trackersBlocked = shieldBadgeCount,
-                    onOpenSidebar = onOpenSidebar,
-                    onOpenShieldDashboard = onOpenShieldDashboard,
-                    onToggleIncognitoMode = onToggleIncognitoMode,
-                    onReload = onReload
+            if (!isDistractionFreeMode) {
+                if (!isBottomAddress) {
+                    AndroidAddressBar(
+                        url = activeTab.url,
+                        isIncognito = isIncognito,
+                        trackersBlocked = shieldBadgeCount,
+                        isBookmarked = isBookmarked,
+                        applyStatusBarInsets = true,
+                        showSidebarButton = true,
+                        showIncognitoToggle = true,
+                        onOpenSidebar = onOpenSidebar,
+                        onOpenShieldDashboard = onOpenShieldDashboard,
+                        onTapOmnibox = {
+                            autoStartVoice = false
+                            onOpenSearchOverlay(true)
+                        },
+                        onTapVoiceSearch = {
+                            autoStartVoice = true
+                            onOpenSearchOverlay(true)
+                        },
+                        onOpenQrScanner = onOpenQrScanner,
+                        onToggleBookmark = onToggleBookmark,
+                        onToggleIncognitoMode = onToggleIncognitoMode,
+                        onReload = onReload
+                    )
+                } else {
+                    AndroidTopSidebarHeader(
+                        isIncognito = isIncognito,
+                        trackersBlocked = shieldBadgeCount,
+                        onOpenSidebar = onOpenSidebar,
+                        onOpenShieldDashboard = onOpenShieldDashboard,
+                        onToggleIncognitoMode = onToggleIncognitoMode,
+                        onReload = onReload
+                    )
+                }
+
+                IncognitoPrivacyIndicatorBanner(
+                    visible = isIncognito,
+                    incognitoTabCount = incognitoTabCount,
+                    onExitAndClear = onExitIncognitoAndClear
                 )
             }
-
-            IncognitoPrivacyIndicatorBanner(
-                visible = isIncognito,
-                incognitoTabCount = incognitoTabCount,
-                onExitAndClear = onExitIncognitoAndClear
-            )
 
             Box(
                 modifier = Modifier
@@ -248,48 +254,76 @@ fun AndroidBrowserShell(
                     .fillMaxWidth()
             ) {
                 content()
+                if (isDistractionFreeMode) {
+                    Surface(
+                        onClick = onToggleDistractionFreeMode,
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.88f),
+                        shadowElevation = 6.dp,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .statusBarsPadding()
+                            .padding(12.dp)
+                            .testTag("mobile_exit_zen_pill")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                        ) {
+                            Text(
+                                text = "Exit Zen",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.inverseOnSurface
+                            )
+                        }
+                    }
+                }
             }
 
-            if (isBottomAddress) {
-                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
-                AndroidAddressBar(
-                    url = activeTab.url,
+            if (!isDistractionFreeMode) {
+                if (isBottomAddress) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+                    AndroidAddressBar(
+                        url = activeTab.url,
+                        isIncognito = isIncognito,
+                        trackersBlocked = shieldBadgeCount,
+                        isBookmarked = isBookmarked,
+                        applyStatusBarInsets = false,
+                        showSidebarButton = false,
+                        showIncognitoToggle = false,
+                        onOpenSidebar = onOpenSidebar,
+                        onOpenShieldDashboard = onOpenShieldDashboard,
+                        onTapOmnibox = {
+                            autoStartVoice = false
+                            onOpenSearchOverlay(true)
+                        },
+                        onTapVoiceSearch = {
+                            autoStartVoice = true
+                            onOpenSearchOverlay(true)
+                        },
+                        onOpenQrScanner = onOpenQrScanner,
+                        onToggleBookmark = onToggleBookmark,
+                        onToggleIncognitoMode = onToggleIncognitoMode,
+                        onReload = onReload
+                    )
+                }
+
+                AndroidBottomNavBar(
+                    canGoBack = canGoBack,
+                    canGoForward = canGoForward,
+                    tabCount = tabCount,
                     isIncognito = isIncognito,
-                    trackersBlocked = shieldBadgeCount,
-                    isBookmarked = isBookmarked,
-                    applyStatusBarInsets = false,
-                    showSidebarButton = false,
-                    showIncognitoToggle = false,
-                    onOpenSidebar = onOpenSidebar,
-                    onOpenShieldDashboard = onOpenShieldDashboard,
-                    onTapOmnibox = {
-                        autoStartVoice = false
-                        onOpenSearchOverlay(true)
-                    },
-                    onTapVoiceSearch = {
-                        autoStartVoice = true
-                        onOpenSearchOverlay(true)
-                    },
-                    onOpenQrScanner = onOpenQrScanner,
-                    onToggleBookmark = onToggleBookmark,
-                    onToggleIncognitoMode = onToggleIncognitoMode,
-                    onReload = onReload
+                    isStartPage = isStartPage,
+                    isTabsPage = isTabsPage,
+                    onBack = onBack,
+                    onForward = onForward,
+                    onHome = onHome,
+                    onOpenTabs = remember(onNavigateUrl) { { onNavigateUrl("velto://tabs") } },
+                    onOpenMenu = remember(onOpenBottomMenu) { { onOpenBottomMenu(true) } }
                 )
             }
-
-            AndroidBottomNavBar(
-                canGoBack = canGoBack,
-                canGoForward = canGoForward,
-                tabCount = tabCount,
-                isIncognito = isIncognito,
-                isStartPage = isStartPage,
-                isTabsPage = isTabsPage,
-                onBack = onBack,
-                onForward = onForward,
-                onHome = onHome,
-                onOpenTabs = remember(onNavigateUrl) { { onNavigateUrl("velto://tabs") } },
-                onOpenMenu = remember(onOpenBottomMenu) { { onOpenBottomMenu(true) } }
-            )
         }
 
         AnimatedVisibility(
@@ -422,6 +456,18 @@ fun AndroidBrowserShell(
             onClearBrowsingData = {
                 onOpenBottomMenu(false)
                 onClearBrowsingData()
+            },
+            onOpenCommandPalette = {
+                onOpenBottomMenu(false)
+                onOpenCommandPalette()
+            },
+            onToggleSplitView = {
+                onOpenBottomMenu(false)
+                onToggleSplitView()
+            },
+            onToggleDistractionFreeMode = {
+                onOpenBottomMenu(false)
+                onToggleDistractionFreeMode()
             },
             onShare = {
                 onOpenBottomMenu(false)
@@ -1239,6 +1285,9 @@ private fun AndroidBottomSheetMenu(
     onOpenInAnotherBrowser: () -> Unit,
     onAddHomeScreenShortcut: () -> Unit,
     onClearBrowsingData: () -> Unit,
+    onOpenCommandPalette: () -> Unit,
+    onToggleSplitView: () -> Unit,
+    onToggleDistractionFreeMode: () -> Unit,
     onShare: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -1328,6 +1377,17 @@ private fun AndroidBottomSheetMenu(
                 if (isWebPage) {
                     MenuGridTile(Icons.Filled.AddToHomeScreen, "Shortcut", Modifier.weight(1f), onAddHomeScreenShortcut)
                 }
+            }
+
+            Spacer(Modifier.height(10.dp))
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                MenuGridTile(Icons.Filled.Search, "Commands", Modifier.weight(1f), onOpenCommandPalette)
+                MenuGridTile(Icons.Filled.Home, "Split View", Modifier.weight(1f), onToggleSplitView)
+                MenuGridTile(Icons.Filled.MenuBook, "Zen Mode", Modifier.weight(1f), onToggleDistractionFreeMode)
+                Spacer(Modifier.weight(1f))
             }
 
             if (isWebPage) {

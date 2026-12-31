@@ -95,13 +95,23 @@ import com.example.BuildConfig
 import com.example.R
 import com.example.browser.DefaultBrowserHelper
 import com.example.model.AppUpdateState
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import com.example.model.AppearanceMode
+import com.example.model.BrowserSettings
 import com.example.model.FontStyle
+import com.example.model.MouseGestureAction
+import com.example.model.MouseGesturePattern
 import com.example.model.SearchEngine
 import com.example.model.SettingsSection
+import com.example.model.ShortcutAction
+import com.example.model.SidebarPosition
 import com.example.model.StartupBehavior
+import com.example.model.TabStripDensity
 import com.example.model.ThemeStyle
 import com.example.model.UiCornerStyle
+import com.example.ui.components.KeyboardShortcutManager
+import com.example.ui.components.MouseGestureManager
 import com.example.ui.components.VeltoCompassLogo
 import com.example.ui.theme.DangerRose
 import com.example.ui.theme.ShieldEmerald
@@ -152,7 +162,14 @@ fun SettingsScreen(
     onSelectStartupBehavior: (StartupBehavior) -> Unit = {},
     onSetHomepageUrl: (String) -> Unit = {},
     onOpenDownloadSettings: () -> Unit = {},
-    onOpenClearBrowsingData: () -> Unit = {}
+    onOpenClearBrowsingData: () -> Unit = {},
+    onSelectTabStripDensity: (TabStripDensity) -> Unit = {},
+    onSelectSidebarPosition: (SidebarPosition) -> Unit = {},
+    onSetSidebarWidthDp: (Int) -> Unit = {},
+    onSetAutoUnloadMinutes: (Int) -> Unit = {},
+    onToggleMouseGestures: () -> Unit = {},
+    onShortcutsChanged: (Map<ShortcutAction, String>) -> Unit = {},
+    onMouseGesturesChanged: (Map<MouseGesturePattern, MouseGestureAction>) -> Unit = {}
 ) {
     val settings = uiState.settings
     val isCheckingUpdates by remember(uiState.appUpdateState) {
@@ -1236,6 +1253,21 @@ fun SettingsScreen(
                     }
                 }
             }
+
+            if (showAll || selectedSection == SettingsSection.APPEARANCE) {
+                item(key = "settings_floorp_advanced") {
+                    AdvancedBrowserSettingsCard(
+                        settings = settings,
+                        onSelectTabStripDensity = onSelectTabStripDensity,
+                        onSelectSidebarPosition = onSelectSidebarPosition,
+                        onSetSidebarWidthDp = onSetSidebarWidthDp,
+                        onSetAutoUnloadMinutes = onSetAutoUnloadMinutes,
+                        onToggleMouseGestures = onToggleMouseGestures,
+                        onShortcutsChanged = onShortcutsChanged,
+                        onMouseGesturesChanged = onMouseGesturesChanged
+                    )
+                }
+            }
         }
         }
     }
@@ -1498,5 +1530,267 @@ private fun SettingsSwitchRow(
             )
         }
         Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AdvancedBrowserSettingsCard(
+    settings: BrowserSettings,
+    onSelectTabStripDensity: (TabStripDensity) -> Unit,
+    onSelectSidebarPosition: (SidebarPosition) -> Unit,
+    onSetSidebarWidthDp: (Int) -> Unit,
+    onSetAutoUnloadMinutes: (Int) -> Unit,
+    onToggleMouseGestures: () -> Unit,
+    onShortcutsChanged: (Map<ShortcutAction, String>) -> Unit,
+    onMouseGesturesChanged: (Map<MouseGesturePattern, MouseGestureAction>) -> Unit
+) {
+    val context = LocalContext.current
+    var shortcutBindings by remember { mutableStateOf(KeyboardShortcutManager.loadBindings(context)) }
+    var editingShortcut by remember { mutableStateOf<ShortcutAction?>(null) }
+    var shortcutDraft by remember { mutableStateOf("") }
+    var shortcutError by remember { mutableStateOf<String?>(null) }
+    var gestureMappings by remember { mutableStateOf(MouseGestureManager.loadMappings(context)) }
+
+    SettingsGroupCard(
+        title = "Workspaces, Sidebar & Power Controls",
+        modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth()
+    ) {
+        Text(
+            text = "Tab Strip Density (Desktop)",
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold
+        )
+        Spacer(Modifier.height(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TabStripDensity.entries.forEach { density ->
+                FilterChip(
+                    selected = settings.tabStripDensity == density,
+                    onClick = { onSelectTabStripDensity(density) },
+                    label = { Text(density.label) },
+                    modifier = Modifier.testTag("settings_density_${density.name.lowercase()}")
+                )
+            }
+        }
+
+        Spacer(Modifier.height(14.dp))
+        Text(
+            text = "Desktop Sidebar Position",
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold
+        )
+        Spacer(Modifier.height(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SidebarPosition.entries.forEach { pos ->
+                FilterChip(
+                    selected = settings.sidebarPosition == pos,
+                    onClick = { onSelectSidebarPosition(pos) },
+                    label = { Text(pos.label) },
+                    modifier = Modifier.testTag("settings_sidebar_${pos.name.lowercase()}")
+                )
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+        Text(
+            text = "Sidebar Width: ${settings.sidebarWidthDp} dp",
+            style = MaterialTheme.typography.labelMedium
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(280, 320, 380, 440).forEach { w ->
+                FilterChip(
+                    selected = kotlin.math.abs(settings.sidebarWidthDp - w) <= 20,
+                    onClick = { onSetSidebarWidthDp(w) },
+                    label = { Text("${w}dp") }
+                )
+            }
+        }
+
+        Spacer(Modifier.height(14.dp))
+        Text(
+            text = "Automatic Tab Unloading (Memory Saver)",
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold
+        )
+        Text(
+            text = "Suspends inactive non-pinned, non-split tabs without active downloads while keeping navigation state.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(Modifier.height(6.dp))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(0 to "Off", 5 to "5 min", 15 to "15 min", 30 to "30 min", 60 to "60 min").forEach { (mins, label) ->
+                FilterChip(
+                    selected = settings.autoUnloadMinutes == mins,
+                    onClick = { onSetAutoUnloadMinutes(mins) },
+                    label = { Text(label) },
+                    modifier = Modifier.testTag("settings_unload_$mins")
+                )
+            }
+        }
+
+        Spacer(Modifier.height(14.dp))
+        SettingsSwitchRow(
+            title = "Desktop Mouse Gestures (Right-Drag)",
+            subtitle = "Active only for mouse input; never blocks touch scrolling or text selection",
+            checked = settings.mouseGesturesEnabled,
+            onCheckedChange = { onToggleMouseGestures() },
+            testTag = "settings_mouse_gestures_switch"
+        )
+        if (settings.mouseGesturesEnabled) {
+            Spacer(Modifier.height(6.dp))
+            MouseGesturePattern.entries.forEach { pattern ->
+                val currentAction = gestureMappings[pattern] ?: pattern.defaultAction
+                var expanded by remember { mutableStateOf(false) }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)
+                ) {
+                    Text(
+                        text = "${pattern.label} (${pattern.code})",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Box {
+                        TextButton(onClick = { expanded = true }) {
+                            Text(currentAction.label)
+                        }
+                        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                            MouseGestureAction.entries.forEach { action ->
+                                DropdownMenuItem(
+                                    text = { Text(action.label) },
+                                    onClick = {
+                                        expanded = false
+                                        val updated = MouseGestureManager.saveMapping(context, pattern, action)
+                                        gestureMappings = updated
+                                        onMouseGesturesChanged(updated)
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            TextButton(onClick = {
+                val reset = MouseGestureManager.resetDefaults(context)
+                gestureMappings = reset
+                onMouseGesturesChanged(reset)
+            }) {
+                Text("Reset Gesture Defaults")
+            }
+        }
+
+        Spacer(Modifier.height(14.dp))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                text = "Keyboard Shortcuts",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold
+            )
+            TextButton(onClick = {
+                val reset = KeyboardShortcutManager.resetDefaults(context)
+                shortcutBindings = reset
+                onShortcutsChanged(reset)
+            }) {
+                Text("Restore Defaults")
+            }
+        }
+        ShortcutAction.entries.forEach { action ->
+            val combo = shortcutBindings[action] ?: action.defaultCombo
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        editingShortcut = action
+                        shortcutDraft = combo
+                        shortcutError = null
+                    }
+                    .padding(vertical = 6.dp)
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(action.label, style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        action.description,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh
+                ) {
+                    Text(
+                        text = combo,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                text = "Platform note: Android WebView uses a single shared cookie and storage process per app. Workspaces organize tabs by context rather than creating isolated browser profiles. Use Incognito Mode for private sessions.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(12.dp)
+            )
+        }
+    }
+
+    editingShortcut?.let { action ->
+        AlertDialog(
+            onDismissRequest = { editingShortcut = null },
+            title = { Text("Shortcut: ${action.label}") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = shortcutDraft,
+                        onValueChange = {
+                            shortcutDraft = it
+                            val conflict = KeyboardShortcutManager.findConflict(shortcutBindings, action, it)
+                            shortcutError = conflict?.let { other -> "Conflicts with ${other.label}" }
+                        },
+                        label = { Text("Key combo (e.g. Ctrl+K, Ctrl+Shift+S)") },
+                        singleLine = true,
+                        isError = shortcutError != null,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (shortcutError != null) {
+                        Text(
+                            text = shortcutError!!,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val updated = KeyboardShortcutManager.saveBinding(context, action, shortcutDraft)
+                        shortcutBindings = updated
+                        onShortcutsChanged(updated)
+                        editingShortcut = null
+                    },
+                    enabled = shortcutError == null && shortcutDraft.isNotBlank()
+                ) { Text("Save") }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingShortcut = null }) { Text("Cancel") }
+            }
+        )
     }
 }

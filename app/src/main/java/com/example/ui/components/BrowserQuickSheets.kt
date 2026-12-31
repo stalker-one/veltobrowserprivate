@@ -59,12 +59,27 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas as AndroidCanvas
+import android.graphics.Color as AndroidColor
+import android.graphics.Paint
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.FileProvider
 import com.example.browser.ChromeExtensionImporter
 import com.example.model.AppearanceMode
 import com.example.model.BrowserSettings
 import com.example.model.DetectedMediaItem
 import com.example.model.ExtensionItem
 import com.example.model.ThemeStyle
+import java.io.File
+import java.io.FileOutputStream
 import java.nio.charset.StandardCharsets
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -460,12 +475,14 @@ fun PageQrCodeDialog(
     title: String,
     url: String,
     onCopyUrl: () -> Unit,
+    onShowToast: (String) -> Unit = {},
     onDismiss: () -> Unit
 ) {
+    val context = LocalContext.current
     val matrix = remember(url) { SimpleQrEncoder.encode(url) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("QR Code") },
+        title = { Text("Share & QR Code") },
         text = {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -503,7 +520,7 @@ fun PageQrCodeDialog(
                             modifier = Modifier.size(200.dp).padding(16.dp)
                         ) {
                             Text(
-                                "URL is too long for a compact QR code. Copy the link below to share.",
+                                "URL is too long for a compact QR code. Copy or share the link below.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = Color.Black
                             )
@@ -524,15 +541,145 @@ fun PageQrCodeDialog(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_SUBJECT, title.ifBlank { "Shared from Velto" })
+                                putExtra(Intent.EXTRA_TEXT, url)
+                            }
+                            runCatching {
+                                context.startActivity(Intent.createChooser(shareIntent, "Share link"))
+                            }.onFailure {
+                                onShowToast("Unable to open share sheet")
+                            }
+                        },
+                        modifier = Modifier.weight(1f).testTag("qr_share_link_button")
+                    ) {
+                        Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Link", maxLines = 1)
+                    }
+                    if (matrix != null) {
+                        OutlinedButton(
+                            onClick = {
+                                val saved = saveQrPngToGallery(context, matrix, title.ifBlank { "velto_qr" })
+                                onShowToast(if (saved) "QR image saved to Pictures/Velto" else "Failed to save QR image")
+                            },
+                            modifier = Modifier.weight(1f).testTag("qr_save_png_button")
+                        ) {
+                            Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Save PNG", maxLines = 1)
+                        }
+                    }
+                }
+                if (matrix != null) {
+                    OutlinedButton(
+                        onClick = {
+                            val shared = shareQrPng(context, matrix, title.ifBlank { "velto_qr" })
+                            if (!shared) onShowToast("Unable to share QR image")
+                        },
+                        modifier = Modifier.fillMaxWidth().testTag("qr_share_png_button")
+                    ) {
+                        Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Share QR Image (PNG)")
+                    }
+                }
             }
         },
         confirmButton = {
-            Button(onClick = onCopyUrl) { Text("Copy link") }
+            Button(onClick = onCopyUrl, modifier = Modifier.testTag("qr_copy_link_button")) {
+                Text("Copy link")
+            }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("Close") }
         }
     )
+}
+
+private fun renderQrBitmap(matrix: Array<BooleanArray>, sizePx: Int = 720, marginModules: Int = 4): Bitmap {
+    val n = matrix.size
+    val totalModules = n + marginModules * 2
+    val cellPx = sizePx.toFloat() / totalModules.toFloat()
+    val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+    val canvas = AndroidCanvas(bitmap)
+    canvas.drawColor(AndroidColor.WHITE)
+    val paint = Paint().apply {
+        color = AndroidColor.BLACK
+        style = Paint.Style.FILL
+        isAntiAlias = false
+    }
+    for (r in 0 until n) {
+        for (c in 0 until n) {
+            if (matrix[r][c]) {
+                val left = (c + marginModules) * cellPx
+                val top = (r + marginModules) * cellPx
+                canvas.drawRect(left, top, left + cellPx + 0.5f, top + cellPx + 0.5f, paint)
+            }
+        }
+    }
+    return bitmap
+}
+
+private fun safeQrFileName(label: String): String {
+    val cleaned = label.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_').take(28)
+    return "velto_qr_${cleaned.ifBlank { "page" }}_${System.currentTimeMillis()}.png"
+}
+
+private fun saveQrPngToGallery(context: Context, matrix: Array<BooleanArray>, label: String): Boolean {
+    return runCatching {
+        val bitmap = renderQrBitmap(matrix)
+        val fileName = safeQrFileName(label)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val values = ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+                put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+                put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/Velto")
+                put(MediaStore.Images.Media.IS_PENDING, 1)
+            }
+            val resolver = context.contentResolver
+            val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return false
+            resolver.openOutputStream(uri)?.use { out ->
+                bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+            } ?: return false
+            values.clear()
+            values.put(MediaStore.Images.Media.IS_PENDING, 0)
+            resolver.update(uri, values, null, null)
+            true
+        } else {
+            val outFile = File(context.getExternalFilesDir(Environment.DIRECTORY_PICTURES), fileName)
+            outFile.parentFile?.mkdirs()
+            FileOutputStream(outFile).use { out ->
+                bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+            }
+            true
+        }
+    }.getOrDefault(false)
+}
+
+private fun shareQrPng(context: Context, matrix: Array<BooleanArray>, label: String): Boolean {
+    return runCatching {
+        val bitmap = renderQrBitmap(matrix)
+        val file = File(context.cacheDir, safeQrFileName(label))
+        FileOutputStream(file).use { out ->
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+        }
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "image/png"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(Intent.createChooser(shareIntent, "Share QR Code"))
+        true
+    }.getOrDefault(false)
 }
 
 /**

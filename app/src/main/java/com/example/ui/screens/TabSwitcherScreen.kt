@@ -142,7 +142,13 @@ fun TabSwitcherScreen(
     onReopenClosedTabById: (String) -> Unit = {},
     onCloseAllTabs: (incognitoOnly: Boolean) -> Unit = {},
     onMoveTab: (tabId: String, delta: Int) -> Unit = { _, _ -> },
-    onDuplicateTab: (tabId: String) -> Unit = {}
+    onDuplicateTab: (tabId: String) -> Unit = {},
+    workspaces: List<com.example.model.BrowserWorkspace> = emptyList(),
+    activeWorkspaceId: String = com.example.model.BrowserWorkspace.DEFAULT_PERSONAL_ID,
+    onSelectWorkspace: (String) -> Unit = {},
+    onTogglePinTab: (String) -> Unit = {},
+    onUnloadTab: (String) -> Unit = {},
+    onOpenInSplitView: (String) -> Unit = {}
 ) {
     var selectedFilterName by rememberSaveable { mutableStateOf(TabSwitcherFilter.ALL.name) }
     var showSearch by rememberSaveable { mutableStateOf(false) }
@@ -465,6 +471,40 @@ fun TabSwitcherScreen(
             }
         }
 
+        if (workspaces.size > 1) {
+            Spacer(Modifier.height(6.dp))
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                items(workspaces.size, key = { workspaces[it].id }) { wsIdx ->
+                    val ws = workspaces[wsIdx]
+                    val wsSelected = ws.id == activeWorkspaceId
+                    val wsCount = tabs.count { !it.isIncognito && it.workspaceId == ws.id }
+                    FilterChip(
+                        selected = wsSelected,
+                        onClick = { onSelectWorkspace(ws.id) },
+                        label = {
+                            Text(
+                                text = "${ws.name} ($wsCount)",
+                                fontWeight = if (wsSelected) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1
+                            )
+                        },
+                        leadingIcon = {
+                            Box(
+                                modifier = Modifier
+                                    .size(10.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(ws.colorHex))
+                            )
+                        },
+                        modifier = Modifier.testTag("tab_workspace_${ws.id}")
+                    )
+                }
+            }
+        }
+
         Spacer(Modifier.height(10.dp))
 
         // Main Animated 3D Grid or Empty State
@@ -589,6 +629,9 @@ fun TabSwitcherScreen(
                                 onMoveLeft = { onMoveTab(tab.id, -1) },
                                 onMoveRight = { onMoveTab(tab.id, 1) },
                                 onDuplicate = { onDuplicateTab(tab.id) },
+                                onTogglePin = { onTogglePinTab(tab.id) },
+                                onUnload = { onUnloadTab(tab.id) },
+                                onOpenInSplit = { onOpenInSplitView(tab.id) },
                                 modifier = Modifier.animateItem(
                                     fadeInSpec = tween(220),
                                     placementSpec = spring(
@@ -828,6 +871,9 @@ private fun Swipeable3DTabCard(
     onMoveLeft: () -> Unit,
     onMoveRight: () -> Unit,
     onDuplicate: () -> Unit,
+    onTogglePin: () -> Unit = {},
+    onUnload: () -> Unit = {},
+    onOpenInSplit: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val scope = rememberCoroutineScope()
@@ -922,6 +968,9 @@ private fun Swipeable3DTabCard(
             onMoveLeft = onMoveLeft,
             onMoveRight = onMoveRight,
             onDuplicate = onDuplicate,
+            onTogglePin = onTogglePin,
+            onUnload = onUnload,
+            onOpenInSplit = onOpenInSplit,
             modifier = Modifier
                 .fillMaxSize()
                 .pointerInput(tab.id, cardWidthPx) {
@@ -998,6 +1047,9 @@ private fun VisualTabCard3D(
     onMoveLeft: () -> Unit,
     onMoveRight: () -> Unit,
     onDuplicate: () -> Unit,
+    onTogglePin: () -> Unit = {},
+    onUnload: () -> Unit = {},
+    onOpenInSplit: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val interactionSource = remember { MutableInteractionSource() }
@@ -1145,6 +1197,31 @@ private fun VisualTabCard3D(
                                     onClick = {
                                         showCardMenu = false
                                         onMoveRight()
+                                    }
+                                )
+                            }
+                            DropdownMenuItem(
+                                text = { Text(if (tab.isPinned) "Unpin Tab" else "Pin Tab") },
+                                onClick = {
+                                    showCardMenu = false
+                                    onTogglePin()
+                                }
+                            )
+                            if (!isActive) {
+                                DropdownMenuItem(
+                                    text = { Text("Open in Split View") },
+                                    onClick = {
+                                        showCardMenu = false
+                                        onOpenInSplit()
+                                    }
+                                )
+                            }
+                            if (!tab.isUnloaded && !isActive && tab.url.startsWith("http", ignoreCase = true)) {
+                                DropdownMenuItem(
+                                    text = { Text("Unload (Sleep)") },
+                                    onClick = {
+                                        showCardMenu = false
+                                        onUnload()
                                     }
                                 )
                             }
@@ -1339,6 +1416,24 @@ private fun VisualTabCard3D(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = subtleColor,
                                 fontWeight = FontWeight.Medium
+                            )
+                        }
+                        if (tab.isPinned) {
+                            Text(
+                                text = "PIN",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1
+                            )
+                        }
+                        if (tab.isUnloaded) {
+                            Text(
+                                text = "SLEEP",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = com.example.ui.theme.WarningAmber,
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1
                             )
                         }
                         if (tab.trackersBlocked > 0) {

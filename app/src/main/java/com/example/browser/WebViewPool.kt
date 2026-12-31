@@ -1984,6 +1984,24 @@ object WebViewPool {
         }
     }
 
+    fun clearAllCachesAndFormData() {
+        pool.values.forEach { webView ->
+            runCatching {
+                webView.clearCache(true)
+                webView.clearFormData()
+            }
+        }
+    }
+
+    fun clearAllCookies() {
+        runCatching {
+            val cookieManager = CookieManager.getInstance()
+            cookieManager.removeAllCookies(null)
+            cookieManager.removeSessionCookies(null)
+            cookieManager.flush()
+        }
+    }
+
     private fun evaluateRequest(
         host: String,
         fullUrl: String,

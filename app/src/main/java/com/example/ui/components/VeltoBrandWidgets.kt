@@ -35,10 +35,13 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Cookie
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.outlined.Info
@@ -46,6 +49,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -61,6 +65,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -589,64 +594,155 @@ fun AddBookmarkDialog(
     )
 }
 
+fun formatStorageSize(bytes: Long): String {
+    val safe = bytes.coerceAtLeast(0L)
+    return when {
+        safe < 1024L -> "$safe B"
+        safe < 1024L * 1024L -> "${(safe / 1024.0).toInt()} KB"
+        safe < 1024L * 1024L * 1024L -> String.format(java.util.Locale.US, "%.1f MB", safe / (1024.0 * 1024.0))
+        else -> String.format(java.util.Locale.US, "%.2f GB", safe / (1024.0 * 1024.0 * 1024.0))
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ClearBrowsingDataDialog(
     onDismiss: () -> Unit,
-    onConfirm: (history: Boolean, cookies: Boolean, cache: Boolean, downloads: Boolean, cutoffMs: Long?) -> Unit
+    onConfirm: (history: Boolean, cookies: Boolean, cache: Boolean, downloads: Boolean, cutoffMs: Long?) -> Unit,
+    historyCount: Int = 0,
+    matchingHistoryCountByWindow: ((cutoffMs: Long?) -> Int)? = null,
+    cacheSizeBytes: Long = 0L,
+    inactiveDownloadsCount: Int = 0,
+    isCloudSynced: Boolean = false,
+    initialClearHistory: Boolean = true,
+    initialClearCookies: Boolean = true,
+    initialClearCache: Boolean = true,
+    initialClearDownloads: Boolean = false
 ) {
-    var clearHistory by rememberSaveable { mutableStateOf(true) }
-    var clearCookies by rememberSaveable { mutableStateOf(true) }
-    var clearCache by rememberSaveable { mutableStateOf(true) }
-    var clearDownloads by rememberSaveable { mutableStateOf(false) }
+    var clearHistory by rememberSaveable(initialClearHistory) { mutableStateOf(initialClearHistory) }
+    var clearCookies by rememberSaveable(initialClearCookies) { mutableStateOf(initialClearCookies) }
+    var clearCache by rememberSaveable(initialClearCache) { mutableStateOf(initialClearCache) }
+    var clearDownloads by rememberSaveable(initialClearDownloads) { mutableStateOf(initialClearDownloads) }
     var selectedRangeIndex by rememberSaveable { mutableStateOf(3) }
 
-    val ranges = listOf(
-        "Last Hour" to 3_600_000L,
-        "Last 24h" to 86_400_000L,
-        "Last 7 Days" to 7L * 86_400_000L,
-        "All Time" to null
-    )
+    val ranges = remember {
+        listOf(
+            "Last Hour" to 3_600_000L,
+            "Last 24h" to 86_400_000L,
+            "Last 7 Days" to 7L * 86_400_000L,
+            "All Time" to null
+        )
+    }
+
+    val selectedCutoff = remember(selectedRangeIndex) {
+        val windowMs = ranges.getOrNull(selectedRangeIndex)?.second
+        windowMs?.let { System.currentTimeMillis() - it }
+    }
+    val affectedHistoryCount = remember(selectedCutoff, historyCount, matchingHistoryCountByWindow) {
+        matchingHistoryCountByWindow?.invoke(selectedCutoff) ?: historyCount
+    }
+    val selectedCount = listOf(clearHistory, clearCookies, clearCache, clearDownloads).count { it }
+    val cacheLabel = remember(cacheSizeBytes) {
+        if (cacheSizeBytes > 0L) formatStorageSize(cacheSizeBytes) else "Empty"
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = {
-            Icon(
-                imageVector = Icons.Filled.DeleteOutline,
-                contentDescription = null,
-                tint = DangerRose
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .background(DangerRose.copy(alpha = 0.14f))
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.DeleteOutline,
+                    contentDescription = null,
+                    tint = DangerRose,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+        },
+        title = {
+            Text(
+                text = "Clear Browsing Data",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold
             )
         },
-        title = { Text("Clear Browsing Data", style = MaterialTheme.typography.titleLarge) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = "Time Range:",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    ranges.forEachIndexed { idx, (label, _) ->
-                        FilterChip(
-                            selected = selectedRangeIndex == idx,
-                            onClick = { selectedRangeIndex = idx },
-                            label = { Text(label, style = MaterialTheme.typography.labelSmall) }
-                        )
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Time Range",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        ranges.forEachIndexed { idx, (label, _) ->
+                            FilterChip(
+                                selected = selectedRangeIndex == idx,
+                                onClick = { selectedRangeIndex = idx },
+                                label = { Text(label, style = MaterialTheme.typography.labelSmall) },
+                                modifier = Modifier.testTag("clear_range_${idx}")
+                            )
+                        }
                     }
                 }
-                Text(
-                    text = "Choose which browsing records to remove:",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                ClearCheckRow("Browsing History (Synced)", clearHistory) { clearHistory = it }
-                ClearCheckRow("Cookies & Site Data", clearCookies) { clearCookies = it }
-                ClearCheckRow("Cached Images & Files", clearCache) { clearCache = it }
-                ClearCheckRow("Completed Download Records", clearDownloads) { clearDownloads = it }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ClearCheckRow(
+                        icon = Icons.Filled.History,
+                        title = if (isCloudSynced) "Browsing History (Synced)" else "Browsing History",
+                        subtitle = if (affectedHistoryCount > 0) {
+                            "$affectedHistoryCount visit${if (affectedHistoryCount == 1) "" else "s"} in selected range"
+                        } else {
+                            "No visits in selected time range"
+                        },
+                        badge = if (affectedHistoryCount > 0) "$affectedHistoryCount" else null,
+                        checked = clearHistory,
+                        testTag = "clear_option_history"
+                    ) { clearHistory = it }
+
+                    ClearCheckRow(
+                        icon = Icons.Filled.Cookie,
+                        title = "Cookies & Site Data",
+                        subtitle = "Removes logins, session cookies & site storage",
+                        badge = "All sites",
+                        checked = clearCookies,
+                        testTag = "clear_option_cookies"
+                    ) { clearCookies = it }
+
+                    ClearCheckRow(
+                        icon = Icons.Filled.Storage,
+                        title = "Cached Images & Files",
+                        subtitle = "Clears WebView cache, temp files & form data",
+                        badge = cacheLabel,
+                        checked = clearCache,
+                        testTag = "clear_option_cache"
+                    ) { clearCache = it }
+
+                    ClearCheckRow(
+                        icon = Icons.Filled.Download,
+                        title = "Download History",
+                        subtitle = "Removes completed & failed download entries",
+                        badge = if (inactiveDownloadsCount > 0) "$inactiveDownloadsCount" else null,
+                        checked = clearDownloads,
+                        testTag = "clear_option_downloads"
+                    ) { clearDownloads = it }
+                }
             }
         },
         confirmButton = {
@@ -656,10 +752,11 @@ fun ClearBrowsingDataDialog(
                     val cutoff = windowMs?.let { System.currentTimeMillis() - it }
                     onConfirm(clearHistory, clearCookies, clearCache, clearDownloads, cutoff)
                 },
+                enabled = selectedCount > 0,
                 colors = ButtonDefaults.buttonColors(containerColor = DangerRose),
                 modifier = Modifier.testTag("confirm_clear_data_button")
             ) {
-                Text("Clear Data")
+                Text(if (selectedCount > 0) "Clear ($selectedCount)" else "Clear Data")
             }
         },
         dismissButton = {
@@ -672,21 +769,82 @@ fun ClearBrowsingDataDialog(
 
 @Composable
 private fun ClearCheckRow(
-    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    subtitle: String,
+    badge: String?,
     checked: Boolean,
+    testTag: String,
     onCheckedChange: (Boolean) -> Unit
 ) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = if (checked) DangerRose.copy(alpha = 0.08f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (checked) DangerRose.copy(alpha = 0.35f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+        ),
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(12.dp))
             .clickable { onCheckedChange(!checked) }
-            .padding(vertical = 4.dp)
+            .testTag(testTag)
     ) {
-        Checkbox(checked = checked, onCheckedChange = onCheckedChange)
-        Spacer(Modifier.width(8.dp))
-        Text(text = label, style = MaterialTheme.typography.bodyMedium)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(start = 6.dp, end = 10.dp, top = 8.dp, bottom = 8.dp)
+        ) {
+            Checkbox(
+                checked = checked,
+                onCheckedChange = onCheckedChange,
+                colors = CheckboxDefaults.colors(checkedColor = DangerRose)
+            )
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (checked) DangerRose else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(19.dp)
+            )
+            Spacer(Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (!badge.isNullOrBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = if (checked) DangerRose.copy(alpha = 0.14f)
+                            else MaterialTheme.colorScheme.surfaceVariant
+                        ) {
+                            Text(
+                                text = badge,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (checked) DangerRose else MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                            )
+                        }
+                    }
+                }
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2
+                )
+            }
+        }
     }
 }
 
@@ -742,19 +900,35 @@ fun VeltoAiSheet(
                 }
                 Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "Velto Free AI",
+                            style = MaterialTheme.typography.titleLarge
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = ShieldEmerald.copy(alpha = 0.16f)
+                        ) {
+                            Text(
+                                text = "100% Free",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = ShieldEmerald,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
                     Text(
-                        text = "Velto AI Assistant",
-                        style = MaterialTheme.typography.titleLarge
-                    )
-                    Text(
-                        text = promptLabel.ifBlank { "Context: $currentUrl" },
+                        text = promptLabel.ifBlank { "Predict, detail & summarize · No API key needed" },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1
                     )
                 }
                 IconButton(onClick = onDismiss) {
-                    Icon(Icons.Filled.Close, contentDescription = "Close Velto AI")
+                    Icon(Icons.Filled.Close, contentDescription = "Close Velto Free AI")
                 }
             }
 
@@ -768,7 +942,20 @@ fun VeltoAiSheet(
                     onClick = onSummarizePage,
                     shape = RoundedCornerShape(20.dp)
                 ) {
-                    Text("Summarize Page (AI)", style = MaterialTheme.typography.labelMedium)
+                    Text("Summarize Page", style = MaterialTheme.typography.labelMedium)
+                }
+                OutlinedButton(
+                    onClick = {
+                        val target = currentUrl.takeIf { it.startsWith("http", ignoreCase = true) }
+                            ?: "current trends in web privacy and browser speed"
+                        onAskPrompt(
+                            "Give a detailed breakdown, key insights, and likely next predictions about: $target"
+                        )
+                    },
+                    shape = RoundedCornerShape(20.dp),
+                    modifier = Modifier.testTag("velto_ai_predict_detail_btn")
+                ) {
+                    Text("Predict & Detail", style = MaterialTheme.typography.labelMedium)
                 }
                 OutlinedButton(
                     onClick = onAnalyzePageLocally,
@@ -782,13 +969,13 @@ fun VeltoAiSheet(
                     shape = RoundedCornerShape(20.dp),
                     modifier = Modifier.testTag("velto_ai_web_lookup_btn")
                 ) {
-                    Text("Web Lookup", style = MaterialTheme.typography.labelMedium)
+                    Text("Live Web Detail", style = MaterialTheme.typography.labelMedium)
                 }
                 OutlinedButton(
-                    onClick = { onAskPrompt("Explain how Velto Shield stops YouTube ads and tracker fingerprinting") },
+                    onClick = { onAskPrompt("Explain pros, cons, and privacy tips for faster, safer browsing today.") },
                     shape = RoundedCornerShape(20.dp)
                 ) {
-                    Text("Privacy Check", style = MaterialTheme.typography.labelMedium)
+                    Text("Pros & Cons", style = MaterialTheme.typography.labelMedium)
                 }
             }
 
@@ -814,7 +1001,7 @@ fun VeltoAiSheet(
                     when (aiUiState) {
                         is AiUiState.Idle -> {
                             Text(
-                                text = "Ask Velto AI anything or tap \"Summarize Page (AI)\" for an instant free AI brief — no API key or token required.",
+                                text = "Ask Velto Free AI anything — get structured details, predictions, live web facts, and smart follow-ups with zero API key.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -827,7 +1014,7 @@ fun VeltoAiSheet(
                                 )
                                 Spacer(Modifier.width(12.dp))
                                 Text(
-                                    "Velto AI is thinking...",
+                                    "Velto Free AI is thinking...",
                                     style = MaterialTheme.typography.bodyMedium
                                 )
                             }
@@ -861,7 +1048,7 @@ fun VeltoAiSheet(
                                             color = DangerRose
                                         )
                                         Text(
-                                            text = "Engine: ${appCheckModeLabel.ifBlank { "Velto Free AI" }} · No API key or token required",
+                                            text = "Engine: ${appCheckModeLabel.ifBlank { "Velto Free AI" }} · Zero API key required",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -893,6 +1080,43 @@ fun VeltoAiSheet(
                                         Text("Read Current Page (Offline)")
                                     }
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (aiUiState is AiUiState.Success) {
+                val followUps = remember(aiUiState.text) {
+                    aiUiState.text.lines()
+                        .map { it.trim() }
+                        .filter { it.startsWith("? ") || (it.endsWith("?") && it.length in 14..96) }
+                        .map { it.removePrefix("? ").removePrefix("• ").removePrefix("- ").trim() }
+                        .distinct()
+                        .take(3)
+                }
+                if (followUps.isNotEmpty()) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = "Predicted Next Questions",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        followUps.forEach { suggestion ->
+                            OutlinedButton(
+                                onClick = { onAskPrompt(suggestion) },
+                                shape = RoundedCornerShape(16.dp)
+                            ) {
+                                Text(
+                                    text = suggestion.take(44),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1
+                                )
                             }
                         }
                     }

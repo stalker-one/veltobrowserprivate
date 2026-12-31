@@ -120,6 +120,7 @@ data class BrowserUiState(
     val detectedMediaItems: List<DetectedMediaItem> = emptyList(),
     val isScanningMedia: Boolean = false,
     val speedTestHistory: List<SpeedTestHistoryEntry> = emptyList(),
+    val cacheSizeBytes: Long = 0L,
     val toastMessage: String? = null
 ) {
     val activeDownloadCount: Int
@@ -777,8 +778,8 @@ class BrowserViewModel(
                 javaScriptEnabled = prefs.getBoolean("javascript_enabled", true),
                 homepageUrl = prefs.getString("homepage_url", "velto://start").orEmpty().ifBlank { "velto://start" },
                 startupBehavior = StartupBehavior.entries.firstOrNull {
-                    it.name == prefs.getString("startup_behavior", StartupBehavior.START_PAGE.name)
-                } ?: StartupBehavior.START_PAGE
+                    it.name == prefs.getString("startup_behavior", StartupBehavior.CONTINUE_LAST.name)
+                } ?: StartupBehavior.CONTINUE_LAST
             )
         }.getOrNull()
     }
@@ -810,6 +811,10 @@ class BrowserViewModel(
                 .putBoolean("javascript_enabled", settings.javaScriptEnabled)
                 .putString("homepage_url", settings.homepageUrl)
                 .putString("startup_behavior", settings.startupBehavior.name)
+                .apply()
+            getApplication<Application>().getSharedPreferences("velto_browser_session", Context.MODE_PRIVATE)
+                .edit()
+                .putString("startup_behavior_mirror", settings.startupBehavior.name)
                 .apply()
         }
     }
@@ -1361,6 +1366,117 @@ class BrowserViewModel(
         }
     }
 
+    fun removeHistoryByDomain(domain: String): List<HistoryItem> {
+        val normalized = domain.trim().lowercase(Locale.US)
+        if (normalized.isEmpty()) return emptyList()
+        val uid = _uiState.value.userId
+        val removed = mutableListOf<HistoryItem>()
+        var remaining: List<HistoryItem> = emptyList()
+        _uiState.update { state ->
+            val partitioned = state.history.partition { item ->
+                item.domain.ifBlank { com.example.model.extractHistoryDomain(item.url) }
+                    .equals(normalized, ignoreCase = true)
+            }
+            removed.addAll(partitioned.first)
+            remaining = partitioned.second
+            state.copy(history = remaining)
+        }
+        if (removed.isNotEmpty()) {
+            viewModelScope.launch(Dispatchers.IO) {
+                saveCachedHistory(uid, remaining)
+                removed.forEach { repository.deleteHistoryItem(it.id) }
+            }
+            showToast("Removed ${removed.size} visit${if (removed.size == 1) "" else "s"} from $domain")
+        }
+        return removed
+    }
+
+    fun removeHistoryGroup(group: HistoryGroup): List<HistoryItem> {
+        val uid = _uiState.value.userId
+        val removed = mutableListOf<HistoryItem>()
+        var remaining: List<HistoryItem> = emptyList()
+        _uiState.update { state ->
+            val partitioned = state.history.partition { it.group == group }
+            removed.addAll(partitioned.first)
+            remaining = partitioned.second
+            state.copy(history = remaining)
+        }
+        if (removed.isNotEmpty()) {
+            viewModelScope.launch(Dispatchers.IO) {
+                saveCachedHistory(uid, remaining)
+                removed.forEach { repository.deleteHistoryItem(it.id) }
+            }
+            showToast("Removed ${removed.size} ${group.label.lowercase(Locale.US)} visit${if (removed.size == 1) "" else "s"}")
+        }
+        return removed
+    }
+
+    fun restoreHistoryItems(items: List<HistoryItem>) {
+        if (items.isEmpty()) return
+        val uid = _uiState.value.userId
+        var merged: List<HistoryItem> = emptyList()
+        _uiState.update { state ->
+            merged = (items + state.history)
+                .distinctBy { it.id }
+                .sortedByDescending { it.visitedAtMs }
+                .take(500)
+            state.copy(history = merged)
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            saveCachedHistory(uid, merged)
+            items.forEach { repository.addHistory(it) }
+        }
+        showToast("Restored ${items.size} visit${if (items.size == 1) "" else "s"}")
+    }
+
+    fun refreshCacheSizeEstimate() {
+        val app = getApplication<Application>()
+        viewModelScope.launch(Dispatchers.IO) {
+            val totalBytes = calculateBrowserCacheBytes(app)
+            _uiState.update { it.copy(cacheSizeBytes = totalBytes) }
+        }
+    }
+
+    private fun calculateBrowserCacheBytes(app: Application): Long {
+        val candidates = listOf(
+            app.cacheDir,
+            File(app.dataDir, "app_webview/Cache"),
+            File(app.dataDir, "app_webview/Default/Cache"),
+            File(app.dataDir, "app_webview/Default/Code Cache"),
+            File(app.dataDir, "app_webview/Default/GPUCache"),
+            File(app.dataDir, "app_webview/GPUCache")
+        )
+        return candidates.distinctBy { it.absolutePath }.sumOf { dirSizeBytes(it) }
+    }
+
+    private fun dirSizeBytes(file: File): Long {
+        if (!file.exists()) return 0L
+        if (file.isFile) return file.length()
+        return runCatching {
+            file.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+        }.getOrDefault(0L)
+    }
+
+    private fun clearCacheDirectories(app: Application) {
+        val dirs = listOf(
+            app.cacheDir,
+            File(app.dataDir, "app_webview/Cache"),
+            File(app.dataDir, "app_webview/Default/Cache"),
+            File(app.dataDir, "app_webview/Default/Code Cache"),
+            File(app.dataDir, "app_webview/Default/GPUCache"),
+            File(app.dataDir, "app_webview/GPUCache")
+        )
+        dirs.distinctBy { it.absolutePath }.forEach { dir ->
+            runCatching {
+                if (dir.isDirectory) {
+                    dir.listFiles()?.forEach { child ->
+                        child.deleteRecursively()
+                    }
+                }
+            }
+        }
+    }
+
     private fun onNetworkSpeedTestCompleted(entry: SpeedTestHistoryEntry) {
         val uid = _uiState.value.userId
         val activeRepo = repository
@@ -1450,16 +1566,46 @@ class BrowserViewModel(
         clearDownloads: Boolean,
         cutoffMs: Long? = null
     ) {
+        if (!clearHistory && !clearCookies && !clearCache && !clearDownloads) {
+            showToast("Select at least one data type to clear")
+            return
+        }
+
+        val app = getApplication<Application>()
+        val clearedParts = mutableListOf<String>()
+
         if (clearCookies) {
-            android.webkit.CookieManager.getInstance().removeAllCookies(null)
+            WebViewPool.clearAllCookies()
+            runCatching {
+                android.webkit.WebStorage.getInstance().deleteAllData()
+            }
+            clearedParts.add("cookies & site data")
         }
         if (clearCache) {
-            android.webkit.WebStorage.getInstance().deleteAllData()
+            WebViewPool.clearAllCachesAndFormData()
+            runCatching {
+                @Suppress("DEPRECATION")
+                android.webkit.WebViewDatabase.getInstance(app).clearFormData()
+            }
+            if (!clearCookies) {
+                runCatching {
+                    android.webkit.WebStorage.getInstance().deleteAllData()
+                }
+            }
+            clearedParts.add("cache")
+            viewModelScope.launch(Dispatchers.IO) {
+                clearCacheDirectories(app)
+                val remainingBytes = calculateBrowserCacheBytes(app)
+                _uiState.update { it.copy(cacheSizeBytes = remainingBytes) }
+            }
         }
+
         var toDelete = emptyList<DownloadItem>()
         if (clearDownloads) {
-            toDelete = VeltoDownloadManager.clearInactiveDownloads(getApplication())
+            toDelete = VeltoDownloadManager.clearInactiveDownloads(app)
+            clearedParts.add("downloads")
         }
+
         if (clearHistory) {
             val uid = _uiState.value.userId
             var remaining: List<HistoryItem> = emptyList()
@@ -1475,13 +1621,21 @@ class BrowserViewModel(
                 saveCachedHistory(uid, remaining)
                 repository.clearHistorySince(cutoffMs)
             }
+            clearedParts.add("history")
         }
+
         if (toDelete.isNotEmpty()) {
             viewModelScope.launch(Dispatchers.IO) {
-                toDelete.forEach { VeltoDownloadManager.deleteFilesOnDisk(getApplication(), it) }
+                toDelete.forEach { VeltoDownloadManager.deleteFilesOnDisk(app, it) }
             }
         }
-        showToast("Selected browsing data cleared")
+
+        val summary = when (clearedParts.size) {
+            1 -> clearedParts.first()
+            2 -> "${clearedParts[0]} and ${clearedParts[1]}"
+            else -> clearedParts.dropLast(1).joinToString(", ") + ", and " + clearedParts.last()
+        }
+        showToast("Cleared $summary")
     }
 
     // --- High-Speed Pausable / Resumable Downloads ---
@@ -2660,6 +2814,10 @@ class BrowserViewModel(
 
     fun setStartupBehavior(behavior: StartupBehavior) {
         updateSettings { it.copy(startupBehavior = behavior) }
+        getApplication<Application>().getSharedPreferences("velto_browser_session", Context.MODE_PRIVATE)
+            .edit()
+            .putString("startup_behavior_mirror", behavior.name)
+            .apply()
         showToast("Startup set to ${behavior.label}")
     }
 
@@ -2863,7 +3021,7 @@ class BrowserViewModel(
         }
     }
 
-    fun activeAppCheckModeLabel(): String = "Velto Free AI"
+    fun activeAppCheckModeLabel(): String = "Velto Free AI · Zero Key"
 
     fun retryLastAiQuery() {
         val label = lastAiLabel
@@ -2897,7 +3055,7 @@ class BrowserViewModel(
         _uiState.update {
             it.copy(
                 showAiSheet = true,
-                aiPromptLabel = "Live Web Lookup · \"$trimmed\"",
+                aiPromptLabel = "Live Web Detail · \"$trimmed\"",
                 aiUiState = AiUiState.Loading
             )
         }
@@ -2926,7 +3084,7 @@ class BrowserViewModel(
                 _uiState.update {
                     it.copy(
                         aiUiState = AiUiState.Error(
-                            "No instant answer found for \"$trimmed\". Try a shorter topic, tap \"On-Device Brief\" for the current page, or retry Cloud AI."
+                            "No instant answer found for \"$trimmed\". Try a shorter topic, tap \"On-Device Brief\" for the current page, or retry Free AI."
                         )
                     )
                 }
@@ -2938,10 +3096,9 @@ class BrowserViewModel(
         val trimmed = query.trim().ifEmpty { return }
         lastAiQuery = trimmed
         launchAiInference(
-            label = "Velto AI · \"$trimmed\"",
+            label = "Velto Free AI · \"$trimmed\"",
             prompt = """
-                You are Velto AI, a concise, helpful assistant built into Velto-Browser.
-                Answer the user's query clearly and concisely.
+                Answer clearly with practical detail, key facts, helpful predictions/what to expect next, and 2-3 follow-up questions starting with "? ".
                 Query: $trimmed
             """.trimIndent()
         )
@@ -2951,10 +3108,9 @@ class BrowserViewModel(
         lastAiQuery = pageTitle.ifBlank { PasswordVaultStore.normalizeDomain(pageUrl) }
         val pageContext = "Page Title: ${pageTitle.ifBlank { "Current Page" }}\nURL: ${pageUrl.ifBlank { "velto://start" }}"
         launchAiInference(
-            label = "Velto AI Page Summarizer",
+            label = "Free AI Page Summary & Insights",
             prompt = """
-                You are the Velto AI Page Summarizer extension inside Velto-Browser.
-                Provide a crisp summary and key takeaways for the following webpage:
+                Provide a crisp summary, detailed key takeaways, predicted next actions/topics, and 2-3 follow-up questions starting with "? " for the following webpage:
                 $pageContext
             """.trimIndent()
         )

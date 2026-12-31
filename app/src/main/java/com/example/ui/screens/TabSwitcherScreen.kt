@@ -3,6 +3,7 @@ package com.example.ui.screens
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -17,10 +18,12 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -31,6 +34,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
@@ -41,13 +45,25 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Extension
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.Swipe
+import androidx.compose.material.icons.filled.ViewInAr
+import androidx.compose.material.icons.filled.VpnLock
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -65,31 +81,46 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.model.BrowserTab
 import com.example.ui.components.VeltoCompassLogo
+import com.example.ui.theme.DangerRose
 import com.example.ui.theme.IncognitoAccent
 import com.example.ui.theme.ShieldEmerald
 import com.example.ui.theme.VeltoBlue
 import com.example.ui.theme.VeltoCyan
 import java.net.URI
+import kotlin.math.abs
+import kotlin.math.absoluteValue
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private enum class TabSwitcherFilter(val label: String) {
     ALL("All"),
@@ -117,6 +148,18 @@ fun TabSwitcherScreen(
     var showSearch by rememberSaveable { mutableStateOf(false) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var showOverflowMenu by remember { mutableStateOf(false) }
+    var is3DMode by rememberSaveable { mutableStateOf(true) }
+    var lastSwipedClosedTitle by remember { mutableStateOf<String?>(null) }
+    var lastSwipedClosedId by remember { mutableStateOf<String?>(null) }
+    var undoNonce by remember { mutableStateOf(0) }
+
+    LaunchedEffect(undoNonce) {
+        if (lastSwipedClosedTitle != null) {
+            delay(4500L)
+            lastSwipedClosedTitle = null
+            lastSwipedClosedId = null
+        }
+    }
 
     val selectedFilter = remember(selectedFilterName) {
         TabSwitcherFilter.entries.firstOrNull { it.name == selectedFilterName } ?: TabSwitcherFilter.ALL
@@ -146,13 +189,25 @@ fun TabSwitcherScreen(
     val isIncognitoFilter = selectedFilter == TabSwitcherFilter.INCOGNITO
     val bgTint by animateColorAsState(
         targetValue = if (isIncognitoFilter) {
-            IncognitoAccent.copy(alpha = 0.06f)
+            IncognitoAccent.copy(alpha = 0.08f)
         } else {
             Color.Transparent
         },
         animationSpec = tween(250),
         label = "tabs_bg_tint"
     )
+
+    val triggerCloseWithUndo: (BrowserTab) -> Unit = { closingTab ->
+        val canRestore = !closingTab.isIncognito &&
+            !closingTab.url.equals("velto://start", ignoreCase = true) &&
+            !closingTab.url.equals("velto://tabs", ignoreCase = true)
+        onCloseTab(closingTab.id)
+        if (canRestore) {
+            lastSwipedClosedTitle = closingTab.title.ifBlank { extractTabHost(closingTab.url) }
+            lastSwipedClosedId = recentlyClosedTabs.firstOrNull()?.id
+            undoNonce++
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -167,17 +222,36 @@ fun TabSwitcherScreen(
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Tab Switcher",
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.ExtraBold
-                )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = "${tabs.size} open",
+                        text = if (is3DMode) "3D Tab Switcher" else "Tab Switcher",
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                    if (is3DMode) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                        ) {
+                            Text(
+                                text = "3D",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "${tabs.size} open · Swipe to close",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontWeight = FontWeight.Medium
@@ -198,7 +272,7 @@ fun TabSwitcherScreen(
                                 modifier = Modifier.size(11.dp)
                             )
                             Text(
-                                text = "$totalTrackersBlocked blocked",
+                                text = "$totalTrackersBlocked",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = ShieldEmerald,
                                 fontWeight = FontWeight.SemiBold
@@ -209,6 +283,17 @@ fun TabSwitcherScreen(
             }
 
             Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(
+                    onClick = { is3DMode = !is3DMode },
+                    modifier = Modifier.testTag("tabs_3d_toggle")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.ViewInAr,
+                        contentDescription = if (is3DMode) "Switch to flat grid" else "Switch to 3D grid",
+                        tint = if (is3DMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
                 IconButton(
                     onClick = {
                         showSearch = !showSearch
@@ -251,6 +336,14 @@ fun TabSwitcherScreen(
                             onClick = {
                                 showOverflowMenu = false
                                 onNewIncognitoTab()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(if (is3DMode) "Switch to Flat Grid" else "Switch to 3D Grid") },
+                            leadingIcon = { Icon(Icons.Filled.ViewInAr, null) },
+                            onClick = {
+                                showOverflowMenu = false
+                                is3DMode = !is3DMode
                             }
                         )
                         if (canReopenClosedTab) {
@@ -330,45 +423,51 @@ fun TabSwitcherScreen(
 
         Spacer(Modifier.height(8.dp))
 
-        // Filter Chips + Quick Reopen Chip
+        // Filter Chips + Swipe hint badge
         Row(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxWidth()
         ) {
-            TabSwitcherFilter.entries.forEach { filter ->
-                val count = when (filter) {
-                    TabSwitcherFilter.ALL -> tabs.size
-                    TabSwitcherFilter.STANDARD -> standardCount
-                    TabSwitcherFilter.INCOGNITO -> incognitoCount
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                items(TabSwitcherFilter.entries.size) { idx ->
+                    val filter = TabSwitcherFilter.entries[idx]
+                    val count = when (filter) {
+                        TabSwitcherFilter.ALL -> tabs.size
+                        TabSwitcherFilter.STANDARD -> standardCount
+                        TabSwitcherFilter.INCOGNITO -> incognitoCount
+                    }
+                    val isSelected = selectedFilter == filter
+                    FilterChip(
+                        selected = isSelected,
+                        onClick = { selectedFilterName = filter.name },
+                        label = {
+                            Text(
+                                text = "${filter.label} ($count)",
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1
+                            )
+                        },
+                        colors = if (filter == TabSwitcherFilter.INCOGNITO) {
+                            FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = IncognitoAccent.copy(alpha = 0.2f),
+                                selectedLabelColor = IncognitoAccent
+                            )
+                        } else {
+                            FilterChipDefaults.filterChipColors()
+                        },
+                        modifier = Modifier.testTag("tab_filter_${filter.name.lowercase()}")
+                    )
                 }
-                val isSelected = selectedFilter == filter
-                FilterChip(
-                    selected = isSelected,
-                    onClick = { selectedFilterName = filter.name },
-                    label = {
-                        Text(
-                            text = "${filter.label} ($count)",
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                            maxLines = 1
-                        )
-                    },
-                    colors = if (filter == TabSwitcherFilter.INCOGNITO) {
-                        FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = IncognitoAccent.copy(alpha = 0.2f),
-                            selectedLabelColor = IncognitoAccent
-                        )
-                    } else {
-                        FilterChipDefaults.filterChipColors()
-                    },
-                    modifier = Modifier.testTag("tab_filter_${filter.name.lowercase()}")
-                )
             }
         }
 
         Spacer(Modifier.height(10.dp))
 
-        // Main Animated Grid or Empty State
+        // Main Animated 3D Grid or Empty State
         AnimatedContent(
             targetState = filteredTabs.isEmpty(),
             transitionSpec = {
@@ -390,7 +489,7 @@ fun TabSwitcherScreen(
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
-                                .size(64.dp)
+                                .size(68.dp)
                                 .clip(CircleShape)
                                 .background(
                                     if (isIncognitoFilter) IncognitoAccent.copy(alpha = 0.14f)
@@ -412,7 +511,7 @@ fun TabSwitcherScreen(
                         )
                         Text(
                             text = if (searchQuery.isNotBlank()) "Try another keyword or clear your filter."
-                            else "Open a fresh tab below to keep browsing privately.",
+                            else "Open a fresh tab below to keep browsing.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -430,53 +529,140 @@ fun TabSwitcherScreen(
                     }
                 }
             } else {
-                LazyVerticalGrid(
-                    state = gridState,
-                    columns = GridCells.Adaptive(minSize = 158.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    contentPadding = PaddingValues(bottom = 16.dp),
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .testTag("tabs_visual_grid")
-                ) {
-                    itemsIndexed(
-                        items = filteredTabs,
-                        key = { _, tab -> tab.id },
-                        contentType = { _, _ -> "tab_card" }
-                    ) { index, tab ->
-                        val isActive by remember(activeTabId, tab.id) {
-                            derivedStateOf { tab.id == activeTabId }
-                        }
-                        val canReorder = selectedFilter == TabSwitcherFilter.ALL && searchQuery.isBlank()
-                        VisualTabCard(
-                            tab = tab,
-                            index = index,
-                            totalCount = filteredTabs.size,
-                            isActive = isActive,
-                            canReorder = canReorder,
-                            onClick = { onSelectTab(tab.id) },
-                            onClose = { onCloseTab(tab.id) },
-                            onMoveLeft = { onMoveTab(tab.id, -1) },
-                            onMoveRight = { onMoveTab(tab.id, 1) },
-                            onDuplicate = { onDuplicateTab(tab.id) },
-                            modifier = Modifier.animateItem(
-                                fadeInSpec = tween(220),
-                                placementSpec = spring(
-                                    dampingRatio = Spring.DampingRatioMediumBouncy,
-                                    stiffness = Spring.StiffnessMediumLow
-                                ),
-                                fadeOutSpec = tween(160)
+                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                    val colCount = maxOf(2, (maxWidth / 168.dp).toInt().coerceAtMost(5))
+                    LazyVerticalGrid(
+                        state = gridState,
+                        columns = GridCells.Fixed(colCount),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                        contentPadding = PaddingValues(top = 4.dp, bottom = 20.dp),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("tabs_visual_grid")
+                    ) {
+                        itemsIndexed(
+                            items = filteredTabs,
+                            key = { _, tab -> tab.id },
+                            contentType = { _, _ -> "tab_card_3d" }
+                        ) { index, tab ->
+                            val isActive by remember(activeTabId, tab.id) {
+                                derivedStateOf { tab.id == activeTabId }
+                            }
+                            val canReorder = selectedFilter == TabSwitcherFilter.ALL && searchQuery.isBlank()
+
+                            // Dynamic scroll-based 3D perspective angle per card
+                            val scrollTiltX by remember(gridState, index, is3DMode) {
+                                derivedStateOf {
+                                    if (!is3DMode) return@derivedStateOf 0f
+                                    val layoutInfo = gridState.layoutInfo
+                                    val item = layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }
+                                        ?: return@derivedStateOf 0f
+                                    val viewportCenter = (layoutInfo.viewportStartOffset + layoutInfo.viewportEndOffset) / 2f
+                                    if (viewportCenter <= 0f) return@derivedStateOf 0f
+                                    val itemCenter = item.offset.y + item.size.height / 2f
+                                    val normalized = ((itemCenter - viewportCenter) / viewportCenter).coerceIn(-1.2f, 1.2f)
+                                    (-normalized * 7.5f)
+                                }
+                            }
+
+                            val columnTiltY = remember(index, colCount, is3DMode) {
+                                if (!is3DMode || colCount <= 1) 0f
+                                else {
+                                    val col = index % colCount
+                                    val centerCol = (colCount - 1) / 2f
+                                    ((col - centerCol) / centerCol) * -6.5f
+                                }
+                            }
+
+                            Swipeable3DTabCard(
+                                tab = tab,
+                                index = index,
+                                totalCount = filteredTabs.size,
+                                isActive = isActive,
+                                is3DMode = is3DMode,
+                                scrollTiltX = scrollTiltX,
+                                columnTiltY = columnTiltY,
+                                canReorder = canReorder,
+                                onClick = { onSelectTab(tab.id) },
+                                onClose = { triggerCloseWithUndo(tab) },
+                                onMoveLeft = { onMoveTab(tab.id, -1) },
+                                onMoveRight = { onMoveTab(tab.id, 1) },
+                                onDuplicate = { onDuplicateTab(tab.id) },
+                                modifier = Modifier.animateItem(
+                                    fadeInSpec = tween(220),
+                                    placementSpec = spring(
+                                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                                        stiffness = Spring.StiffnessMediumLow
+                                    ),
+                                    fadeOutSpec = tween(160)
+                                )
                             )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Inline Undo Banner after Swipe-to-Dismiss
+        AnimatedVisibility(
+            visible = lastSwipedClosedTitle != null,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut()
+        ) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.inverseSurface,
+                tonalElevation = 4.dp,
+                shadowElevation = 4.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 8.dp)
+                    .testTag("tabs_undo_banner")
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Swipe,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.inverseOnSurface.copy(alpha = 0.8f),
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "Closed ${lastSwipedClosedTitle.orEmpty()}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.inverseOnSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    TextButton(
+                        onClick = {
+                            lastSwipedClosedTitle = null
+                            lastSwipedClosedId = null
+                            onReopenClosedTab()
+                        },
+                        modifier = Modifier.testTag("tabs_undo_button")
+                    ) {
+                        Text(
+                            text = "UNDO",
+                            fontWeight = FontWeight.ExtraBold,
+                            color = MaterialTheme.colorScheme.inversePrimary
                         )
                     }
                 }
             }
         }
 
-        Spacer(Modifier.height(6.dp))
-
-        // Recent Tabs Strip (recently closed tabs with 1-tap restore)
+        // Persisted Recent Tabs Strip (restorable even after closing app from Recents)
         AnimatedVisibility(visible = recentlyClosedTabs.isNotEmpty() || canReopenClosedTab) {
             Column(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -515,7 +701,7 @@ fun TabSwitcherScreen(
                     }
                 }
                 if (recentlyClosedTabs.isNotEmpty()) {
-                    androidx.compose.foundation.lazy.LazyRow(
+                    LazyRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -587,6 +773,7 @@ fun TabSwitcherScreen(
             }
         }
 
+        // Bottom Primary Actions
         Row(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier.fillMaxWidth()
@@ -627,11 +814,184 @@ fun TabSwitcherScreen(
 }
 
 @Composable
-private fun VisualTabCard(
+private fun Swipeable3DTabCard(
     tab: BrowserTab,
     index: Int,
     totalCount: Int,
     isActive: Boolean,
+    is3DMode: Boolean,
+    scrollTiltX: Float,
+    columnTiltY: Float,
+    canReorder: Boolean,
+    onClick: () -> Unit,
+    onClose: () -> Unit,
+    onMoveLeft: () -> Unit,
+    onMoveRight: () -> Unit,
+    onDuplicate: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val scope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current.density
+    val offsetX = remember(tab.id) { Animatable(0f) }
+    var cardWidthPx by remember { mutableFloatStateOf(420f) }
+    var crossedThreshold by remember { mutableStateOf(false) }
+
+    val dismissFraction = (abs(offsetX.value) / (cardWidthPx.coerceAtLeast(180f) * 0.42f)).coerceIn(0f, 1f)
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(216.dp)
+            .onSizeChanged { cardWidthPx = it.width.toFloat().coerceAtLeast(180f) }
+    ) {
+        // Swipe-to-dismiss reveal backdrop
+        if (abs(offsetX.value) > 6f) {
+            val isSwipingRight = offsetX.value > 0f
+            Box(
+                contentAlignment = if (isSwipingRight) Alignment.CenterStart else Alignment.CenterEnd,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(
+                        Brush.horizontalGradient(
+                            if (isSwipingRight) {
+                                listOf(
+                                    DangerRose.copy(alpha = 0.22f + dismissFraction * 0.5f),
+                                    DangerRose.copy(alpha = 0.06f)
+                                )
+                            } else {
+                                listOf(
+                                    DangerRose.copy(alpha = 0.06f),
+                                    DangerRose.copy(alpha = 0.22f + dismissFraction * 0.5f)
+                                )
+                            }
+                        )
+                    )
+                    .padding(horizontal = 20.dp)
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.graphicsLayer {
+                        val s = 0.78f + dismissFraction * 0.3f
+                        scaleX = s
+                        scaleY = s
+                        alpha = (0.35f + dismissFraction * 0.65f).coerceIn(0f, 1f)
+                    }
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(DangerRose.copy(alpha = 0.9f))
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Text(
+                        text = if (dismissFraction >= 0.98f) "Release" else "Close",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = DangerRose
+                    )
+                }
+            }
+        }
+
+        // Foreground 3D perspective card
+        VisualTabCard3D(
+            tab = tab,
+            index = index,
+            totalCount = totalCount,
+            isActive = isActive,
+            is3DMode = is3DMode,
+            scrollTiltX = scrollTiltX,
+            columnTiltY = columnTiltY,
+            dragOffsetX = offsetX.value,
+            cardWidthPx = cardWidthPx,
+            density = density,
+            canReorder = canReorder,
+            onClick = onClick,
+            onClose = onClose,
+            onMoveLeft = onMoveLeft,
+            onMoveRight = onMoveRight,
+            onDuplicate = onDuplicate,
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(tab.id, cardWidthPx) {
+                    val threshold = (cardWidthPx * 0.38f).coerceAtLeast(110f)
+                    detectHorizontalDragGestures(
+                        onDragStart = { crossedThreshold = false },
+                        onHorizontalDrag = { change, dragAmount ->
+                            change.consume()
+                            val next = offsetX.value + dragAmount
+                            scope.launch { offsetX.snapTo(next) }
+                            val nowPast = abs(next) >= threshold
+                            if (nowPast && !crossedThreshold) {
+                                crossedThreshold = true
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            } else if (!nowPast && crossedThreshold) {
+                                crossedThreshold = false
+                            }
+                        },
+                        onDragEnd = {
+                            val current = offsetX.value
+                            if (abs(current) >= threshold) {
+                                val target = if (current > 0f) cardWidthPx * 1.45f else -cardWidthPx * 1.45f
+                                scope.launch {
+                                    offsetX.animateTo(
+                                        targetValue = target,
+                                        animationSpec = tween(durationMillis = 190)
+                                    )
+                                    onClose()
+                                }
+                            } else {
+                                scope.launch {
+                                    offsetX.animateTo(
+                                        targetValue = 0f,
+                                        animationSpec = spring(
+                                            dampingRatio = Spring.DampingRatioMediumBouncy,
+                                            stiffness = Spring.StiffnessMedium
+                                        )
+                                    )
+                                }
+                            }
+                        },
+                        onDragCancel = {
+                            scope.launch {
+                                offsetX.animateTo(
+                                    targetValue = 0f,
+                                    animationSpec = spring(
+                                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                                        stiffness = Spring.StiffnessMedium
+                                    )
+                                )
+                            }
+                        }
+                    )
+                }
+        )
+    }
+}
+
+@Composable
+private fun VisualTabCard3D(
+    tab: BrowserTab,
+    index: Int,
+    totalCount: Int,
+    isActive: Boolean,
+    is3DMode: Boolean,
+    scrollTiltX: Float,
+    columnTiltY: Float,
+    dragOffsetX: Float,
+    cardWidthPx: Float,
+    density: Float,
     canReorder: Boolean,
     onClick: () -> Unit,
     onClose: () -> Unit,
@@ -644,63 +1004,77 @@ private fun VisualTabCard(
     val isPressed by interactionSource.collectIsPressedAsState()
     var showCardMenu by remember { mutableStateOf(false) }
 
-    val scale by animateFloatAsState(
-        targetValue = if (isPressed) 0.96f else 1f,
+    val pressScale by animateFloatAsState(
+        targetValue = if (isPressed) 0.955f else if (isActive && is3DMode) 1.015f else 1f,
         animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
         label = "tab_card_scale"
     )
+    val smoothTiltX by animateFloatAsState(
+        targetValue = if (isPressed && is3DMode) 4.5f else scrollTiltX,
+        animationSpec = spring(stiffness = Spring.StiffnessLow),
+        label = "tab_tilt_x"
+    )
+
     val primaryColor = MaterialTheme.colorScheme.primary
     val borderColor by animateColorAsState(
         targetValue = when {
             isActive && tab.isIncognito -> IncognitoAccent
             isActive -> primaryColor
-            else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
+            else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
         },
         animationSpec = tween(220),
         label = "tab_card_border"
     )
     val borderWidth by animateDpAsState(
-        targetValue = if (isActive) 2.2.dp else 1.dp,
+        targetValue = if (isActive) 2.4.dp else 1.dp,
         animationSpec = spring(stiffness = Spring.StiffnessMedium),
         label = "tab_card_border_w"
     )
-    val elevation by animateDpAsState(
-        targetValue = if (isActive) 6.dp else 1.dp,
+    val shadowDp by animateDpAsState(
+        targetValue = when {
+            isActive && is3DMode -> 10.dp
+            is3DMode -> 5.dp
+            isActive -> 5.dp
+            else -> 1.dp
+        },
         animationSpec = spring(stiffness = Spring.StiffnessMedium),
-        label = "tab_card_elevation"
+        label = "tab_card_shadow"
     )
 
     val domainLabel = remember(tab.url) { extractTabHost(tab.url) }
-    val previewBrush = remember(tab.isIncognito, primaryColor, domainLabel) {
-        Brush.linearGradient(
-            if (tab.isIncognito) {
-                listOf(Color(0xFF2E1065), Color(0xFF1E1B4B), Color(0xFF0F172A))
-            } else {
-                listOf(
-                    primaryColor.copy(alpha = 0.16f),
-                    VeltoCyan.copy(alpha = 0.14f),
-                    Color.Transparent
-                )
-            }
-        )
+    val accentPair = remember(tab.url, tab.isIncognito, primaryColor) {
+        resolveTabPreviewTheme(tab.url, tab.isIncognito, primaryColor)
     }
+    val pageIcon = remember(tab.url, tab.isIncognito) { resolveTabPageIcon(tab.url, tab.isIncognito) }
+    val isHttps = tab.url.startsWith("https://", ignoreCase = true)
+
+    val dragRatio = (dragOffsetX / cardWidthPx.coerceAtLeast(180f)).coerceIn(-1.5f, 1.5f)
+    val cardAlpha = (1f - dragRatio.absoluteValue * 0.42f).coerceIn(0.28f, 1f)
 
     val cardBg = if (tab.isIncognito) Color(0xFF131526) else MaterialTheme.colorScheme.surface
-    val headerBg = if (tab.isIncognito) Color(0xFF1F233D) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f)
+    val headerBg = if (tab.isIncognito) Color(0xFF1F233D) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.78f)
     val titleColor = if (tab.isIncognito) Color.White else MaterialTheme.colorScheme.onSurface
     val subtleColor = if (tab.isIncognito) Color(0xFFC4B5FD) else MaterialTheme.colorScheme.onSurfaceVariant
 
     Surface(
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(22.dp),
         color = cardBg,
-        tonalElevation = elevation,
-        shadowElevation = if (isActive) 5.dp else 1.dp,
+        tonalElevation = if (isActive) 6.dp else 2.dp,
+        shadowElevation = shadowDp,
         modifier = modifier
-            .fillMaxWidth()
-            .height(206.dp)
-            .scale(scale)
-            .border(width = borderWidth, color = borderColor, shape = RoundedCornerShape(20.dp))
-            .clip(RoundedCornerShape(20.dp))
+            .graphicsLayer {
+                translationX = dragOffsetX
+                cameraDistance = 14f * density
+                rotationX = smoothTiltX
+                rotationY = columnTiltY + dragRatio * 18f
+                rotationZ = dragRatio * 6.5f
+                val shrink = (1f - dragRatio.absoluteValue * 0.08f).coerceIn(0.86f, 1f)
+                scaleX = pressScale * shrink
+                scaleY = pressScale * shrink
+                alpha = cardAlpha
+            }
+            .border(width = borderWidth, color = borderColor, shape = RoundedCornerShape(22.dp))
+            .clip(RoundedCornerShape(22.dp))
             .clickable(
                 interactionSource = interactionSource,
                 indication = androidx.compose.material3.ripple(),
@@ -708,244 +1082,361 @@ private fun VisualTabCard(
             )
             .testTag("tab_card_${tab.id}")
     ) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            // Card Header
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(headerBg)
-                    .padding(start = 10.dp, end = 0.dp)
-            ) {
-                if (tab.isIncognito) {
-                    Icon(
-                        imageVector = Icons.Outlined.VisibilityOff,
-                        contentDescription = "Incognito",
-                        tint = IncognitoAccent,
-                        modifier = Modifier.size(15.dp)
+        Box(modifier = Modifier.fillMaxSize()) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                // Card Header (mini browser chrome)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(headerBg)
+                        .padding(start = 10.dp, end = 0.dp)
+                ) {
+                    if (tab.isIncognito) {
+                        Icon(
+                            imageVector = Icons.Outlined.VisibilityOff,
+                            contentDescription = "Incognito",
+                            tint = IncognitoAccent,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    } else {
+                        VeltoCompassLogo(size = 15.dp)
+                    }
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = tab.title.ifBlank { domainLabel },
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = titleColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
                     )
-                } else {
-                    VeltoCompassLogo(size = 15.dp)
+                    Box {
+                        IconButton(
+                            onClick = { showCardMenu = true },
+                            modifier = Modifier.testTag("tab_card_menu_${tab.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.MoreVert,
+                                contentDescription = "Organize tab",
+                                tint = subtleColor,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = showCardMenu,
+                            onDismissRequest = { showCardMenu = false }
+                        ) {
+                            if (canReorder && index > 0) {
+                                DropdownMenuItem(
+                                    text = { Text("Move Earlier") },
+                                    leadingIcon = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, null) },
+                                    onClick = {
+                                        showCardMenu = false
+                                        onMoveLeft()
+                                    }
+                                )
+                            }
+                            if (canReorder && index < totalCount - 1) {
+                                DropdownMenuItem(
+                                    text = { Text("Move Later") },
+                                    leadingIcon = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null) },
+                                    onClick = {
+                                        showCardMenu = false
+                                        onMoveRight()
+                                    }
+                                )
+                            }
+                            DropdownMenuItem(
+                                text = { Text("Duplicate Tab") },
+                                leadingIcon = { Icon(Icons.Filled.ContentCopy, null) },
+                                onClick = {
+                                    showCardMenu = false
+                                    onDuplicate()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Close Tab", color = MaterialTheme.colorScheme.error) },
+                                leadingIcon = { Icon(Icons.Filled.Close, null, tint = MaterialTheme.colorScheme.error) },
+                                onClick = {
+                                    showCardMenu = false
+                                    onClose()
+                                }
+                            )
+                        }
+                    }
                 }
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = tab.title.ifBlank { domainLabel },
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = titleColor,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                Box {
-                    IconButton(
-                        onClick = { showCardMenu = true },
-                        modifier = Modifier.testTag("tab_card_menu_${tab.id}")
+
+                if (tab.isLoading && tab.loadProgress in 1..99) {
+                    LinearProgressIndicator(
+                        progress = { tab.loadProgress / 100f },
+                        color = if (tab.isIncognito) IncognitoAccent else VeltoCyan,
+                        trackColor = Color.Transparent,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(2.5.dp)
+                    )
+                }
+
+                // Stylized 3D Visual Page Preview Body
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 8.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(
+                            Brush.linearGradient(
+                                listOf(
+                                    accentPair.first.copy(alpha = if (tab.isIncognito) 0.42f else 0.18f),
+                                    accentPair.second.copy(alpha = if (tab.isIncognito) 0.28f else 0.10f),
+                                    if (tab.isIncognito) Color(0xFF0F172A) else MaterialTheme.colorScheme.surface
+                                )
+                            )
+                        )
+                        .border(
+                            width = 0.8.dp,
+                            color = if (tab.isIncognito) IncognitoAccent.copy(alpha = 0.34f)
+                            else accentPair.first.copy(alpha = 0.26f),
+                            shape = RoundedCornerShape(14.dp)
+                        )
+                        .padding(10.dp)
+                ) {
+                    Column(
+                        verticalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        // Mini Domain Row + SSL lock badge
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(26.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(
+                                        if (tab.isIncognito) IncognitoAccent.copy(alpha = 0.36f)
+                                        else accentPair.first.copy(alpha = 0.20f)
+                                    )
+                            ) {
+                                if (pageIcon != null) {
+                                    Icon(
+                                        imageVector = pageIcon,
+                                        contentDescription = null,
+                                        tint = if (tab.isIncognito) Color(0xFFE9D5FF) else accentPair.first,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                } else {
+                                    Text(
+                                        text = domainLabel.firstOrNull()?.uppercase() ?: "V",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = if (tab.isIncognito) Color(0xFFE9D5FF) else accentPair.first
+                                    )
+                                }
+                            }
+                            Text(
+                                text = domainLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (tab.isIncognito) Color(0xFFE9D5FF) else accentPair.first,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (isHttps) {
+                                Icon(
+                                    imageVector = Icons.Filled.Lock,
+                                    contentDescription = "HTTPS secure",
+                                    tint = ShieldEmerald,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                            }
+                        }
+
+                        // Mini Page Layout Wireframe
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            val barColor = if (tab.isIncognito) Color.White.copy(alpha = 0.16f)
+                            else accentPair.first.copy(alpha = 0.16f)
+                            val subtleBar = if (tab.isIncognito) Color.White.copy(alpha = 0.08f)
+                            else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f)
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .weight(0.65f)
+                                        .height(14.dp)
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(barColor)
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .weight(0.35f)
+                                        .height(14.dp)
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(subtleBar)
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(0.86f)
+                                    .height(5.dp)
+                                    .clip(CircleShape)
+                                    .background(subtleBar)
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(0.58f)
+                                    .height(5.dp)
+                                    .clip(CircleShape)
+                                    .background(subtleBar)
+                            )
+                            Text(
+                                text = tab.url,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = subtleColor.copy(alpha = 0.85f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(top = 1.dp)
+                            )
+                        }
+                    }
+                }
+
+                // Card Footer: Status Pill + Trackers + Close Button
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 10.dp, end = 2.dp, bottom = 2.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        if (isActive) {
+                            Text(
+                                text = "ACTIVE",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(if (tab.isIncognito) IncognitoAccent else VeltoBlue)
+                                    .padding(horizontal = 7.dp, vertical = 2.dp)
+                            )
+                        } else {
+                            Text(
+                                text = if (tab.isIncognito) "Stealth" else "#${index + 1}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = subtleColor,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                        if (tab.trackersBlocked > 0) {
+                            Text(
+                                text = "${tab.trackersBlocked} blk",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = ShieldEmerald,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
+                            )
+                        }
+                    }
+
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .clickable(onClick = onClose)
+                            .testTag("close_tab_${tab.id}")
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.MoreVert,
-                            contentDescription = "Organize tab",
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = "Close tab",
                             tint = subtleColor,
                             modifier = Modifier.size(16.dp)
                         )
                     }
-                    DropdownMenu(
-                        expanded = showCardMenu,
-                        onDismissRequest = { showCardMenu = false }
-                    ) {
-                        if (canReorder && index > 0) {
-                            DropdownMenuItem(
-                                text = { Text("Move Earlier") },
-                                leadingIcon = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, null) },
-                                onClick = {
-                                    showCardMenu = false
-                                    onMoveLeft()
-                                }
-                            )
-                        }
-                        if (canReorder && index < totalCount - 1) {
-                            DropdownMenuItem(
-                                text = { Text("Move Later") },
-                                leadingIcon = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null) },
-                                onClick = {
-                                    showCardMenu = false
-                                    onMoveRight()
-                                }
-                            )
-                        }
-                        DropdownMenuItem(
-                            text = { Text("Duplicate Tab") },
-                            leadingIcon = { Icon(Icons.Filled.ContentCopy, null) },
-                            onClick = {
-                                showCardMenu = false
-                                onDuplicate()
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Close Tab", color = MaterialTheme.colorScheme.error) },
-                            leadingIcon = { Icon(Icons.Filled.Close, null, tint = MaterialTheme.colorScheme.error) },
-                            onClick = {
-                                showCardMenu = false
-                                onClose()
-                            }
-                        )
-                    }
                 }
             }
 
-            if (tab.isLoading && tab.loadProgress in 1..99) {
-                LinearProgressIndicator(
-                    progress = { tab.loadProgress / 100f },
-                    color = if (tab.isIncognito) IncognitoAccent else VeltoCyan,
-                    trackColor = Color.Transparent,
+            // Subtle 3D glass sheen overlay
+            if (is3DMode) {
+                Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height(2.5.dp)
+                        .fillMaxSize()
+                        .background(
+                            Brush.linearGradient(
+                                colors = listOf(
+                                    Color.White.copy(alpha = if (tab.isIncognito) 0.06f else 0.14f),
+                                    Color.Transparent,
+                                    Color.Transparent
+                                )
+                            )
+                        )
                 )
             }
+        }
+    }
+}
 
-            // Stylized Visual Page Preview Body
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 8.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(previewBrush)
-                    .border(
-                        width = 0.8.dp,
-                        color = if (tab.isIncognito) IncognitoAccent.copy(alpha = 0.28f)
-                        else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
-                        shape = RoundedCornerShape(14.dp)
-                    )
-                    .padding(10.dp)
-            ) {
-                Column(
-                    verticalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    // Domain Chip
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .size(22.dp)
-                                .clip(RoundedCornerShape(7.dp))
-                                .background(
-                                    if (tab.isIncognito) IncognitoAccent.copy(alpha = 0.32f)
-                                    else primaryColor.copy(alpha = 0.16f)
-                                )
-                        ) {
-                            Text(
-                                text = domainLabel.firstOrNull()?.uppercase() ?: "V",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = if (tab.isIncognito) Color(0xFFE9D5FF) else primaryColor
-                            )
-                        }
-                        Text(
-                            text = domainLabel,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (tab.isIncognito) Color(0xFFE9D5FF) else primaryColor,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+private fun resolveTabPageIcon(url: String, isIncognito: Boolean): ImageVector? {
+    if (isIncognito || url.startsWith("velto://incognito", ignoreCase = true)) {
+        return Icons.Outlined.VisibilityOff
+    }
+    return when {
+        url.startsWith("velto://start", true) -> Icons.Filled.Home
+        url.startsWith("velto://history", true) -> Icons.Filled.History
+        url.startsWith("velto://downloads", true) -> Icons.Filled.Download
+        url.startsWith("velto://bookmarks", true) -> Icons.Filled.Bookmark
+        url.startsWith("velto://passwords", true) -> Icons.Filled.Key
+        url.startsWith("velto://extensions", true) -> Icons.Filled.Extension
+        url.startsWith("velto://vpn", true) -> Icons.Filled.VpnLock
+        url.startsWith("velto://speedtest", true) -> Icons.Filled.Speed
+        url.startsWith("velto://settings", true) -> Icons.Filled.Settings
+        else -> null
+    }
+}
 
-                    // Mini Page Wireframe Preview
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        val barColor = if (tab.isIncognito) Color.White.copy(alpha = 0.14f)
-                        else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth(0.88f)
-                                .height(6.dp)
-                                .clip(CircleShape)
-                                .background(barColor)
-                        )
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth(0.62f)
-                                .height(6.dp)
-                                .clip(CircleShape)
-                                .background(barColor)
-                        )
-                        Text(
-                            text = tab.url,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = subtleColor.copy(alpha = 0.85f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(top = 2.dp)
-                        )
-                    }
-                }
-            }
-
-            // Card Footer: Status Pill + Trackers + Close button
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 10.dp, end = 2.dp, bottom = 2.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    if (isActive) {
-                        Text(
-                            text = "ACTIVE",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(if (tab.isIncognito) IncognitoAccent else VeltoBlue)
-                                .padding(horizontal = 7.dp, vertical = 2.dp)
-                        )
-                    } else {
-                        Text(
-                            text = if (tab.isIncognito) "Stealth" else "#${index + 1}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = subtleColor,
-                            fontWeight = FontWeight.Medium
-                        )
-                    }
-                    if (tab.trackersBlocked > 0) {
-                        Text(
-                            text = "${tab.trackersBlocked} blk",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = ShieldEmerald,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1
-                        )
-                    }
-                }
-
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .clickable(onClick = onClose)
-                        .testTag("close_tab_${tab.id}")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Close,
-                        contentDescription = "Close tab",
-                        tint = subtleColor,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-            }
+private fun resolveTabPreviewTheme(
+    url: String,
+    isIncognito: Boolean,
+    defaultPrimary: Color
+): Pair<Color, Color> {
+    if (isIncognito || url.startsWith("velto://incognito", true)) {
+        return Color(0xFF7C3AED) to Color(0xFF312E81)
+    }
+    return when {
+        url.startsWith("velto://start", true) -> defaultPrimary to VeltoCyan
+        url.startsWith("velto://history", true) -> Color(0xFF8B5CF6) to Color(0xFF06B6D4)
+        url.startsWith("velto://downloads", true) -> Color(0xFF0EA5E9) to Color(0xFF10B981)
+        url.startsWith("velto://vpn", true) -> ShieldEmerald to Color(0xFF0284C7)
+        url.startsWith("velto://speedtest", true) -> Color(0xFF10B981) to Color(0xFF3B82F6)
+        url.startsWith("velto://passwords", true) -> Color(0xFFD946EF) to Color(0xFF6366F1)
+        url.startsWith("velto://settings", true) -> Color(0xFFF59E0B) to Color(0xFF6366F1)
+        url.startsWith("velto://bookmarks", true) -> Color(0xFF3B82F6) to Color(0xFF8B5CF6)
+        url.startsWith("velto://extensions", true) -> Color(0xFF06B6D4) to Color(0xFF6366F1)
+        else -> {
+            val palette = listOf(
+                Color(0xFF2563EB) to Color(0xFF06B6D4),
+                Color(0xFF7C3AED) to Color(0xFFEC4899),
+                Color(0xFF059669) to Color(0xFF0EA5E9),
+                Color(0xFFEA580C) to Color(0xFFF59E0B),
+                Color(0xFF0284C7) to Color(0xFF6366F1),
+                Color(0xFFBE185D) to Color(0xFF8B5CF6)
+            )
+            palette[abs(extractTabHost(url).hashCode()) % palette.size]
         }
     }
 }

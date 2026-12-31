@@ -1,5 +1,6 @@
 package com.example.browser
 
+import android.content.Context
 import android.net.Uri
 import android.os.Bundle
 import androidx.compose.runtime.Composable
@@ -12,6 +13,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
 import com.example.model.BrowserTab
 import com.example.model.DownloadFilter
 import com.example.model.PlatformMode
@@ -38,7 +40,8 @@ class BrowserEngineState(
     initialShowAddBookmarkDialog: Boolean = false,
     initialShowClearHistoryDialog: Boolean = false,
     initialShowQrScannerDialog: Boolean = false,
-    initialWebBundles: Map<String, Bundle> = emptyMap()
+    initialWebBundles: Map<String, Bundle> = emptyMap(),
+    initialRecentlyClosedTabs: List<BrowserTab> = emptyList()
 ) {
     var tabs by mutableStateOf(initialTabs.ifEmpty { listOf(defaultInitialTab()) })
         private set
@@ -91,7 +94,7 @@ class BrowserEngineState(
     var findTotalMatches by mutableIntStateOf(0)
         private set
 
-    var recentlyClosedTabs by mutableStateOf<List<BrowserTab>>(emptyList())
+    var recentlyClosedTabs by mutableStateOf(initialRecentlyClosedTabs)
         private set
 
     var refreshNonce by mutableIntStateOf(0)
@@ -681,6 +684,13 @@ class BrowserEngineState(
         private const val KEY_SHOW_CLEAR_HISTORY = "show_clear_history"
         private const val KEY_SHOW_QR = "show_qr"
         private const val KEY_WEB_BUNDLES = "web_bundles"
+        private const val KEY_RECENTLY_CLOSED_JSON = "recently_closed_json"
+
+        private const val SESSION_PREFS = "velto_browser_session"
+        private const val PREF_OPEN_TABS_JSON = "open_tabs_json"
+        private const val PREF_ACTIVE_TAB_ID = "active_tab_id"
+        private const val PREF_RECENTLY_CLOSED_JSON = "recently_closed_tabs_json"
+        private const val PREF_STARTUP_BEHAVIOR = "startup_behavior_mirror"
 
         fun defaultInitialTab(): BrowserTab = BrowserTab(
             id = "tab_1",
@@ -715,6 +725,7 @@ class BrowserEngineState(
                     putBoolean(KEY_SHOW_CLEAR_HISTORY, state.showClearHistoryDialog)
                     putBoolean(KEY_SHOW_QR, state.showQrScannerDialog)
                     putBundle(KEY_WEB_BUNDLES, webBundles)
+                    putString(KEY_RECENTLY_CLOSED_JSON, serializeTabs(state.recentlyClosedTabs))
                 }
             },
             restore = { bundle ->
@@ -757,10 +768,88 @@ class BrowserEngineState(
                     initialShowAddBookmarkDialog = bundle.getBoolean(KEY_SHOW_ADD_BOOKMARK, false),
                     initialShowClearHistoryDialog = bundle.getBoolean(KEY_SHOW_CLEAR_HISTORY, false),
                     initialShowQrScannerDialog = bundle.getBoolean(KEY_SHOW_QR, false),
-                    initialWebBundles = restoredWebBundles
+                    initialWebBundles = restoredWebBundles,
+                    initialRecentlyClosedTabs = deserializeTabs(bundle.getString(KEY_RECENTLY_CLOSED_JSON))
                 )
             }
         )
+
+        /**
+         * Persists standard (non-incognito) open tabs, active tab id, and recently closed tabs
+         * to SharedPreferences so closing Velto-Browser from Android Recents never wipes tabs.
+         */
+        fun persistSessionToDisk(
+            context: Context,
+            tabs: List<BrowserTab>,
+            activeTabId: String,
+            recentlyClosedTabs: List<BrowserTab>,
+            commitNow: Boolean = false
+        ) {
+            runCatching {
+                val prefs = context.applicationContext.getSharedPreferences(SESSION_PREFS, Context.MODE_PRIVATE)
+                val editor = prefs.edit()
+                val standardTabs = tabs.filter { !it.isIncognito }
+                if (standardTabs.isNotEmpty()) {
+                    val persistedActiveId = standardTabs.firstOrNull { it.id == activeTabId }?.id
+                        ?: standardTabs.last().id
+                    editor.putString(PREF_OPEN_TABS_JSON, serializeTabs(standardTabs))
+                    editor.putString(PREF_ACTIVE_TAB_ID, persistedActiveId)
+                }
+                editor.putString(PREF_RECENTLY_CLOSED_JSON, serializeTabs(recentlyClosedTabs.take(12)))
+                if (commitNow) editor.commit() else editor.apply()
+            }
+        }
+
+        fun createRestoredFromDisk(
+            context: Context,
+            defaultPlatformMode: PlatformMode = PlatformMode.ANDROID_FULLSCREEN
+        ): BrowserEngineState {
+            return runCatching {
+                val prefs = context.applicationContext.getSharedPreferences(SESSION_PREFS, Context.MODE_PRIVATE)
+                val savedOpen = deserializeTabs(prefs.getString(PREF_OPEN_TABS_JSON, null))
+                    .filter { !it.isIncognito }
+                    .map { tab ->
+                        tab.copy(
+                            isLoading = tab.url.startsWith("http", ignoreCase = true),
+                            loadProgress = if (tab.url.startsWith("http", ignoreCase = true)) 12 else 100
+                        )
+                    }
+                val savedRecent = deserializeTabs(prefs.getString(PREF_RECENTLY_CLOSED_JSON, null))
+                    .filter { !it.isIncognito }
+                    .take(12)
+                val startupBehaviorName = prefs.getString(PREF_STARTUP_BEHAVIOR, "CONTINUE_LAST")
+                    ?: "CONTINUE_LAST"
+                val shouldContinue = startupBehaviorName.equals("CONTINUE_LAST", ignoreCase = true)
+
+                if (shouldContinue && savedOpen.isNotEmpty()) {
+                    val savedActiveId = prefs.getString(PREF_ACTIVE_TAB_ID, null)
+                        ?.takeIf { id -> savedOpen.any { it.id == id } }
+                        ?: savedOpen.last().id
+                    BrowserEngineState(
+                        initialTabs = savedOpen,
+                        initialActiveTabId = savedActiveId,
+                        initialPlatformMode = defaultPlatformMode,
+                        initialRecentlyClosedTabs = savedRecent
+                    )
+                } else {
+                    // Even when user explicitly chooses Start Page/Homepage, keep previous open
+                    // non-start tabs inside Recent Tabs so nothing is ever lost.
+                    val archivedPrevious = savedOpen.filter {
+                        !it.url.equals("velto://start", ignoreCase = true) &&
+                            !it.url.equals("velto://tabs", ignoreCase = true)
+                    }
+                    val mergedRecent = (archivedPrevious + savedRecent)
+                        .distinctBy { it.url }
+                        .take(12)
+                    BrowserEngineState(
+                        initialPlatformMode = defaultPlatformMode,
+                        initialRecentlyClosedTabs = mergedRecent
+                    )
+                }
+            }.getOrElse {
+                BrowserEngineState(initialPlatformMode = defaultPlatformMode)
+            }
+        }
 
         private fun serializeTabs(tabs: List<BrowserTab>): String {
             val arr = JSONArray()
@@ -811,7 +900,11 @@ class BrowserEngineState(
 fun rememberBrowserEngineState(
     defaultPlatformMode: PlatformMode = PlatformMode.ANDROID_FULLSCREEN
 ): BrowserEngineState {
+    val context = LocalContext.current
     return rememberSaveable(saver = BrowserEngineState.Saver) {
-        BrowserEngineState(initialPlatformMode = defaultPlatformMode)
+        BrowserEngineState.createRestoredFromDisk(
+            context = context,
+            defaultPlatformMode = defaultPlatformMode
+        )
     }
 }

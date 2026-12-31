@@ -357,7 +357,7 @@ data class BrowserSettings(
     val forceDarkWebPages: Boolean = false,
     val javaScriptEnabled: Boolean = true,
     val homepageUrl: String = "velto://start",
-    val startupBehavior: StartupBehavior = StartupBehavior.START_PAGE
+    val startupBehavior: StartupBehavior = StartupBehavior.CONTINUE_LAST
 )
 
 @Immutable

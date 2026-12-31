@@ -144,7 +144,16 @@ object FreeAiClient {
                 put("messages", JSONArray().apply {
                     put(JSONObject().apply {
                         put("role", "system")
-                        put("content", "You are Velto AI, a concise, accurate, helpful assistant inside Velto-Browser.")
+                        put(
+                            "content",
+                            "You are Velto Free AI inside Velto-Browser (always free, no API key). " +
+                                "Respond with clear, thorough, structured detail using these short sections when helpful:\n" +
+                                "• Quick Answer (1-2 sentences)\n" +
+                                "• Details & Key Facts (bullet points)\n" +
+                                "• Predictions / What to Expect Next (concise practical outlook)\n" +
+                                "• Follow-up Questions (2-3 short lines starting with '? ')\n" +
+                                "Stay factual, crisp, and genuinely useful."
+                        )
                     })
                     put(JSONObject().apply {
                         put("role", "user")

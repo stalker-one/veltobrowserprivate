@@ -1368,6 +1368,7 @@ public sealed class MainBrowserForm : Form
             tab = new BrowserTabSession(incognito, spare);
             _tabs.Add(tab);
             SelectTab(tab.TabId);
+            PersistSessionTabsNow();
         }
         else
         {
@@ -2050,6 +2051,33 @@ public sealed class MainBrowserForm : Form
                 string q = GetStr(root, "query");
                 string resolved = VeltoStorage.ResolveOmniboxInput(q, _settings.SearchEngine, _settings.HttpsOnlyEnabled, _settings.CustomSearchUrlTemplate);
                 await NavigateTabAsync(tab, resolved);
+                PersistSessionTabsNow();
+                break;
+            }
+            case "velto_ai_ask":
+            case "velto_ai_web_lookup":
+            {
+                string q = GetStr(root, "query");
+                bool webOnly = string.Equals(type, "velto_ai_web_lookup", StringComparison.Ordinal);
+                _ = Task.Run(async () =>
+                {
+                    var result = webOnly
+                        ? await FreeAiService.LookupLiveWebAsync(q)
+                        : await FreeAiService.AskAsync(q);
+                    if (IsDisposed || !IsHandleCreated) return;
+                    BeginInvoke(async () =>
+                    {
+                        if (tab.WebView.CoreWebView2 == null) return;
+                        string json = InternalPagesRenderer.SerializeForScript(new
+                        {
+                            ok = result.Ok,
+                            text = result.Text,
+                            engine = result.Engine,
+                            followUps = result.FollowUps
+                        });
+                        await tab.WebView.CoreWebView2.ExecuteScriptAsync($"if(window.veltoReceiveAi) window.veltoReceiveAi({json});");
+                    });
+                });
                 break;
             }
             case "velto_search_suggest":
@@ -4547,6 +4575,17 @@ public sealed class MainBrowserForm : Form
             int nextIdx = Math.Min(idx, _tabs.Count - 1);
             SelectTab(_tabs[nextIdx].TabId);
         }
+        PersistSessionTabsNow();
+    }
+
+    private void PersistSessionTabsNow()
+    {
+        if (IsIncognitoWindow || _tabs.Count == 0) return;
+        try
+        {
+            VeltoStorage.SaveSessionTabs(_tabs.Select(t => t.CurrentUrl));
+        }
+        catch { }
     }
 
     private void CloseActiveTab()

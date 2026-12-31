@@ -2265,6 +2265,7 @@ public static class InternalPagesRenderer
             ${["Google", "DuckDuckGo", "Brave", "Bing", "YouTube", "Perplexity", "Custom"].map(eng => `<option value="${eng}" ${state.searchEngine === eng ? "selected" : ""}>${eng}</option>`).join("")}
           </select>
           <button class="btn-primary" type="submit" style="border-radius:999px;padding:10px 22px">Search</button>
+          <button class="btn-soft" type="button" style="border-radius:999px;padding:10px 16px;white-space:nowrap;font-weight:700" onclick="window.__openFreeAi(document.getElementById('start-q').value)">&#10024; Free AI</button>
         </form>
         <div id="start-suggest-box" class="suggest-drop"></div>
       </div>
@@ -4733,6 +4734,80 @@ public static class InternalPagesRenderer
     const zc = document.getElementById("zen-clock");
     if (zc) zc.textContent = formatZenTime();
   }, 15000);
+
+  const ensureFreeAiModal = () => {
+    let el = document.getElementById("velto-free-ai-modal");
+    if (el) return el;
+    el = document.createElement("div");
+    el.id = "velto-free-ai-modal";
+    el.style.cssText = "position:fixed;inset:0;z-index:9999;background:rgba(9,13,26,0.58);backdrop-filter:blur(8px);display:none;align-items:center;justify-content:center;padding:20px";
+    el.innerHTML = `
+      <div style="width:min(660px,96vw);max-height:86vh;display:flex;flex-direction:column;gap:12px;background:var(--card);border:1px solid var(--border-strong);border-radius:20px;padding:20px;box-shadow:0 24px 60px rgba(0,0,0,0.45);color:var(--text)">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px">
+          <div>
+            <div style="font-size:18px;font-weight:800">Velto Free AI <span style="font-size:11px;padding:2px 8px;border-radius:999px;background:rgba(16,185,129,0.18);color:var(--emerald);margin-left:6px">100% Free</span></div>
+            <div id="free-ai-engine" style="font-size:12px;color:var(--muted)">Zero API key · Predict, detail &amp; live web facts</div>
+          </div>
+          <button class="btn-soft" onclick="document.getElementById('velto-free-ai-modal').style.display='none'">Close</button>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn-soft" onclick="window.__runFreeAi('Predict key trends and give detailed facts about modern browser privacy and speed', false)">Predict &amp; Detail</button>
+          <button class="btn-soft" onclick="window.__runFreeAi(document.getElementById('free-ai-input').value || 'web privacy', true)">Live Web Detail</button>
+          <button class="btn-soft" onclick="window.__runFreeAi('Compare Fiber, 5G, and Wi-Fi 6E latency and speeds with pros and cons', false)">Compare &amp; Explain</button>
+        </div>
+        <div id="free-ai-output" style="min-height:140px;max-height:360px;overflow-y:auto;white-space:pre-wrap;line-height:1.5;font-size:13.5px;padding:14px;border-radius:14px;background:var(--card-soft);border:1px solid var(--border)">Ask anything below to get structured details, predictions, and follow-up suggestions — always free.</div>
+        <div id="free-ai-followups" style="display:flex;gap:6px;flex-wrap:wrap"></div>
+        <form style="display:flex;gap:8px" onsubmit="event.preventDefault(); window.__runFreeAi(document.getElementById('free-ai-input').value, false)">
+          <input id="free-ai-input" class="input-field" style="flex:1" placeholder="Ask Free AI to predict, explain or detail..." />
+          <button class="btn-primary" type="submit">Ask</button>
+        </form>
+      </div>
+    `;
+    el.addEventListener("click", (e) => { if (e.target === el) el.style.display = "none"; });
+    document.body.appendChild(el);
+    return el;
+  };
+
+  window.__openFreeAi = (initialQuery) => {
+    const modal = ensureFreeAiModal();
+    modal.style.display = "flex";
+    const inp = document.getElementById("free-ai-input");
+    if (inp) {
+      inp.value = (initialQuery || "").trim();
+      inp.focus();
+    }
+    if (initialQuery && initialQuery.trim()) {
+      window.__runFreeAi(initialQuery.trim(), false);
+    }
+  };
+
+  window.__runFreeAi = (query, webOnly) => {
+    const q = (query || "").trim();
+    if (!q) return;
+    const modal = ensureFreeAiModal();
+    modal.style.display = "flex";
+    const out = document.getElementById("free-ai-output");
+    const eng = document.getElementById("free-ai-engine");
+    const fu = document.getElementById("free-ai-followups");
+    if (out) out.textContent = "Velto Free AI is thinking...";
+    if (eng) eng.textContent = webOnly ? "Fetching free live web detail..." : "Querying Velto Free AI (zero key)...";
+    if (fu) fu.innerHTML = "";
+    send(webOnly ? "velto_ai_web_lookup" : "velto_ai_ask", { query: q });
+  };
+
+  window.veltoReceiveAi = (res) => {
+    if (!res) return;
+    const out = document.getElementById("free-ai-output");
+    const eng = document.getElementById("free-ai-engine");
+    const fu = document.getElementById("free-ai-followups");
+    if (out) out.textContent = res.text || "No response received.";
+    if (eng) eng.textContent = res.engine || "Velto Free AI · Zero Key";
+    if (fu) {
+      fu.innerHTML = (res.followUps || []).map(s =>
+        `<button class="btn-soft" style="font-size:11.5px;padding:5px 10px" data-q="${esc(s)}" onclick="window.__runFreeAi(this.dataset.q, false)">${esc(s)}</button>`
+      ).join("");
+    }
+  };
 
   render();
 })();

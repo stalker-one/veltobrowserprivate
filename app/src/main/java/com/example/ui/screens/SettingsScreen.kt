@@ -151,7 +151,8 @@ fun SettingsScreen(
     onToggleJavaScript: () -> Unit = {},
     onSelectStartupBehavior: (StartupBehavior) -> Unit = {},
     onSetHomepageUrl: (String) -> Unit = {},
-    onOpenDownloadSettings: () -> Unit = {}
+    onOpenDownloadSettings: () -> Unit = {},
+    onOpenClearBrowsingData: () -> Unit = {}
 ) {
     val settings = uiState.settings
     val isCheckingUpdates by remember(uiState.appUpdateState) {
@@ -566,6 +567,20 @@ fun SettingsScreen(
                                     Text("Open Live Shield Dashboard")
                                 }
                             }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        OutlinedButton(
+                            onClick = onOpenClearBrowsingData,
+                            shape = MaterialTheme.shapes.small,
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = DangerRose),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, DangerRose.copy(alpha = 0.45f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("settings_clear_browsing_data_button")
+                        ) {
+                            Icon(Icons.Filled.Warning, contentDescription = null, tint = DangerRose, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Clear Browsing Data, Cookies & Cache")
                         }
                     }
                 }

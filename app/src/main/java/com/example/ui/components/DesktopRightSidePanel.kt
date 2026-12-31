@@ -764,20 +764,20 @@ private fun DesktopAiPanelContent(
             ) {
                 Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = VeltoBlue, modifier = Modifier.size(20.dp))
                 Text(
-                    text = "Velto AI Assistant",
+                    text = "Velto Free AI",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.ExtraBold
                 )
             }
             Text(
-                text = "Always free · No sign-in or token required. Summarize the active page or ask anything.",
+                text = "100% Free · Zero API key or sign-in. Predicts next steps, explains full details, and summarizes any page.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             OutlinedTextField(
                 value = draftPrompt,
                 onValueChange = { draftPrompt = it },
-                placeholder = { Text("Ask Velto AI...") },
+                placeholder = { Text("Ask Free AI to predict or explain...") },
                 singleLine = false,
                 maxLines = 4,
                 shape = RoundedCornerShape(12.dp),
@@ -798,20 +798,27 @@ private fun DesktopAiPanelContent(
             ) {
                 Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(6.dp))
-                Text(if (draftPrompt.isBlank()) "Summarize Active Page" else "Ask Velto AI")
+                Text(if (draftPrompt.isBlank()) "Summarize Active Page" else "Ask Free AI")
             }
         }
     }
 
     OutlinedButton(
-        onClick = { onAskVeltoAi("Give me 3 tips to protect my privacy online right now.") },
+        onClick = { onAskVeltoAi("Predict key trends and give detailed insights about modern browser privacy and speed.") },
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Text("Predict & Detail Insights")
+    }
+    OutlinedButton(
+        onClick = { onAskVeltoAi("Give me 3 actionable tips to protect my privacy online right now.") },
         shape = RoundedCornerShape(12.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
         Text("Privacy Check Tips")
     }
     OutlinedButton(
-        onClick = { onAskVeltoAi("Compare fiber, 5G, and Wi-Fi 6E latency and speeds.") },
+        onClick = { onAskVeltoAi("Compare fiber, 5G, and Wi-Fi 6E latency, speeds, and real-world use cases.") },
         shape = RoundedCornerShape(12.dp),
         modifier = Modifier.fillMaxWidth()
     ) {

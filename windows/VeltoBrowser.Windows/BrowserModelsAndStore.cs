@@ -39,7 +39,7 @@ public sealed class BrowserSettingsData
     // Chrome-parity browser settings
     public bool SearchSuggestionsEnabled { get; set; } = true;
     public string CustomSearchUrlTemplate { get; set; } = "";
-    public string StartupBehavior { get; set; } = "newtab"; // newtab, continue, specific
+    public string StartupBehavior { get; set; } = "continue"; // newtab, continue, specific
     public string StartupUrl { get; set; } = "velto://start";
     public bool ShowHomeButton { get; set; } = true;
     public string HomepageUrl { get; set; } = "velto://start";
@@ -69,7 +69,7 @@ public sealed class BrowserSettingsData
         ExtensionDeveloperMode = src.ExtensionDeveloperMode;
         SearchSuggestionsEnabled = src.SearchSuggestionsEnabled;
         CustomSearchUrlTemplate = src.CustomSearchUrlTemplate ?? "";
-        StartupBehavior = string.IsNullOrWhiteSpace(src.StartupBehavior) ? "newtab" : src.StartupBehavior;
+        StartupBehavior = string.IsNullOrWhiteSpace(src.StartupBehavior) ? "continue" : src.StartupBehavior;
         StartupUrl = string.IsNullOrWhiteSpace(src.StartupUrl) ? "velto://start" : src.StartupUrl;
         ShowHomeButton = src.ShowHomeButton;
         HomepageUrl = string.IsNullOrWhiteSpace(src.HomepageUrl) ? "velto://start" : src.HomepageUrl;

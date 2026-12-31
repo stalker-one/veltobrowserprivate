@@ -52,6 +52,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
@@ -79,7 +80,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
@@ -288,7 +292,43 @@ private fun AuthenticatedVeltoBrowser(
     var showMediaSheet by rememberSaveable { mutableStateOf(false) }
     var showPageQrDialog by rememberSaveable { mutableStateOf(false) }
     var showDownloadSettingsDialog by rememberSaveable { mutableStateOf(false) }
+    var clearDialogCookiesCacheOnly by rememberSaveable { mutableStateOf(false) }
     var appliedStartupBehavior by rememberSaveable { mutableStateOf(false) }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(engineState.tabs, engineState.activeTabId, engineState.recentlyClosedTabs) {
+        BrowserEngineState.persistSessionToDisk(
+            context = context,
+            tabs = engineState.tabs,
+            activeTabId = engineState.activeTabId,
+            recentlyClosedTabs = engineState.recentlyClosedTabs,
+            commitNow = false
+        )
+    }
+    DisposableEffect(lifecycleOwner, engineState, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
+                BrowserEngineState.persistSessionToDisk(
+                    context = context,
+                    tabs = engineState.tabs,
+                    activeTabId = engineState.activeTabId,
+                    recentlyClosedTabs = engineState.recentlyClosedTabs,
+                    commitNow = true
+                )
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            BrowserEngineState.persistSessionToDisk(
+                context = context,
+                tabs = engineState.tabs,
+                activeTabId = engineState.activeTabId,
+                recentlyClosedTabs = engineState.recentlyClosedTabs,
+                commitNow = true
+            )
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -719,7 +759,17 @@ private fun AuthenticatedVeltoBrowser(
                                 onSignOut = onSignOutAction,
                                 onOpenThemeStudio = { showThemeStudioSheet = true },
                                 onOpenUserscripts = { showUserscriptsSheet = true },
-                                onOpenDownloadSettings = { showDownloadSettingsDialog = true }
+                                onOpenDownloadSettings = { showDownloadSettingsDialog = true },
+                                onOpenClearAllData = {
+                                    clearDialogCookiesCacheOnly = false
+                                    viewModel.refreshCacheSizeEstimate()
+                                    engineState.setClearHistoryDialogVisible(true)
+                                },
+                                onOpenClearCookiesCache = {
+                                    clearDialogCookiesCacheOnly = true
+                                    viewModel.refreshCacheSizeEstimate()
+                                    engineState.setClearHistoryDialogVisible(true)
+                                }
                             )
                         }
                     }
@@ -798,7 +848,17 @@ private fun AuthenticatedVeltoBrowser(
                                 onSignOut = onSignOutAction,
                                 onOpenThemeStudio = { showThemeStudioSheet = true },
                                 onOpenUserscripts = { showUserscriptsSheet = true },
-                                onOpenDownloadSettings = { showDownloadSettingsDialog = true }
+                                onOpenDownloadSettings = { showDownloadSettingsDialog = true },
+                                onOpenClearAllData = {
+                                    clearDialogCookiesCacheOnly = false
+                                    viewModel.refreshCacheSizeEstimate()
+                                    engineState.setClearHistoryDialogVisible(true)
+                                },
+                                onOpenClearCookiesCache = {
+                                    clearDialogCookiesCacheOnly = true
+                                    viewModel.refreshCacheSizeEstimate()
+                                    engineState.setClearHistoryDialogVisible(true)
+                                }
                             )
                         }
                     }
@@ -828,12 +888,36 @@ private fun AuthenticatedVeltoBrowser(
         }
 
         if (engineState.showClearHistoryDialog) {
+            LaunchedEffect(Unit) {
+                viewModel.refreshCacheSizeEstimate()
+            }
+            val inactiveDownloadsCount = remember(uiState.downloads) {
+                uiState.downloads.count {
+                    it.status == com.example.model.DownloadStatus.COMPLETED ||
+                        it.status == com.example.model.DownloadStatus.FAILED
+                }
+            }
             ClearBrowsingDataDialog(
-                onDismiss = { engineState.setClearHistoryDialogVisible(false) },
+                onDismiss = {
+                    clearDialogCookiesCacheOnly = false
+                    engineState.setClearHistoryDialogVisible(false)
+                },
                 onConfirm = { clearHistory, clearCookies, clearCache, clearDownloads, cutoffMs ->
                     viewModel.clearBrowsingData(clearHistory, clearCookies, clearCache, clearDownloads, cutoffMs)
+                    clearDialogCookiesCacheOnly = false
                     engineState.setClearHistoryDialogVisible(false)
-                }
+                },
+                historyCount = uiState.history.size,
+                matchingHistoryCountByWindow = { cutoffMs ->
+                    if (cutoffMs == null) uiState.history.size
+                    else uiState.history.count { it.visitedAtMs >= cutoffMs }
+                },
+                cacheSizeBytes = uiState.cacheSizeBytes,
+                inactiveDownloadsCount = inactiveDownloadsCount,
+                isCloudSynced = uiState.isCloudSynced,
+                initialClearHistory = !clearDialogCookiesCacheOnly,
+                initialClearCookies = true,
+                initialClearCache = true
             )
         }
 
@@ -1016,7 +1100,9 @@ private fun VeltoPageViewport(
     onSignOut: () -> Unit,
     onOpenThemeStudio: () -> Unit,
     onOpenUserscripts: () -> Unit,
-    onOpenDownloadSettings: () -> Unit
+    onOpenDownloadSettings: () -> Unit,
+    onOpenClearAllData: () -> Unit = {},
+    onOpenClearCookiesCache: () -> Unit = {}
 ) {
     val activeTab = engineState.activeTab
     val currentPage = engineState.currentPage
@@ -1254,7 +1340,12 @@ private fun VeltoPageViewport(
                         engineState.createNewTab(url = url, isIncognito = false)
                     },
                     onRemoveItem = viewModel::removeHistoryItem,
-                    onOpenClearDialog = { engineState.setClearHistoryDialogVisible(true) },
+                    onRemoveDomain = viewModel::removeHistoryByDomain,
+                    onRemoveGroup = viewModel::removeHistoryGroup,
+                    onRestoreItems = viewModel::restoreHistoryItems,
+                    onRefreshCacheSize = viewModel::refreshCacheSizeEstimate,
+                    onOpenClearDialog = onOpenClearAllData,
+                    onOpenClearCookiesCacheDialog = onOpenClearCookiesCache,
                     onShowToast = viewModel::showToast
                 )
             }
@@ -1381,7 +1472,8 @@ private fun VeltoPageViewport(
                     onToggleJavaScript = viewModel::toggleJavaScript,
                     onSelectStartupBehavior = viewModel::setStartupBehavior,
                     onSetHomepageUrl = viewModel::setHomepageUrl,
-                    onOpenDownloadSettings = onOpenDownloadSettings
+                    onOpenDownloadSettings = onOpenDownloadSettings,
+                    onOpenClearBrowsingData = onOpenClearAllData
                 )
             }
             is VeltoPage.Auth -> {

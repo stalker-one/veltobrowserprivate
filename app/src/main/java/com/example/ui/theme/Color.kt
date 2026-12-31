@@ -53,11 +53,13 @@ val DarkTextSecondary = Color(0xFFCBD5E1)
 val DarkTextMuted = Color(0xFF64748B)
 
 // Incognito Stealth Mode Tokens
-val IncognitoBackground = Color(0xFF090A14)
-val IncognitoSurface = Color(0xFF131526)
-val IncognitoSurfaceElevated = Color(0xFF1D2038)
-val IncognitoAccent = Color(0xFFA855F7)
-val IncognitoBorder = Color(0xFF2E2A4F)
+val IncognitoBackground = Color(0xFF070610)
+val IncognitoSurface = Color(0xFF111022)
+val IncognitoSurfaceElevated = Color(0xFF1B1836)
+val IncognitoAccent = Color(0xFFB77CFF)
+val IncognitoAccentGlow = Color(0xFFD8B4FE)
+val IncognitoBorder = Color(0xFF3E2E68)
+val IncognitoTextSecondary = Color(0xFFC4B5FD)
 
 // Semantic Tokens
 val ShieldEmerald = Color(0xFF10B981)

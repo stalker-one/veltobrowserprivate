@@ -15,6 +15,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
+import androidx.core.view.WindowCompat
 import com.example.NotificationNavigationRequest
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -52,6 +53,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -69,6 +71,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
@@ -510,6 +513,24 @@ private fun AuthenticatedVeltoBrowser(
     val onNewTab = remember(engineState) {
         { incognito: Boolean -> engineState.createNewTab(isIncognito = incognito) }
     }
+    val onToggleIncognitoMode = remember(engineState, viewModel) {
+        {
+            val enteredIncognito = engineState.toggleIncognitoMode()
+            viewModel.showToast(
+                if (enteredIncognito) "Incognito Stealth Mode active"
+                else "Switched to Standard Mode"
+            )
+        }
+    }
+    val onExitIncognitoAndClear = remember(engineState, viewModel) {
+        {
+            val closed = engineState.exitIncognitoAndClear()
+            viewModel.showToast(
+                if (closed > 0) "Cleared $closed private tab${if (closed == 1) "" else "s"}"
+                else "Exited Incognito Mode"
+            )
+        }
+    }
     val onToggleActiveBookmark = remember(engineState, viewModel) {
         {
             val cur = engineState.activeTab
@@ -584,6 +605,15 @@ private fun AuthenticatedVeltoBrowser(
         }
     }
 
+    val hostView = LocalView.current
+    val useDarkSystemBars = !(effectiveDarkTheme || isIncognitoTheme)
+    SideEffect {
+        val activity = hostView.context as? Activity ?: return@SideEffect
+        val controller = WindowCompat.getInsetsController(activity.window, hostView)
+        controller.isAppearanceLightStatusBars = useDarkSystemBars
+        controller.isAppearanceLightNavigationBars = useDarkSystemBars
+    }
+
     VeltoBrowserTheme(
         darkTheme = effectiveDarkTheme,
         isIncognito = isIncognitoTheme,
@@ -597,7 +627,7 @@ private fun AuthenticatedVeltoBrowser(
             drawerContent = {
                 VeltoSidebarDrawerContent(
                     activeUrl = activeTab.url,
-                    isIncognito = activeTab.isIncognito,
+                    isIncognito = isIncognitoTheme,
                     tabCount = tabCount,
                     uiState = uiState,
                     onCloseDrawer = onCloseSidebar,
@@ -605,7 +635,9 @@ private fun AuthenticatedVeltoBrowser(
                     onToggleDesktopSite = viewModel::toggleDesktopSite,
                     onToggleDarkMode = viewModel::toggleDarkMode,
                     onToggleBottomAddressBar = viewModel::toggleBottomAddressBar,
-                    onOpenShieldDashboard = viewModel::openShieldDashboard
+                    onOpenShieldDashboard = viewModel::openShieldDashboard,
+                    isIncognitoActive = isIncognitoTheme,
+                    onToggleIncognitoMode = onToggleIncognitoMode
                 )
             }
         ) {
@@ -671,7 +703,11 @@ private fun AuthenticatedVeltoBrowser(
                             },
                             onRunFakeFill = {
                                 viewModel.runFakeFillOnTab(activeTab.id)
-                            }
+                            },
+                            isIncognito = isIncognitoTheme,
+                            incognitoTabCount = engineState.incognitoTabCount,
+                            onToggleIncognitoMode = onToggleIncognitoMode,
+                            onExitIncognitoAndClear = onExitIncognitoAndClear
                         ) {
                             VeltoPageViewport(
                                 engineState = engineState,
@@ -746,6 +782,10 @@ private fun AuthenticatedVeltoBrowser(
                                 engineState.setClearHistoryDialogVisible(true)
                             },
                             readerModeActive = uiState.readerModeActive,
+                            isIncognito = isIncognitoTheme,
+                            incognitoTabCount = engineState.incognitoTabCount,
+                            onToggleIncognitoMode = onToggleIncognitoMode,
+                            onExitIncognitoAndClear = onExitIncognitoAndClear,
                             onShowToast = viewModel::showToast
                         ) {
                             VeltoPageViewport(
@@ -1177,7 +1217,15 @@ private fun VeltoPageViewport(
             is VeltoPage.Incognito -> {
                 IncognitoScreen(
                     trackersBlocked = activeTab.trackersBlocked,
-                    onPrivateSearch = navigateInput
+                    onPrivateSearch = navigateInput,
+                    incognitoTabCount = maxOf(1, engineState.incognitoTabCount),
+                    onExitIncognito = {
+                        val closed = engineState.exitIncognitoAndClear()
+                        viewModel.showToast(
+                            if (closed > 0) "Cleared $closed private tab${if (closed == 1) "" else "s"}"
+                            else "Exited Incognito Mode"
+                        )
+                    }
                 )
             }
             is VeltoPage.Bookmarks -> {

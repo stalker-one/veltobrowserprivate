@@ -119,6 +119,10 @@ class BrowserEngineState(
         activeTab.isIncognito || currentPage is VeltoPage.Incognito
     }
 
+    val incognitoTabCount: Int by derivedStateOf {
+        tabs.count { it.isIncognito }
+    }
+
     val isStartPage: Boolean by derivedStateOf { currentPage is VeltoPage.Start }
 
     val isTabsPage: Boolean by derivedStateOf { currentPage is VeltoPage.Tabs }
@@ -308,6 +312,40 @@ class BrowserEngineState(
         findActiveOrdinal = 0
         findTotalMatches = 0
         return toClose.size
+    }
+
+    fun toggleIncognitoMode(): Boolean {
+        return if (isCurrentTabIncognito) {
+            val standardTab = tabs.lastOrNull { !it.isIncognito && !it.url.equals("velto://incognito", ignoreCase = true) }
+            if (standardTab != null) {
+                activeTabId = standardTab.id
+            } else {
+                createNewTab(url = "velto://start", isIncognito = false)
+            }
+            showBottomMenuSheet = false
+            showDesktopMenu = false
+            false
+        } else {
+            val existingPrivate = tabs.lastOrNull { it.isIncognito }
+            if (existingPrivate != null) {
+                activeTabId = existingPrivate.id
+                showBottomMenuSheet = false
+                showDesktopMenu = false
+            } else {
+                createNewTab(url = "velto://incognito", isIncognito = true)
+            }
+            true
+        }
+    }
+
+    fun exitIncognitoAndClear(): Int {
+        val closed = closeAllTabs(incognitoOnly = true)
+        if (activeTab.url.equals("velto://incognito", ignoreCase = true)) {
+            navigateToUrl("velto://start", customTitle = "Start Page", httpsOnlyEnabled = true)
+        }
+        showBottomMenuSheet = false
+        showDesktopMenu = false
+        return closed
     }
 
     fun navigateToInput(

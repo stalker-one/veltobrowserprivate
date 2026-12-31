@@ -1,7 +1,9 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,6 +34,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -48,15 +51,20 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.ui.theme.IncognitoAccent
+import com.example.ui.theme.IncognitoAccentGlow
 import com.example.ui.theme.IncognitoBackground
 import com.example.ui.theme.IncognitoBorder
 import com.example.ui.theme.IncognitoSurface
+import com.example.ui.theme.IncognitoSurfaceElevated
+import com.example.ui.theme.IncognitoTextSecondary
 import com.example.ui.theme.ShieldEmerald
 
 @Composable
 fun IncognitoScreen(
     trackersBlocked: Int,
-    onPrivateSearch: (String) -> Unit
+    onPrivateSearch: (String) -> Unit,
+    incognitoTabCount: Int = 1,
+    onExitIncognito: () -> Unit = {}
 ) {
     var query by rememberSaveable { mutableStateOf("") }
 
@@ -65,7 +73,11 @@ fun IncognitoScreen(
             .fillMaxSize()
             .background(
                 Brush.verticalGradient(
-                    listOf(IncognitoBackground, Color(0xFF111024), IncognitoBackground)
+                    listOf(
+                        IncognitoBackground,
+                        Color(0xFF150F2B),
+                        IncognitoBackground
+                    )
                 )
             )
     ) {
@@ -83,19 +95,58 @@ fun IncognitoScreen(
                         .fillMaxWidth()
                         .padding(top = 12.dp)
                 ) {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = IncognitoSurfaceElevated,
+                        border = BorderStroke(1.dp, IncognitoAccent.copy(alpha = 0.55f))
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(IncognitoAccentGlow)
+                            )
+                            Text(
+                                text = if (incognitoTabCount > 1) {
+                                    "STEALTH MODE ACTIVE · $incognitoTabCount PRIVATE TABS"
+                                } else {
+                                    "STEALTH MODE ACTIVE"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = IncognitoAccentGlow,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(16.dp))
+
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
-                            .size(72.dp)
+                            .size(84.dp)
                             .clip(CircleShape)
-                            .background(IncognitoAccent.copy(alpha = 0.18f))
-                            .border(1.5.dp, IncognitoAccent.copy(alpha = 0.5f), CircleShape)
+                            .background(
+                                Brush.radialGradient(
+                                    listOf(
+                                        IncognitoAccent.copy(alpha = 0.34f),
+                                        IncognitoAccent.copy(alpha = 0.10f),
+                                        Color.Transparent
+                                    )
+                                )
+                            )
+                            .border(1.5.dp, IncognitoAccent.copy(alpha = 0.6f), CircleShape)
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.VisibilityOff,
                             contentDescription = "Private Incognito",
-                            tint = IncognitoAccent,
-                            modifier = Modifier.size(34.dp)
+                            tint = IncognitoAccentGlow,
+                            modifier = Modifier.size(38.dp)
                         )
                     }
 
@@ -110,7 +161,7 @@ fun IncognitoScreen(
                     Text(
                         text = "Browse privately with zero local history and active anti-fingerprinting.",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = Color(0xFFC4B5FD),
+                        color = IncognitoTextSecondary,
                         textAlign = TextAlign.Center
                     )
 
@@ -145,6 +196,38 @@ fun IncognitoScreen(
                             .fillMaxWidth()
                             .testTag("incognito_search_input")
                     )
+
+                    Spacer(Modifier.height(12.dp))
+
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = IncognitoSurfaceElevated,
+                        border = BorderStroke(1.dp, IncognitoAccent.copy(alpha = 0.6f)),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(20.dp))
+                            .clickable { onExitIncognito() }
+                            .testTag("incognito_screen_exit_button")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = "Exit and clear Incognito",
+                                tint = IncognitoAccentGlow,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "Exit & Clear Incognito",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = Color.White,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
                 }
             }
 

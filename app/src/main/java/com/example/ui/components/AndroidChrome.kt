@@ -81,6 +81,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -126,6 +127,9 @@ import com.example.network.NetworkSpeedTestEngine
 import com.example.network.SearchSuggestionsClient
 import com.example.ui.theme.DangerRose
 import com.example.ui.theme.IncognitoAccent
+import com.example.ui.theme.IncognitoAccentGlow
+import com.example.ui.theme.IncognitoSurfaceElevated
+import com.example.ui.theme.IncognitoTextSecondary
 import com.example.ui.theme.ShieldEmerald
 import com.example.ui.theme.VeltoIndigo
 import com.example.ui.theme.WarningAmber
@@ -173,6 +177,10 @@ fun AndroidBrowserShell(
     onAddHomeScreenShortcut: () -> Unit = {},
     onClearBrowsingData: () -> Unit = {},
     readerModeActive: Boolean = false,
+    isIncognito: Boolean = activeTab.isIncognito,
+    incognitoTabCount: Int = 0,
+    onToggleIncognitoMode: () -> Unit = {},
+    onExitIncognitoAndClear: () -> Unit = {},
     onShowToast: (String) -> Unit,
     content: @Composable () -> Unit
 ) {
@@ -196,11 +204,12 @@ fun AndroidBrowserShell(
             if (!isBottomAddress) {
                 AndroidAddressBar(
                     url = activeTab.url,
-                    isIncognito = activeTab.isIncognito,
+                    isIncognito = isIncognito,
                     trackersBlocked = shieldBadgeCount,
                     isBookmarked = isBookmarked,
                     applyStatusBarInsets = true,
                     showSidebarButton = true,
+                    showIncognitoToggle = true,
                     onOpenSidebar = onOpenSidebar,
                     onOpenShieldDashboard = onOpenShieldDashboard,
                     onTapOmnibox = {
@@ -213,17 +222,25 @@ fun AndroidBrowserShell(
                     },
                     onOpenQrScanner = onOpenQrScanner,
                     onToggleBookmark = onToggleBookmark,
+                    onToggleIncognitoMode = onToggleIncognitoMode,
                     onReload = onReload
                 )
             } else {
                 AndroidTopSidebarHeader(
-                    isIncognito = activeTab.isIncognito,
+                    isIncognito = isIncognito,
                     trackersBlocked = shieldBadgeCount,
                     onOpenSidebar = onOpenSidebar,
                     onOpenShieldDashboard = onOpenShieldDashboard,
+                    onToggleIncognitoMode = onToggleIncognitoMode,
                     onReload = onReload
                 )
             }
+
+            IncognitoPrivacyIndicatorBanner(
+                visible = isIncognito,
+                incognitoTabCount = incognitoTabCount,
+                onExitAndClear = onExitIncognitoAndClear
+            )
 
             Box(
                 modifier = Modifier
@@ -237,11 +254,12 @@ fun AndroidBrowserShell(
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
                 AndroidAddressBar(
                     url = activeTab.url,
-                    isIncognito = activeTab.isIncognito,
+                    isIncognito = isIncognito,
                     trackersBlocked = shieldBadgeCount,
                     isBookmarked = isBookmarked,
                     applyStatusBarInsets = false,
                     showSidebarButton = false,
+                    showIncognitoToggle = false,
                     onOpenSidebar = onOpenSidebar,
                     onOpenShieldDashboard = onOpenShieldDashboard,
                     onTapOmnibox = {
@@ -254,6 +272,7 @@ fun AndroidBrowserShell(
                     },
                     onOpenQrScanner = onOpenQrScanner,
                     onToggleBookmark = onToggleBookmark,
+                    onToggleIncognitoMode = onToggleIncognitoMode,
                     onReload = onReload
                 )
             }
@@ -262,7 +281,7 @@ fun AndroidBrowserShell(
                 canGoBack = canGoBack,
                 canGoForward = canGoForward,
                 tabCount = tabCount,
-                isIncognito = activeTab.isIncognito,
+                isIncognito = isIncognito,
                 isStartPage = isStartPage,
                 isTabsPage = isTabsPage,
                 onBack = onBack,
@@ -281,6 +300,7 @@ fun AndroidBrowserShell(
             TapToSearchOverlay(
                 initialQuery = if (activeTab.url.startsWith("velto://")) "" else activeTab.url,
                 uiState = uiState,
+                isIncognito = isIncognito,
                 autoStartVoice = autoStartVoice,
                 onAutoStartConsumed = { autoStartVoice = false },
                 onDismiss = {
@@ -302,11 +322,16 @@ fun AndroidBrowserShell(
     if (showBottomMenuSheet) {
         AndroidBottomSheetMenu(
             uiState = uiState,
+            isIncognito = isIncognito,
             canReopenClosedTab = canReopenClosedTab,
             isWebPage = activeTab.url.startsWith("http", ignoreCase = true),
             onDismiss = { onOpenBottomMenu(false) },
             onNewTab = { onNewTab(false) },
             onNewIncognito = { onNewTab(true) },
+            onToggleIncognitoMode = {
+                onOpenBottomMenu(false)
+                onToggleIncognitoMode()
+            },
             onReopenClosedTab = {
                 onOpenBottomMenu(false)
                 onReopenClosedTab()
@@ -417,6 +442,7 @@ private fun AndroidTopSidebarHeader(
     trackersBlocked: Int,
     onOpenSidebar: () -> Unit,
     onOpenShieldDashboard: () -> Unit,
+    onToggleIncognitoMode: () -> Unit = {},
     onReload: () -> Unit
 ) {
     Surface(
@@ -449,8 +475,17 @@ private fun AndroidTopSidebarHeader(
                 text = if (isIncognito) "Velto Incognito" else "Velto-Browser",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
+            IncognitoModeTogglePill(
+                isIncognito = isIncognito,
+                showLabel = false,
+                onToggle = onToggleIncognitoMode,
+                testTag = "android_header_incognito_toggle"
+            )
+            Spacer(Modifier.width(2.dp))
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
@@ -498,12 +533,14 @@ private fun AndroidAddressBar(
     isBookmarked: Boolean,
     applyStatusBarInsets: Boolean,
     showSidebarButton: Boolean,
+    showIncognitoToggle: Boolean = true,
     onOpenSidebar: () -> Unit,
     onOpenShieldDashboard: () -> Unit,
     onTapOmnibox: () -> Unit,
     onTapVoiceSearch: () -> Unit,
     onOpenQrScanner: () -> Unit,
     onToggleBookmark: () -> Unit,
+    onToggleIncognitoMode: () -> Unit = {},
     onReload: () -> Unit
 ) {
     Surface(
@@ -652,6 +689,15 @@ private fun AndroidAddressBar(
                     )
                 }
 
+                if (showIncognitoToggle) {
+                    IncognitoModeTogglePill(
+                        isIncognito = isIncognito,
+                        showLabel = false,
+                        onToggle = onToggleIncognitoMode,
+                        testTag = "android_address_incognito_toggle"
+                    )
+                }
+
                 if (isWideBar) {
                     IconButton(
                         onClick = onReload,
@@ -783,6 +829,7 @@ private fun AndroidBottomNavBar(
 private fun TapToSearchOverlay(
     initialQuery: String,
     uiState: BrowserUiState,
+    isIncognito: Boolean = false,
     autoStartVoice: Boolean,
     onAutoStartConsumed: () -> Unit,
     onDismiss: () -> Unit,
@@ -945,6 +992,35 @@ private fun TapToSearchOverlay(
                     modifier = Modifier.minimumInteractiveComponentSize()
                 ) {
                     Icon(Icons.Filled.Close, contentDescription = "Close search")
+                }
+            }
+
+            if (isIncognito) {
+                Spacer(Modifier.height(10.dp))
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = IncognitoSurfaceElevated,
+                    border = BorderStroke(1.dp, IncognitoAccent.copy(alpha = 0.5f)),
+                    modifier = Modifier.testTag("search_overlay_incognito_pill")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.VisibilityOff,
+                            contentDescription = "Private search",
+                            tint = IncognitoAccentGlow,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = "Private Search · Not saved to history",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = IncognitoTextSecondary,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
             }
 
@@ -1135,11 +1211,13 @@ private fun TapToSearchOverlay(
 @Composable
 private fun AndroidBottomSheetMenu(
     uiState: BrowserUiState,
+    isIncognito: Boolean = false,
     canReopenClosedTab: Boolean,
     isWebPage: Boolean,
     onDismiss: () -> Unit,
     onNewTab: () -> Unit,
     onNewIncognito: () -> Unit,
+    onToggleIncognitoMode: () -> Unit = {},
     onReopenClosedTab: () -> Unit,
     onNavigateUrl: (String) -> Unit,
     onReload: () -> Unit,
@@ -1301,6 +1379,14 @@ private fun AndroidBottomSheetMenu(
             Spacer(Modifier.height(10.dp))
 
             MenuToggleRow(
+                icon = Icons.Outlined.VisibilityOff,
+                label = "Incognito Mode",
+                checked = isIncognito,
+                accentColor = IncognitoAccent,
+                testTag = "bottom_menu_incognito_toggle",
+                onToggle = onToggleIncognitoMode
+            )
+            MenuToggleRow(
                 icon = Icons.Outlined.DarkMode,
                 label = "Night Mode",
                 checked = uiState.settings.isDarkMode,
@@ -1432,29 +1518,42 @@ private fun MenuToggleRow(
     icon: ImageVector,
     label: String,
     checked: Boolean,
+    accentColor: Color = MaterialTheme.colorScheme.primary,
+    testTag: String? = null,
     onToggle: () -> Unit
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
+            .minimumInteractiveComponentSize()
             .clip(MaterialTheme.shapes.small)
+            .background(if (checked && accentColor == IncognitoAccent) IncognitoAccent.copy(alpha = 0.14f) else Color.Transparent)
             .clickable { onToggle() }
+            .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
             .padding(horizontal = 6.dp, vertical = 6.dp)
     ) {
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            tint = if (checked) accentColor else MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.size(20.dp)
         )
         Spacer(Modifier.width(12.dp))
         Text(
             text = label,
             style = MaterialTheme.typography.bodyLarge,
+            color = if (checked && accentColor == IncognitoAccent) IncognitoAccentGlow else MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.weight(1f)
         )
-        Switch(checked = checked, onCheckedChange = { onToggle() })
+        Switch(
+            checked = checked,
+            onCheckedChange = { onToggle() },
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color.White,
+                checkedTrackColor = accentColor
+            )
+        )
     }
 }
 

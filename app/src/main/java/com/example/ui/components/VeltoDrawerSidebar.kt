@@ -65,6 +65,10 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.minimumInteractiveComponentSize
+import com.example.ui.theme.IncognitoAccent
+import com.example.ui.theme.IncognitoAccentGlow
 import com.example.ui.theme.ShieldEmerald
 import com.example.viewmodel.BrowserUiState
 
@@ -86,7 +90,9 @@ fun VeltoSidebarDrawerContent(
     onToggleDesktopSite: () -> Unit,
     onToggleDarkMode: () -> Unit,
     onToggleBottomAddressBar: () -> Unit,
-    onOpenShieldDashboard: () -> Unit = {}
+    onOpenShieldDashboard: () -> Unit = {},
+    isIncognitoActive: Boolean = isIncognito,
+    onToggleIncognitoMode: () -> Unit = {}
 ) {
     val vpnState by VpnManager.state.collectAsStateWithLifecycle()
     val speedState by NetworkSpeedTestEngine.state.collectAsStateWithLifecycle()
@@ -157,16 +163,33 @@ fun VeltoSidebarDrawerContent(
                 )
                 Spacer(Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Velto-Browser",
-                        style = TextStyle(
-                            brush = Brush.linearGradient(
-                                listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.secondary)
-                            ),
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "Velto-Browser",
+                            style = TextStyle(
+                                brush = Brush.linearGradient(
+                                    listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.secondary)
+                                ),
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold
+                            )
                         )
-                    )
+                        if (isIncognitoActive) {
+                            Text(
+                                text = "Stealth",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = IncognitoAccentGlow,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(IncognitoAccent.copy(alpha = 0.22f))
+                                    .padding(horizontal = 7.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
@@ -369,6 +392,42 @@ fun VeltoSidebarDrawerContent(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
+                    .minimumInteractiveComponentSize()
+                    .clip(MaterialTheme.shapes.small)
+                    .background(if (isIncognitoActive) IncognitoAccent.copy(alpha = 0.14f) else Color.Transparent)
+                    .clickable { onToggleIncognitoMode() }
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                    .testTag("sidebar_incognito_toggle")
+            ) {
+                Icon(
+                    Icons.Outlined.VisibilityOff,
+                    contentDescription = null,
+                    tint = if (isIncognitoActive) IncognitoAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(19.dp)
+                )
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    "Incognito Mode",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = if (isIncognitoActive) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (isIncognitoActive) IncognitoAccentGlow else MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f)
+                )
+                Switch(
+                    checked = isIncognitoActive,
+                    onCheckedChange = { onToggleIncognitoMode() },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Color.White,
+                        checkedTrackColor = IncognitoAccent
+                    )
+                )
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .minimumInteractiveComponentSize()
                     .clip(MaterialTheme.shapes.small)
                     .clickable { onToggleDesktopSite() }
                     .padding(horizontal = 8.dp, vertical = 4.dp)

@@ -148,6 +148,10 @@ fun DesktopBrowserShell(
     onOpenShieldDashboard: () -> Unit = {},
     onAutofillCredential: (SavedPasswordItem) -> Unit = {},
     onRunFakeFill: () -> Unit = {},
+    isIncognito: Boolean = activeTab.isIncognito,
+    incognitoTabCount: Int = 0,
+    onToggleIncognitoMode: () -> Unit = {},
+    onExitIncognitoAndClear: () -> Unit = {},
     content: @Composable () -> Unit
 ) {
     var omniboxText by rememberSaveable(activeTab.id, activeTab.url) { mutableStateOf(activeTab.url) }
@@ -215,6 +219,7 @@ fun DesktopBrowserShell(
             DesktopTabStrip(
                 tabs = tabs,
                 activeTabId = activeTab.id,
+                isIncognitoActive = isIncognito,
                 showBrandText = windowWidth >= 860.dp,
                 onOpenSidebar = onOpenSidebar,
                 onSelectTab = onSelectTab,
@@ -449,6 +454,15 @@ fun DesktopBrowserShell(
                     }
 
                     Spacer(Modifier.width(4.dp))
+
+                    IncognitoModeTogglePill(
+                        isIncognito = isIncognito,
+                        showLabel = windowWidth >= 680.dp,
+                        onToggle = onToggleIncognitoMode,
+                        testTag = "desktop_incognito_toggle"
+                    )
+
+                    Spacer(Modifier.width(2.dp))
 
                     // Encrypted Password Vault & 1-Click Autofill
                     Box {
@@ -889,6 +903,12 @@ fun DesktopBrowserShell(
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f))
 
+            IncognitoPrivacyIndicatorBanner(
+                visible = isIncognito,
+                incognitoTabCount = incognitoTabCount,
+                onExitAndClear = onExitIncognitoAndClear
+            )
+
             // 4. Page Viewport + Collapsible Right-Side Utility Panel
             Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 Box(modifier = Modifier.weight(1f).fillMaxSize()) {
@@ -920,6 +940,7 @@ fun DesktopBrowserShell(
 private fun DesktopTabStrip(
     tabs: List<BrowserTab>,
     activeTabId: String,
+    isIncognitoActive: Boolean,
     showBrandText: Boolean,
     onOpenSidebar: () -> Unit,
     onSelectTab: (String) -> Unit,
@@ -1053,12 +1074,16 @@ private fun DesktopTabStrip(
 
         IconButton(
             onClick = onNewIncognitoTab,
-            modifier = Modifier.size(34.dp)
+            modifier = Modifier
+                .size(34.dp)
+                .clip(CircleShape)
+                .background(if (isIncognitoActive) IncognitoAccent.copy(alpha = 0.22f) else Color.Transparent)
+                .testTag("desktop_tabstrip_incognito_button")
         ) {
             Icon(
                 imageVector = Icons.Outlined.VisibilityOff,
                 contentDescription = "New Incognito Tab",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = if (isIncognitoActive) IncognitoAccent else MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(17.dp)
             )
         }

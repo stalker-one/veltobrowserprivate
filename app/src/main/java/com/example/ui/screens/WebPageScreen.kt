@@ -1,13 +1,24 @@
 package com.example.ui.screens
 
+import android.Manifest
 import android.app.Activity
 import android.app.KeyguardManager
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Bundle
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
+import android.webkit.PermissionRequest
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import android.widget.FrameLayout
 import android.widget.TextView
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -82,6 +93,9 @@ import com.example.model.ShieldBlockCategory
 import com.example.model.VeltoPageError
 import com.example.ui.components.CredentialVaultDialog
 import com.example.ui.components.VeltoErrorOverlay
+import com.example.ui.components.WebContentContextSheet
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 
 @Composable
 fun WebPageScreen(
@@ -121,6 +135,10 @@ fun WebPageScreen(
     onConfirmSavePassword: () -> Unit,
     onDismissSavePassword: () -> Unit,
     onOpenNewTab: (String) -> Unit = {},
+    onOpenInIncognito: (String) -> Unit = {},
+    onOpenInSplitView: (String) -> Unit = {},
+    onSearchSelection: (String) -> Unit = {},
+    onShowPageQr: () -> Unit = {},
     onGoBack: () -> Unit = {},
     onGoHome: () -> Unit = {},
     onOpenSpeedTest: () -> Unit = {},
@@ -137,6 +155,7 @@ fun WebPageScreen(
     val latestLoginFocusCallback by rememberUpdatedState(onLoginFieldFocused)
     val latestOpenNewTabCallback by rememberUpdatedState(onOpenNewTab)
     val latestSaveBundle by rememberUpdatedState(onSaveWebBundle)
+    val clipboard = LocalClipboardManager.current
     var showAutofillMenu by remember { mutableStateOf(false) }
     var showUnlockDialog by remember { mutableStateOf(false) }
     var showVaultDialog by remember { mutableStateOf(false) }
@@ -144,6 +163,59 @@ fun WebPageScreen(
     var unlockPinInput by remember { mutableStateOf("") }
     var unlockError by remember { mutableStateOf<String?>(null) }
     var showPinChars by remember { mutableStateOf(false) }
+    var fullscreenCustomView by remember(tabId) { mutableStateOf<View?>(null) }
+    var fullscreenCallback by remember(tabId) { mutableStateOf<WebChromeClient.CustomViewCallback?>(null) }
+    var pendingFileCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
+    var pendingWebPermission by remember { mutableStateOf<PermissionRequest?>(null) }
+    var activeContextHit by remember { mutableStateOf<WebViewPool.WebHitTestInfo?>(null) }
+    var activeContextSelection by remember { mutableStateOf("") }
+
+    val openMultipleFilesLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        pendingFileCallback?.onReceiveValue(if (uris.isEmpty()) null else uris.toTypedArray())
+        pendingFileCallback = null
+    }
+    val openSingleFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        pendingFileCallback?.onReceiveValue(uri?.let { arrayOf(it) })
+        pendingFileCallback = null
+    }
+    val webPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        val req = pendingWebPermission
+        pendingWebPermission = null
+        if (req != null) {
+            val allowed = buildList {
+                if (req.resources.contains(PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID)) {
+                    add(PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID)
+                }
+                if (req.resources.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE) &&
+                    results[Manifest.permission.CAMERA] == true
+                ) {
+                    add(PermissionRequest.RESOURCE_VIDEO_CAPTURE)
+                }
+                if (req.resources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE) &&
+                    results[Manifest.permission.RECORD_AUDIO] == true
+                ) {
+                    add(PermissionRequest.RESOURCE_AUDIO_CAPTURE)
+                }
+            }
+            if (allowed.isNotEmpty()) req.grant(allowed.toTypedArray()) else req.deny()
+        }
+    }
+
+    val exitFullscreen: () -> Unit = {
+        fullscreenCustomView = null
+        val cb = fullscreenCallback
+        fullscreenCallback = null
+        cb?.onCustomViewHidden()
+    }
+    BackHandler(enabled = fullscreenCustomView != null) {
+        exitFullscreen()
+    }
 
     val deviceLockLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
@@ -235,6 +307,62 @@ fun WebPageScreen(
                                 },
                                 onOpenNewTab = { newTabUrl ->
                                     latestOpenNewTabCallback(newTabUrl)
+                                },
+                                onFullscreenViewChanged = { customView, callback ->
+                                    fullscreenCustomView = customView
+                                    fullscreenCallback = callback
+                                },
+                                onShowFileChooser = { callback, params ->
+                                    pendingFileCallback?.onReceiveValue(null)
+                                    pendingFileCallback = callback
+                                    val acceptTypes = params?.acceptTypes
+                                        ?.mapNotNull { it?.trim()?.takeIf { t -> t.isNotBlank() && t != "*/*" } }
+                                        ?.toTypedArray()
+                                        ?.takeIf { it.isNotEmpty() }
+                                        ?: arrayOf("*/*")
+                                    val allowMultiple = params?.mode == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE
+                                    runCatching {
+                                        if (allowMultiple) {
+                                            openMultipleFilesLauncher.launch(acceptTypes)
+                                        } else {
+                                            openSingleFileLauncher.launch(acceptTypes)
+                                        }
+                                    }.onFailure {
+                                        pendingFileCallback?.onReceiveValue(null)
+                                        pendingFileCallback = null
+                                    }.isSuccess
+                                },
+                                onWebPermissionRequest = { request ->
+                                    val needsCamera = request.resources.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE)
+                                    val needsMic = request.resources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE)
+                                    val hasCamera = !needsCamera || ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+                                    val hasMic = !needsMic || ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                                    val runtimeNeeded = buildList {
+                                        if (needsCamera && !hasCamera) add(Manifest.permission.CAMERA)
+                                        if (needsMic && !hasMic) add(Manifest.permission.RECORD_AUDIO)
+                                    }
+                                    if (runtimeNeeded.isEmpty()) {
+                                        request.grant(request.resources)
+                                    } else {
+                                        pendingWebPermission = request
+                                        webPermissionLauncher.launch(runtimeNeeded.toTypedArray())
+                                    }
+                                },
+                                onExternalIntent = { externalUri ->
+                                    runCatching {
+                                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(externalUri)).apply {
+                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        }
+                                        context.startActivity(intent)
+                                    }.onFailure {
+                                        onShowToast("No app available to open this link")
+                                    }
+                                },
+                                onContextMenuRequested = { hitInfo ->
+                                    WebViewPool.readSelectedText(tabId) { sel ->
+                                        activeContextSelection = sel
+                                        activeContextHit = hitInfo
+                                    }
                                 }
                             )
                             (webView.parent as? ViewGroup)?.removeView(webView)
@@ -419,6 +547,70 @@ fun WebPageScreen(
                 }
             }
         }
+        // Fullscreen HTML5 video container overlay (YouTube, TikTok, Facebook, Instagram)
+        fullscreenCustomView?.let { customView ->
+            Box(modifier = Modifier.fillMaxSize()) {
+                AndroidView(
+                    factory = { ctx ->
+                        FrameLayout(ctx).apply {
+                            setBackgroundColor(android.graphics.Color.BLACK)
+                            (customView.parent as? ViewGroup)?.removeView(customView)
+                            addView(
+                                customView,
+                                FrameLayout.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.MATCH_PARENT
+                                )
+                            )
+                        }
+                    },
+                    onRelease = { container ->
+                        container.removeAllViews()
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
+    }
+
+    activeContextHit?.let { hit ->
+        val linkCandidate = when {
+            hit.isLink && hit.extra.startsWith("http", true) -> hit.extra
+            hit.isEmail -> "mailto:${hit.extra}"
+            hit.isPhone -> "tel:${hit.extra}"
+            else -> null
+        }
+        val imageCandidate = if (hit.isImage && hit.extra.startsWith("http", true)) hit.extra else null
+        WebContentContextSheet(
+            pageUrl = url,
+            linkUrl = linkCandidate,
+            imageUrl = imageCandidate,
+            selectedText = activeContextSelection.takeIf { it.isNotBlank() },
+            onDismiss = { activeContextHit = null },
+            onOpenInNewTab = onOpenNewTab,
+            onOpenInIncognito = onOpenInIncognito,
+            onOpenInSplitView = onOpenInSplitView,
+            onCopyText = { text, toast ->
+                clipboard.setText(AnnotatedString(text))
+                onShowToast(toast)
+            },
+            onShareUrl = { shareTarget ->
+                runCatching {
+                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, shareTarget)
+                    }
+                    context.startActivity(Intent.createChooser(shareIntent, "Share Link"))
+                }
+            },
+            onSearchSelection = onSearchSelection,
+            onDownloadImage = { imgUrl ->
+                val guessed = imgUrl.substringAfterLast('/').substringBefore('?').ifBlank { "velto_image.jpg" }
+                onStartDownload(imgUrl, guessed, "image/*")
+            },
+            onShowPageQr = onShowPageQr,
+            onReloadPage = { WebViewPool.reloadOrLoad(tabId, url) }
+        )
     }
 
     if (showVaultDialog) {

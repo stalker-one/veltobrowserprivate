@@ -20,6 +20,9 @@ data class NotificationNavigationRequest(
     val openDownloadId: String? = null,
     val shareDownloadId: String? = null,
     val openExternalUrl: String? = null,
+    val openDocumentUri: String? = null,
+    val openDocumentMime: String? = null,
+    val openDocumentName: String? = null,
     val requestNonce: Long = System.nanoTime()
 )
 
@@ -61,10 +64,21 @@ class MainActivity : ComponentActivity() {
         val widgetAction = intent.getStringExtra(VeltoWidgetHelper.EXTRA_WIDGET_ACTION)
         val openId = intent.getStringExtra(VeltoDownloadNotifications.EXTRA_OPEN_DOWNLOAD_ID)
         val shareId = intent.getStringExtra(VeltoDownloadNotifications.EXTRA_SHARE_DOWNLOAD_ID)
+        var docUri: String? = null
+        var docMime: String? = null
+        var docName: String? = null
         val externalUrl = when (intent.action) {
-            Intent.ACTION_VIEW -> intent.dataString?.trim()?.takeIf {
-                it.startsWith("http://", ignoreCase = true) ||
-                    it.startsWith("https://", ignoreCase = true)
+            Intent.ACTION_VIEW -> {
+                val dataUri = intent.data
+                val raw = intent.dataString?.trim()
+                if (raw != null && (raw.startsWith("http://", ignoreCase = true) || raw.startsWith("https://", ignoreCase = true))) {
+                    raw
+                } else if (dataUri != null && (dataUri.scheme.equals("content", true) || dataUri.scheme.equals("file", true))) {
+                    docUri = dataUri.toString()
+                    docMime = intent.type ?: runCatching { contentResolver.getType(dataUri) }.getOrNull() ?: "*/*"
+                    docName = resolveDisplayName(dataUri)
+                    null
+                } else null
             }
             Intent.ACTION_SEND -> {
                 val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
@@ -79,7 +93,8 @@ class MainActivity : ComponentActivity() {
             widgetAction.isNullOrBlank() &&
             openId.isNullOrBlank() &&
             shareId.isNullOrBlank() &&
-            externalUrl.isNullOrBlank()
+            externalUrl.isNullOrBlank() &&
+            docUri.isNullOrBlank()
         ) {
             return null
         }
@@ -89,7 +104,27 @@ class MainActivity : ComponentActivity() {
             openDownloadId = openId,
             shareDownloadId = shareId,
             openExternalUrl = externalUrl,
+            openDocumentUri = docUri,
+            openDocumentMime = docMime,
+            openDocumentName = docName,
             requestNonce = System.nanoTime()
         )
+    }
+
+    private fun resolveDisplayName(uri: android.net.Uri): String {
+        if (uri.scheme.equals("content", true)) {
+            runCatching {
+                contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val idx = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                        if (idx >= 0) {
+                            val name = cursor.getString(idx)
+                            if (!name.isNullOrBlank()) return name
+                        }
+                    }
+                }
+            }
+        }
+        return uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() } ?: "Document"
     }
 }

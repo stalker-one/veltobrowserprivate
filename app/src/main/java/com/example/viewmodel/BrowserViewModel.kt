@@ -122,6 +122,7 @@ data class BrowserUiState(
     val detectedMediaItems: List<DetectedMediaItem> = emptyList(),
     val isScanningMedia: Boolean = false,
     val speedTestHistory: List<SpeedTestHistoryEntry> = emptyList(),
+    val installedWebApps: List<com.example.model.InstalledWebApp> = emptyList(),
     val cacheSizeBytes: Long = 0L,
     val toastMessage: String? = null
 ) {
@@ -2960,6 +2961,110 @@ class BrowserViewModel(
     fun setCommandPaletteShortcut(combo: String) {
         val clean = combo.trim().ifBlank { "Ctrl+K" }
         updateSettings { it.copy(commandPaletteShortcut = clean) }
+    }
+
+    fun toggleStartPageClock() {
+        updateSettings { it.copy(showStartPageClock = !it.showStartPageClock) }
+    }
+
+    fun toggleToolbarVpn() {
+        updateSettings { it.copy(showToolbarVpn = !it.showToolbarVpn) }
+    }
+
+    fun toggleToolbarAi() {
+        updateSettings { it.copy(showToolbarAi = !it.showToolbarAi) }
+    }
+
+    fun toggleToolbarQr() {
+        updateSettings { it.copy(showToolbarQr = !it.showToolbarQr) }
+    }
+
+    fun toggleToolbarSplit() {
+        updateSettings { it.copy(showToolbarSplit = !it.showToolbarSplit) }
+    }
+
+    fun toggleToolbarZen() {
+        updateSettings { it.copy(showToolbarZen = !it.showToolbarZen) }
+    }
+
+    fun loadInstalledWebApps(context: Context) {
+        val raw = context.applicationContext
+            .getSharedPreferences("velto_web_apps", Context.MODE_PRIVATE)
+            .getString("apps_json", null)
+        if (raw.isNullOrBlank()) return
+        val parsed = runCatching {
+            val arr = org.json.JSONArray(raw)
+            (0 until arr.length()).mapNotNull { i ->
+                val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                val url = o.optString("url").trim()
+                if (url.isBlank()) return@mapNotNull null
+                com.example.model.InstalledWebApp(
+                    id = o.optString("id", "pwa_$i"),
+                    name = o.optString("name", url),
+                    url = url,
+                    manifestUrl = o.optString("manifestUrl", ""),
+                    scope = o.optString("scope", ""),
+                    displayMode = o.optString("displayMode", "browser"),
+                    isManifestPwa = o.optBoolean("isManifestPwa", false),
+                    installedAtMs = o.optLong("installedAtMs", 0L)
+                )
+            }
+        }.getOrDefault(emptyList())
+        _uiState.update { it.copy(installedWebApps = parsed) }
+    }
+
+    fun installWebApp(
+        context: Context,
+        info: com.example.model.WebAppManifestInfo,
+        pageUrl: String,
+        fallbackTitle: String
+    ): com.example.model.InstalledWebApp {
+        val targetUrl = info.startUrl.ifBlank { pageUrl }
+        val appName = info.shortName.ifBlank { info.name }.ifBlank { fallbackTitle }.ifBlank { "Web App" }
+        val entry = com.example.model.InstalledWebApp(
+            id = "pwa_${java.util.UUID.randomUUID().toString().take(8)}",
+            name = appName,
+            url = targetUrl,
+            manifestUrl = info.manifestUrl,
+            scope = info.scope,
+            displayMode = info.displayMode.ifBlank { "browser" },
+            isManifestPwa = info.hasManifest && info.isValid,
+            installedAtMs = System.currentTimeMillis()
+        )
+        val next = (_uiState.value.installedWebApps.filterNot { it.url.equals(targetUrl, ignoreCase = true) } + entry)
+            .sortedByDescending { it.installedAtMs }
+        _uiState.update { it.copy(installedWebApps = next) }
+        persistInstalledWebApps(context, next)
+        showToast(if (entry.isManifestPwa) "Installed Web App: ${entry.name}" else "Saved Web Shortcut: ${entry.name}")
+        return entry
+    }
+
+    fun removeWebApp(context: Context, appId: String) {
+        val next = _uiState.value.installedWebApps.filterNot { it.id == appId }
+        _uiState.update { it.copy(installedWebApps = next) }
+        persistInstalledWebApps(context, next)
+        showToast("Removed Web App")
+    }
+
+    private fun persistInstalledWebApps(context: Context, items: List<com.example.model.InstalledWebApp>) {
+        val arr = org.json.JSONArray()
+        items.forEach { app ->
+            arr.put(org.json.JSONObject().apply {
+                put("id", app.id)
+                put("name", app.name)
+                put("url", app.url)
+                put("manifestUrl", app.manifestUrl)
+                put("scope", app.scope)
+                put("displayMode", app.displayMode)
+                put("isManifestPwa", app.isManifestPwa)
+                put("installedAtMs", app.installedAtMs)
+            })
+        }
+        context.applicationContext
+            .getSharedPreferences("velto_web_apps", Context.MODE_PRIVATE)
+            .edit()
+            .putString("apps_json", arr.toString())
+            .apply()
     }
 
     fun signOut(context: Context) {

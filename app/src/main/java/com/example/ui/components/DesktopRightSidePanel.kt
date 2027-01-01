@@ -95,6 +95,11 @@ import kotlin.math.sin
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Tab
 import androidx.compose.material.icons.filled.VerticalSplit
@@ -136,7 +141,12 @@ fun DesktopRightSidePanel(
     panelWidth: Dp = 320.dp,
     onSelectWorkspace: (String) -> Unit = {},
     onCreateWorkspace: (name: String, colorHex: Long) -> Unit = { _, _ -> },
+    onRenameWorkspace: (workspaceId: String, newName: String, colorHex: Long) -> Unit = { _, _, _ -> },
+    onReorderWorkspace: (workspaceId: String, delta: Int) -> Unit = { _, _ -> },
     onDeleteWorkspace: (String) -> Unit = {},
+    onRenameTabGroup: (groupId: String, newName: String, colorHex: Long) -> Unit = { _, _, _ -> },
+    onToggleTabGroupCollapsed: (groupId: String) -> Unit = {},
+    onDeleteTabGroup: (groupId: String) -> Unit = {},
     onSelectBrowserTab: (String) -> Unit = {},
     onCloseBrowserTab: (String) -> Unit = {},
     onTogglePinTab: (String) -> Unit = {},
@@ -290,6 +300,8 @@ fun DesktopRightSidePanel(
                                 tabs = tabs,
                                 onSelectWorkspace = onSelectWorkspace,
                                 onCreateWorkspace = onCreateWorkspace,
+                                onRenameWorkspace = onRenameWorkspace,
+                                onReorderWorkspace = onReorderWorkspace,
                                 onDeleteWorkspace = onDeleteWorkspace
                             )
                             DesktopPanelTab.TABS -> DesktopTabsPanelContent(
@@ -301,7 +313,10 @@ fun DesktopRightSidePanel(
                                 onTogglePin = onTogglePinTab,
                                 onUnload = onUnloadTab,
                                 onOpenInSplit = onOpenInSplitView,
-                                onNewTab = onNewTabInWorkspace
+                                onNewTab = onNewTabInWorkspace,
+                                onRenameTabGroup = onRenameTabGroup,
+                                onToggleTabGroupCollapsed = onToggleTabGroupCollapsed,
+                                onDeleteTabGroup = onDeleteTabGroup
                             )
                             DesktopPanelTab.VPN -> DesktopVpnPanelContent(
                                 vpnConnected = vpnState.status == VpnConnectionStatus.CONNECTED,
@@ -974,9 +989,14 @@ private fun DesktopWorkspacesPanelContent(
     tabs: List<BrowserTab>,
     onSelectWorkspace: (String) -> Unit,
     onCreateWorkspace: (name: String, colorHex: Long) -> Unit,
+    onRenameWorkspace: (workspaceId: String, newName: String, colorHex: Long) -> Unit,
+    onReorderWorkspace: (workspaceId: String, delta: Int) -> Unit,
     onDeleteWorkspace: (String) -> Unit
 ) {
     var showCreateDialog by remember { mutableStateOf(false) }
+    var editingWorkspace by remember { mutableStateOf<BrowserWorkspace?>(null) }
+    var editName by remember { mutableStateOf("") }
+    var editColor by remember { mutableStateOf(BrowserWorkspace.paletteHexes.first()) }
     var newName by remember { mutableStateOf("") }
     var newColor by remember { mutableStateOf(BrowserWorkspace.paletteHexes.first()) }
 
@@ -986,7 +1006,7 @@ private fun DesktopWorkspacesPanelContent(
         color = MaterialTheme.colorScheme.onSurfaceVariant
     )
 
-    workspaces.forEach { ws ->
+    workspaces.forEachIndexed { index, ws ->
         val isActive = ws.id == activeWorkspaceId
         val wsTabCount = tabs.count { !it.isIncognito && it.workspaceId == ws.id }
         Surface(
@@ -996,42 +1016,87 @@ private fun DesktopWorkspacesPanelContent(
             border = if (isActive) BorderStroke(1.dp, Color(ws.colorHex)) else null,
             modifier = Modifier.fillMaxWidth().testTag("side_panel_ws_${ws.id}")
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(14.dp)
-                        .clip(CircleShape)
-                        .background(Color(ws.colorHex))
-                )
-                Spacer(Modifier.width(10.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = ws.name,
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(14.dp)
+                            .clip(CircleShape)
+                            .background(Color(ws.colorHex))
                     )
-                    Text(
-                        text = "$wsTabCount ${if (wsTabCount == 1) "tab" else "tabs"}" + if (isActive) " · Active" else "",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Spacer(Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = ws.name,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "$wsTabCount ${if (wsTabCount == 1) "tab" else "tabs"}" + if (isActive) " · Active" else "",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
-                if (workspaces.size > 1) {
+                Row(
+                    horizontalArrangement = Arrangement.End,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    if (index > 0) {
+                        IconButton(
+                            onClick = { onReorderWorkspace(ws.id, -1) },
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.KeyboardArrowUp,
+                                contentDescription = "Move workspace ${ws.name} up",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                    if (index < workspaces.lastIndex) {
+                        IconButton(
+                            onClick = { onReorderWorkspace(ws.id, 1) },
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.KeyboardArrowDown,
+                                contentDescription = "Move workspace ${ws.name} down",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
                     IconButton(
-                        onClick = { onDeleteWorkspace(ws.id) },
+                        onClick = {
+                            editName = ws.name
+                            editColor = ws.colorHex
+                            editingWorkspace = ws
+                        },
                         modifier = Modifier.minimumInteractiveComponentSize()
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.Delete,
-                            contentDescription = "Delete workspace ${ws.name}",
+                            imageVector = Icons.Filled.Edit,
+                            contentDescription = "Rename or recolor workspace ${ws.name}",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(16.dp)
                         )
+                    }
+                    if (workspaces.size > 1) {
+                        IconButton(
+                            onClick = { onDeleteWorkspace(ws.id) },
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Delete,
+                                contentDescription = "Delete workspace ${ws.name}",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -1098,6 +1163,53 @@ private fun DesktopWorkspacesPanelContent(
             }
         )
     }
+    editingWorkspace?.let { target ->
+        AlertDialog(
+            onDismissRequest = { editingWorkspace = null },
+            title = { Text("Edit Workspace") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedTextField(
+                        value = editName,
+                        onValueChange = { editName = it.take(28) },
+                        label = { Text("Workspace Name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        BrowserWorkspace.paletteHexes.forEach { hex ->
+                            Box(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(hex))
+                                    .border(
+                                        width = if (editColor == hex) 2.5.dp else 0.dp,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        shape = CircleShape
+                                    )
+                                    .clickable { editColor = hex }
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (editName.isNotBlank()) {
+                            onRenameWorkspace(target.id, editName.trim(), editColor)
+                            editingWorkspace = null
+                        }
+                    },
+                    enabled = editName.isNotBlank()
+                ) { Text("Save") }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingWorkspace = null }) { Text("Cancel") }
+            }
+        )
+    }
 }
 
 @Composable
@@ -1110,8 +1222,15 @@ private fun DesktopTabsPanelContent(
     onTogglePin: (String) -> Unit,
     onUnload: (String) -> Unit,
     onOpenInSplit: (String) -> Unit,
-    onNewTab: () -> Unit
+    onNewTab: () -> Unit,
+    onRenameTabGroup: (groupId: String, newName: String, colorHex: Long) -> Unit,
+    onToggleTabGroupCollapsed: (groupId: String) -> Unit,
+    onDeleteTabGroup: (groupId: String) -> Unit
 ) {
+    var editingGroup by remember { mutableStateOf<TabGroup?>(null) }
+    var editGroupName by remember { mutableStateOf("") }
+    var editGroupColor by remember { mutableStateOf(BrowserWorkspace.paletteHexes.first()) }
+
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -1129,9 +1248,80 @@ private fun DesktopTabsPanelContent(
         }
     }
 
+    if (tabGroups.isNotEmpty()) {
+        Text(
+            text = "Tab Groups (${tabGroups.size})",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontWeight = FontWeight.SemiBold
+        )
+        tabGroups.forEach { grp ->
+            val groupTabCount = tabs.count { it.groupId == grp.id }
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = Color(grp.colorHex).copy(alpha = 0.14f),
+                border = BorderStroke(1.dp, Color(grp.colorHex).copy(alpha = 0.6f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(start = 10.dp, end = 2.dp, top = 2.dp, bottom = 2.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(10.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(Color(grp.colorHex))
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = grp.name,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "$groupTabCount tabs",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    IconButton(onClick = { onToggleTabGroupCollapsed(grp.id) }) {
+                        Icon(
+                            imageVector = if (grp.isCollapsed) Icons.Filled.ExpandMore else Icons.Filled.ExpandLess,
+                            contentDescription = if (grp.isCollapsed) "Expand group ${grp.name}" else "Collapse group ${grp.name}",
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    IconButton(onClick = {
+                        editGroupName = grp.name
+                        editGroupColor = grp.colorHex
+                        editingGroup = grp
+                    }) {
+                        Icon(
+                            imageVector = Icons.Filled.Edit,
+                            contentDescription = "Edit group ${grp.name}",
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                    IconButton(onClick = { onDeleteTabGroup(grp.id) }) {
+                        Icon(
+                            imageVector = Icons.Filled.Delete,
+                            contentDescription = "Ungroup ${grp.name}",
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+
     tabs.forEach { tab ->
         val isActive = tab.id == activeTabId
         val grp = tabGroups.firstOrNull { it.id == tab.groupId }
+        if (grp != null && grp.isCollapsed && !isActive) return@forEach
         Surface(
             onClick = { onSelectTab(tab.id) },
             shape = RoundedCornerShape(12.dp),
@@ -1232,5 +1422,52 @@ private fun DesktopTabsPanelContent(
                 }
             }
         }
+    }
+    editingGroup?.let { grp ->
+        AlertDialog(
+            onDismissRequest = { editingGroup = null },
+            title = { Text("Edit Tab Group") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedTextField(
+                        value = editGroupName,
+                        onValueChange = { editGroupName = it.take(28) },
+                        label = { Text("Group Name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        BrowserWorkspace.paletteHexes.forEach { hex ->
+                            Box(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(hex))
+                                    .border(
+                                        width = if (editGroupColor == hex) 2.5.dp else 0.dp,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        shape = CircleShape
+                                    )
+                                    .clickable { editGroupColor = hex }
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (editGroupName.isNotBlank()) {
+                            onRenameTabGroup(grp.id, editGroupName.trim(), editGroupColor)
+                            editingGroup = null
+                        }
+                    },
+                    enabled = editGroupName.isNotBlank()
+                ) { Text("Save") }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingGroup = null }) { Text("Cancel") }
+            }
+        )
     }
 }

@@ -45,10 +45,14 @@ import androidx.compose.material.icons.filled.NorthWest
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.EnhancedEncryption
 import androidx.compose.material.icons.filled.Wallpaper
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -420,6 +424,79 @@ fun StartPageScreen(
                                     )
                                 }
                             }
+                        }
+
+                        if (uiState.settings.showStartPageClock) {
+                            var nowMillis by remember { mutableStateOf(System.currentTimeMillis()) }
+                            LaunchedEffect(Unit) {
+                                while (true) {
+                                    delay(30_000L)
+                                    nowMillis = System.currentTimeMillis()
+                                }
+                            }
+                            val timeText = remember(nowMillis) {
+                                SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(nowMillis))
+                            }
+                            val dayText = remember(nowMillis) {
+                                SimpleDateFormat("EEE", Locale.getDefault()).format(Date(nowMillis))
+                            }
+                            val dateText = remember(nowMillis) {
+                                SimpleDateFormat("M/d", Locale.getDefault()).format(Date(nowMillis))
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.78f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+                                modifier = Modifier.testTag("start_clock_widget")
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                ) {
+                                    Text(
+                                        text = timeText,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Column {
+                                        Text(
+                                            text = dayText,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, lineHeight = 10.sp),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Text(
+                                            text = dateText,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, lineHeight = 10.sp),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                            border = androidx.compose.foundation.BorderStroke(
+                                1.dp,
+                                MaterialTheme.colorScheme.outline
+                            ),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(20.dp))
+                                .clickable { onOpenUrl("velto://settings", "Settings") }
+                                .testTag("start_settings_button")
+                        ) {
+                            Icon(
+                                Icons.Filled.Settings,
+                                contentDescription = "Open Settings",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier
+                                    .padding(7.dp)
+                                    .size(16.dp)
+                            )
                         }
 
                         Surface(

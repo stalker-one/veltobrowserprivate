@@ -45,7 +45,9 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DynamicForm
 import androidx.compose.material.icons.filled.EnhancedEncryption
 import androidx.compose.material.icons.filled.Extension
+import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.VerticalSplit
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Lock
@@ -1385,8 +1387,8 @@ private fun AndroidBottomSheetMenu(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 MenuGridTile(Icons.Filled.Search, "Commands", Modifier.weight(1f), onOpenCommandPalette)
-                MenuGridTile(Icons.Filled.Home, "Split View", Modifier.weight(1f), onToggleSplitView)
-                MenuGridTile(Icons.Filled.MenuBook, "Zen Mode", Modifier.weight(1f), onToggleDistractionFreeMode)
+                MenuGridTile(Icons.Filled.VerticalSplit, "Split View", Modifier.weight(1f), onToggleSplitView)
+                MenuGridTile(Icons.Filled.Fullscreen, "Zen Mode", Modifier.weight(1f), onToggleDistractionFreeMode)
                 Spacer(Modifier.weight(1f))
             }
 

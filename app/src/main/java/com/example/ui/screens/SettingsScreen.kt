@@ -32,10 +32,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FileUpload
@@ -48,6 +51,7 @@ import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Warning
@@ -87,6 +91,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -100,6 +105,7 @@ import androidx.compose.material3.DropdownMenuItem
 import com.example.model.AppearanceMode
 import com.example.model.BrowserSettings
 import com.example.model.FontStyle
+import com.example.model.InstalledWebApp
 import com.example.model.MouseGestureAction
 import com.example.model.MouseGesturePattern
 import com.example.model.SearchEngine
@@ -169,9 +175,23 @@ fun SettingsScreen(
     onSetAutoUnloadMinutes: (Int) -> Unit = {},
     onToggleMouseGestures: () -> Unit = {},
     onShortcutsChanged: (Map<ShortcutAction, String>) -> Unit = {},
-    onMouseGesturesChanged: (Map<MouseGesturePattern, MouseGestureAction>) -> Unit = {}
+    onMouseGesturesChanged: (Map<MouseGesturePattern, MouseGestureAction>) -> Unit = {},
+    onToggleStartPageClock: () -> Unit = {},
+    onToggleToolbarVpn: () -> Unit = {},
+    onToggleToolbarAi: () -> Unit = {},
+    onToggleToolbarQr: () -> Unit = {},
+    onToggleToolbarSplit: () -> Unit = {},
+    onToggleToolbarZen: () -> Unit = {},
+    onLaunchWebApp: (InstalledWebApp) -> Unit = {},
+    onRemoveWebApp: (InstalledWebApp) -> Unit = {}
 ) {
     val settings = uiState.settings
+    var settingsQuery by rememberSaveable { mutableStateOf("") }
+    val normalizedQuery = settingsQuery.trim().lowercase(Locale.ROOT)
+    val isSearching = normalizedQuery.isNotEmpty()
+    val matchesQuery: (String) -> Boolean = { keywords ->
+        !isSearching || keywords.lowercase(Locale.ROOT).contains(normalizedQuery)
+    }
     val isCheckingUpdates by remember(uiState.appUpdateState) {
         derivedStateOf { uiState.appUpdateState is AppUpdateState.Checking }
     }
@@ -289,9 +309,78 @@ fun SettingsScreen(
                 .weight(1f)
                 .fillMaxHeight()
         ) {
-            val showAll = !showSidebar
+            val showAll = !showSidebar || isSearching
 
-            if (showAll || selectedSection == SettingsSection.APPEARANCE) {
+            item(key = "settings_search_bar") {
+                OutlinedTextField(
+                    value = settingsQuery,
+                    onValueChange = { settingsQuery = it },
+                    placeholder = { Text("Find in Settings") },
+                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                    trailingIcon = {
+                        if (settingsQuery.isNotEmpty()) {
+                            IconButton(onClick = { settingsQuery = "" }) {
+                                Icon(Icons.Filled.Close, contentDescription = "Clear search")
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .widthIn(max = 760.dp)
+                        .fillMaxWidth()
+                        .testTag("settings_find_input")
+                )
+            }
+
+            if (!isSearching || matchesQuery("velto hub workspaces sidebar gestures toolbar clock web apps")) {
+                item(key = "settings_velto_hub_banner") {
+                    Surface(
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.72f),
+                        border = androidx.compose.foundation.BorderStroke(
+                            1.dp,
+                            MaterialTheme.colorScheme.tertiary.copy(alpha = 0.55f)
+                        ),
+                        modifier = Modifier
+                            .widthIn(max = 760.dp)
+                            .fillMaxWidth()
+                            .testTag("settings_velto_hub_banner")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.padding(14.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Tune,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Text(
+                                text = "Velto-specific controls such as Workspaces, panel sidebar, toolbar buttons, mouse gestures, and Web Apps are managed in Velto Hub.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Button(
+                                onClick = {
+                                    settingsQuery = ""
+                                    onSelectSection(SettingsSection.APPEARANCE)
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.testTag("settings_open_velto_hub_button")
+                            ) {
+                                Text("Velto Hub")
+                            }
+                        }
+                    }
+                }
+            }
+
+            if ((showAll || selectedSection == SettingsSection.APPEARANCE) &&
+                matchesQuery("theme appearance dark mode font color corner zoom bookmarks bar address bar")) {
                 item(key = "settings_appearance") {
                     SettingsGroupCard(
                         title = "Themes, Fonts & Design Style",
@@ -481,7 +570,8 @@ fun SettingsScreen(
                 }
             }
 
-            if (showAll || selectedSection == SettingsSection.PRIVACY) {
+            if ((showAll || selectedSection == SettingsSection.PRIVACY) &&
+                matchesQuery("privacy security ad blocker tracker shield https safe browsing cookies dnt javascript popups backup clear data")) {
                 item(key = "settings_privacy") {
                     SettingsGroupCard(
                         title = "Privacy & Velto Shield",
@@ -674,7 +764,8 @@ fun SettingsScreen(
                 }
             }
 
-            if (showAll || selectedSection == SettingsSection.SEARCH) {
+            if ((showAll || selectedSection == SettingsSection.SEARCH) &&
+                matchesQuery("search engine suggestions default browser startup homepage")) {
                 item(key = "settings_default_browser") {
                     val context = LocalContext.current
                     val lifecycleOwner = LocalLifecycleOwner.current
@@ -856,7 +947,8 @@ fun SettingsScreen(
                 }
             }
 
-            if (showAll || selectedSection == SettingsSection.DOWNLOADS) {
+            if ((showAll || selectedSection == SettingsSection.DOWNLOADS) &&
+                matchesQuery("downloads turbo folder files")) {
                 item(key = "settings_downloads") {
                     SettingsGroupCard(
                         title = "Downloads",
@@ -890,7 +982,8 @@ fun SettingsScreen(
                 }
             }
 
-            if (showAll || selectedSection == SettingsSection.UPDATES) {
+            if ((showAll || selectedSection == SettingsSection.UPDATES) &&
+                matchesQuery("updates version apk check")) {
                 item(key = "settings_updates") {
                     SettingsGroupCard(
                         title = "App Updates & GitHub Releases",
@@ -1164,7 +1257,8 @@ fun SettingsScreen(
                 }
             }
 
-            if (showAll || selectedSection == SettingsSection.ACCOUNT) {
+            if ((showAll || selectedSection == SettingsSection.ACCOUNT) &&
+                matchesQuery("account sync google sign in sign out profile")) {
                 item(key = "settings_account") {
                     SettingsGroupCard(
                         title = "Google & Email Account Sync",
@@ -1254,17 +1348,27 @@ fun SettingsScreen(
                 }
             }
 
-            if (showAll || selectedSection == SettingsSection.APPEARANCE) {
+            if ((showAll || selectedSection == SettingsSection.APPEARANCE) &&
+                matchesQuery("velto hub workspaces sidebar density unload memory gestures shortcuts toolbar clock pwa web apps")) {
                 item(key = "settings_floorp_advanced") {
                     AdvancedBrowserSettingsCard(
                         settings = settings,
+                        installedWebApps = uiState.installedWebApps,
                         onSelectTabStripDensity = onSelectTabStripDensity,
                         onSelectSidebarPosition = onSelectSidebarPosition,
                         onSetSidebarWidthDp = onSetSidebarWidthDp,
                         onSetAutoUnloadMinutes = onSetAutoUnloadMinutes,
                         onToggleMouseGestures = onToggleMouseGestures,
                         onShortcutsChanged = onShortcutsChanged,
-                        onMouseGesturesChanged = onMouseGesturesChanged
+                        onMouseGesturesChanged = onMouseGesturesChanged,
+                        onToggleStartPageClock = onToggleStartPageClock,
+                        onToggleToolbarVpn = onToggleToolbarVpn,
+                        onToggleToolbarAi = onToggleToolbarAi,
+                        onToggleToolbarQr = onToggleToolbarQr,
+                        onToggleToolbarSplit = onToggleToolbarSplit,
+                        onToggleToolbarZen = onToggleToolbarZen,
+                        onLaunchWebApp = onLaunchWebApp,
+                        onRemoveWebApp = onRemoveWebApp
                     )
                 }
             }
@@ -1537,13 +1641,22 @@ private fun SettingsSwitchRow(
 @Composable
 private fun AdvancedBrowserSettingsCard(
     settings: BrowserSettings,
+    installedWebApps: List<InstalledWebApp>,
     onSelectTabStripDensity: (TabStripDensity) -> Unit,
     onSelectSidebarPosition: (SidebarPosition) -> Unit,
     onSetSidebarWidthDp: (Int) -> Unit,
     onSetAutoUnloadMinutes: (Int) -> Unit,
     onToggleMouseGestures: () -> Unit,
     onShortcutsChanged: (Map<ShortcutAction, String>) -> Unit,
-    onMouseGesturesChanged: (Map<MouseGesturePattern, MouseGestureAction>) -> Unit
+    onMouseGesturesChanged: (Map<MouseGesturePattern, MouseGestureAction>) -> Unit,
+    onToggleStartPageClock: () -> Unit,
+    onToggleToolbarVpn: () -> Unit,
+    onToggleToolbarAi: () -> Unit,
+    onToggleToolbarQr: () -> Unit,
+    onToggleToolbarSplit: () -> Unit,
+    onToggleToolbarZen: () -> Unit,
+    onLaunchWebApp: (InstalledWebApp) -> Unit,
+    onRemoveWebApp: (InstalledWebApp) -> Unit
 ) {
     val context = LocalContext.current
     var shortcutBindings by remember { mutableStateOf(KeyboardShortcutManager.loadBindings(context)) }
@@ -1553,7 +1666,7 @@ private fun AdvancedBrowserSettingsCard(
     var gestureMappings by remember { mutableStateOf(MouseGestureManager.loadMappings(context)) }
 
     SettingsGroupCard(
-        title = "Workspaces, Sidebar & Power Controls",
+        title = "Velto Hub · Workspaces, Toolbar & Power Controls",
         modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth()
     ) {
         Text(
@@ -1731,6 +1844,158 @@ private fun AdvancedBrowserSettingsCard(
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                     )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(14.dp))
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+        Spacer(Modifier.height(10.dp))
+        Text(
+            text = "Start Page & Toolbar Button Visibility",
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold
+        )
+        SettingsSwitchRow(
+            title = "Start Page Clock Widget",
+            subtitle = "Show floating time and date badge in the top-right corner of Start Page",
+            checked = settings.showStartPageClock,
+            onCheckedChange = { onToggleStartPageClock() },
+            testTag = "settings_start_clock_switch"
+        )
+        SettingsSwitchRow(
+            title = "Show VPN Button",
+            subtitle = "Keep the live VPN pill visible on the desktop toolbar",
+            checked = settings.showToolbarVpn,
+            onCheckedChange = { onToggleToolbarVpn() },
+            testTag = "settings_toolbar_vpn_switch"
+        )
+        SettingsSwitchRow(
+            title = "Show AI Button",
+            subtitle = "Show the Velto AI quick button inside the address bar",
+            checked = settings.showToolbarAi,
+            onCheckedChange = { onToggleToolbarAi() },
+            testTag = "settings_toolbar_ai_switch"
+        )
+        SettingsSwitchRow(
+            title = "Show QR Scanner Button",
+            subtitle = "Show the QR/barcode scanner button inside the address bar",
+            checked = settings.showToolbarQr,
+            onCheckedChange = { onToggleToolbarQr() },
+            testTag = "settings_toolbar_qr_switch"
+        )
+        SettingsSwitchRow(
+            title = "Show Split View Button",
+            subtitle = "Show the dual-pane split view toggle on the desktop toolbar",
+            checked = settings.showToolbarSplit,
+            onCheckedChange = { onToggleToolbarSplit() },
+            testTag = "settings_toolbar_split_switch"
+        )
+        SettingsSwitchRow(
+            title = "Show Zen Mode Button",
+            subtitle = "Show the distraction-free fullscreen button on the desktop toolbar",
+            checked = settings.showToolbarZen,
+            onCheckedChange = { onToggleToolbarZen() },
+            testTag = "settings_toolbar_zen_switch"
+        )
+
+        Spacer(Modifier.height(14.dp))
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+        Spacer(Modifier.height(10.dp))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Apps,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = "Installed Web Apps (${installedWebApps.size})",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        if (installedWebApps.isEmpty()) {
+            Text(
+                text = "No web apps installed yet. Open any site and run \"Install Site as Web App\" from the Command Palette (Ctrl+K).",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                installedWebApps.forEach { app ->
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("installed_webapp_${app.id}")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = app.name,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Surface(
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = if (app.isManifestPwa) {
+                                            ShieldEmerald.copy(alpha = 0.16f)
+                                        } else {
+                                            MaterialTheme.colorScheme.secondaryContainer
+                                        }
+                                    ) {
+                                        Text(
+                                            text = if (app.isManifestPwa) "PWA" else "Shortcut",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (app.isManifestPwa) ShieldEmerald
+                                            else MaterialTheme.colorScheme.onSecondaryContainer,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = app.url,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            TextButton(
+                                onClick = { onLaunchWebApp(app) },
+                                modifier = Modifier.testTag("launch_webapp_${app.id}")
+                            ) {
+                                Text("Open")
+                            }
+                            IconButton(
+                                onClick = { onRemoveWebApp(app) },
+                                modifier = Modifier.testTag("remove_webapp_${app.id}")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Delete,
+                                    contentDescription = "Remove ${app.name}",
+                                    tint = DangerRose
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }

@@ -134,6 +134,7 @@ fun VpnScreen(
     var selectedFilter by rememberSaveable { mutableStateOf(VpnServerFilter.ALL) }
 
     LaunchedEffect(Unit) {
+        VpnManager.initBypassRules(context)
         if (vpnState.liveIpInfo == null) {
             VpnManager.refreshLivePublicIp()
         }
@@ -604,6 +605,110 @@ fun VpnScreen(
                                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                         modifier = Modifier.weight(1f)
                                     )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ── Per-Site VPN Rules (Bypass Exclusions) + Honest Scope Copy ──
+            item(key = "vpn_bypass_rules_card") {
+                var bypassInput by remember { mutableStateOf("") }
+                Surface(
+                    color = MaterialTheme.colorScheme.surface,
+                    shape = RoundedCornerShape(18.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier
+                        .widthIn(max = maxContentWidth)
+                        .fillMaxWidth()
+                        .testTag("vpn_bypass_rules_card")
+                ) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.padding(14.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                Icons.Filled.VerifiedUser,
+                                contentDescription = null,
+                                tint = VeltoCyan,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Per-Site VPN Bypass Rules",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "Applies to eligible browser proxy requests; DNS/tunnel routing obeys Android VpnService limits.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            OutlinedTextField(
+                                value = bypassInput,
+                                onValueChange = { bypassInput = it },
+                                placeholder = { Text("example.com") },
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("vpn_bypass_domain_input")
+                            )
+                            Button(
+                                onClick = {
+                                    if (VpnManager.addBypassDomain(bypassInput, context)) {
+                                        bypassInput = ""
+                                        onShowToast("Added VPN bypass rule")
+                                    } else {
+                                        onShowToast("Enter a valid domain (e.g. bank.com)")
+                                    }
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.testTag("vpn_bypass_add_button")
+                            ) {
+                                Text("Bypass")
+                            }
+                        }
+                        if (vpnState.bypassDomains.isNotEmpty()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                vpnState.bypassDomains.forEach { domain ->
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp)
+                                        ) {
+                                            Text(
+                                                text = domain,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                fontWeight = FontWeight.Medium
+                                            )
+                                            IconButton(
+                                                onClick = { VpnManager.removeBypassDomain(domain, context) },
+                                                modifier = Modifier.minimumInteractiveComponentSize()
+                                            ) {
+                                                Icon(
+                                                    Icons.Filled.Clear,
+                                                    contentDescription = "Remove bypass $domain",
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }

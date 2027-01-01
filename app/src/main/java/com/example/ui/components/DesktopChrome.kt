@@ -111,7 +111,9 @@ import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.VerticalSplit
+import androidx.compose.material.icons.rounded.VolumeOff
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import com.example.model.BrowserWorkspace
@@ -174,17 +176,32 @@ fun DesktopBrowserShell(
     focusAddressBarNonce: Int = 0,
     onSelectWorkspace: (String) -> Unit = {},
     onCreateWorkspace: (name: String, colorHex: Long) -> Unit = { _, _ -> },
+    onRenameWorkspace: (workspaceId: String, newName: String, colorHex: Long) -> Unit = { _, _, _ -> },
+    onReorderWorkspace: (workspaceId: String, delta: Int) -> Unit = { _, _ -> },
     onDeleteWorkspace: (String) -> Unit = {},
     onMoveTabToWorkspace: (tabId: String, workspaceId: String) -> Unit = { _, _ -> },
     onDuplicateTab: (String) -> Unit = {},
     onTogglePinTab: (String) -> Unit = {},
     onUnloadTab: (String) -> Unit = {},
     onCreateTabGroup: (name: String, colorHex: Long, initialTabId: String?) -> Unit = { _, _, _ -> },
+    onRenameTabGroup: (groupId: String, newName: String, colorHex: Long) -> Unit = { _, _, _ -> },
+    onToggleTabGroupCollapsed: (groupId: String) -> Unit = {},
+    onDeleteTabGroup: (groupId: String) -> Unit = {},
     onAssignTabToGroup: (tabId: String, groupId: String?) -> Unit = { _, _ -> },
     onCloseTabsToLeft: (String) -> Unit = {},
     onCloseTabsToRight: (String) -> Unit = {},
     onCloseOtherTabs: (String) -> Unit = {},
     onCloseTabsInGroup: (String) -> Unit = {},
+    onNewTabToRight: (String) -> Unit = {},
+    onToggleMuteTab: (String) -> Unit = {},
+    onRenameTab: (tabId: String, customLabel: String?) -> Unit = { _, _ -> },
+    onBookmarkTab: (BrowserTab) -> Unit = {},
+    onOpenTabExternal: (String) -> Unit = {},
+    onAskAiForTab: (BrowserTab) -> Unit = {},
+    onMoveTabLeft: (String) -> Unit = {},
+    onMoveTabRight: (String) -> Unit = {},
+    onCloseDuplicateTabs: () -> Unit = {},
+    onSetAutoRefresh: (tabId: String, seconds: Int, enabled: Boolean) -> Unit = { _, _, _ -> },
     onToggleSplitView: () -> Unit = {},
     onOpenTabInSplitView: (String) -> Unit = {},
     onOpenCommandPalette: () -> Unit = {},
@@ -197,6 +214,8 @@ fun DesktopBrowserShell(
     var showRightPanel by rememberSaveable { mutableStateOf(true) }
     var selectedRightPanelTab by rememberSaveable { mutableStateOf(DesktopPanelTab.WORKSPACES) }
     var pendingGroupTabId by remember { mutableStateOf<String?>(null) }
+    var pendingRenameTab by remember { mutableStateOf<BrowserTab?>(null) }
+    var pendingAutoRefreshTab by remember { mutableStateOf<BrowserTab?>(null) }
     val omniboxFocusRequester = remember { FocusRequester() }
     val context = LocalContext.current
     val speedState by NetworkSpeedTestEngine.state.collectAsStateWithLifecycle()
@@ -295,7 +314,17 @@ fun DesktopBrowserShell(
                         onCloseLeft = onCloseTabsToLeft,
                         onCloseRight = onCloseTabsToRight,
                         onCloseOthers = onCloseOtherTabs,
-                        onCloseGroup = onCloseTabsInGroup
+                        onCloseGroup = onCloseTabsInGroup,
+                        onNewTabToRight = onNewTabToRight,
+                        onToggleMute = onToggleMuteTab,
+                        onRequestRenameTab = { pendingRenameTab = it },
+                        onBookmarkTab = onBookmarkTab,
+                        onOpenExternal = onOpenTabExternal,
+                        onAskAi = onAskAiForTab,
+                        onMoveLeft = onMoveTabLeft,
+                        onMoveRight = onMoveTabRight,
+                        onCloseDuplicates = onCloseDuplicateTabs,
+                        onRequestAutoRefresh = { pendingAutoRefreshTab = it }
                     )
 
             // 2. Responsive Navigation & Pill Omnibox Toolbar
@@ -427,32 +456,36 @@ fun DesktopBrowserShell(
                             modifier = Modifier.weight(1f).focusRequester(omniboxFocusRequester)
                         )
 
-                        IconButton(
-                            onClick = onOpenQrScanner,
-                            modifier = Modifier
-                                .size(32.dp)
-                                .testTag("desktop_qr_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.QrCodeScanner,
-                                contentDescription = "Scan QR or Barcode",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp)
-                            )
+                        if (uiState.settings.showToolbarQr) {
+                            IconButton(
+                                onClick = onOpenQrScanner,
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .testTag("desktop_qr_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.QrCodeScanner,
+                                    contentDescription = "Scan QR or Barcode",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                         }
 
-                        IconButton(
-                            onClick = onSummarizeAi,
-                            modifier = Modifier
-                                .size(32.dp)
-                                .testTag("desktop_ai_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.AutoAwesome,
-                                contentDescription = "Ask Velto AI",
-                                tint = VeltoBlue,
-                                modifier = Modifier.size(18.dp)
-                            )
+                        if (uiState.settings.showToolbarAi) {
+                            IconButton(
+                                onClick = onSummarizeAi,
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .testTag("desktop_ai_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.AutoAwesome,
+                                    contentDescription = "Ask Velto AI",
+                                    tint = VeltoBlue,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                         }
 
                         IconButton(
@@ -480,45 +513,47 @@ fun DesktopBrowserShell(
                         vpnConnecting -> WarningAmber
                         else -> MaterialTheme.colorScheme.primary
                     }
-                    Surface(
-                        onClick = { onNavigateUrl("velto://vpn") },
-                        shape = RoundedCornerShape(18.dp),
-                        color = vpnTint.copy(alpha = if (vpnConnected || vpnConnecting) 0.16f else 0.10f),
-                        border = BorderStroke(
-                            width = 1.dp,
-                            color = vpnTint.copy(alpha = if (vpnConnected || vpnConnecting) 0.65f else 0.40f)
-                        ),
-                        modifier = Modifier
-                            .height(36.dp)
-                            .testTag("desktop_vpn_button")
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            modifier = Modifier.padding(horizontal = if (windowWidth >= 600.dp) 10.dp else 8.dp)
+                    if (uiState.settings.showToolbarVpn) {
+                        Surface(
+                            onClick = { onNavigateUrl("velto://vpn") },
+                            shape = RoundedCornerShape(18.dp),
+                            color = vpnTint.copy(alpha = if (vpnConnected || vpnConnecting) 0.16f else 0.10f),
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = vpnTint.copy(alpha = if (vpnConnected || vpnConnecting) 0.65f else 0.40f)
+                            ),
+                            modifier = Modifier
+                                .height(36.dp)
+                                .testTag("desktop_vpn_button")
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.EnhancedEncryption,
-                                contentDescription = if (vpnConnected) {
-                                    "Velto VPN Connected to ${vpnState.selectedCountry.countryName}"
-                                } else {
-                                    "Open Velto VPN"
-                                },
-                                tint = vpnTint,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            if (windowWidth >= 560.dp || vpnConnected || vpnConnecting) {
-                                Text(
-                                    text = when {
-                                        vpnConnected -> vpnState.selectedCountry.code
-                                        vpnConnecting -> "..."
-                                        else -> "VPN"
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                modifier = Modifier.padding(horizontal = if (windowWidth >= 600.dp) 10.dp else 8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.EnhancedEncryption,
+                                    contentDescription = if (vpnConnected) {
+                                        "Velto VPN Connected to ${vpnState.selectedCountry.countryName}"
+                                    } else {
+                                        "Open Velto VPN"
                                     },
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = vpnTint,
-                                    maxLines = 1
+                                    tint = vpnTint,
+                                    modifier = Modifier.size(16.dp)
                                 )
+                                if (windowWidth >= 560.dp || vpnConnected || vpnConnecting) {
+                                    Text(
+                                        text = when {
+                                            vpnConnected -> vpnState.selectedCountry.code
+                                            vpnConnecting -> "..."
+                                            else -> "VPN"
+                                        },
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = vpnTint,
+                                        maxLines = 1
+                                    )
+                                }
                             }
                         }
                     }
@@ -719,22 +754,24 @@ fun DesktopBrowserShell(
                     }
 
                     // Split View Toggle
-                    IconButton(
-                        onClick = onToggleSplitView,
-                        modifier = Modifier
-                            .size(40.dp)
-                            .testTag("desktop_split_view_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.VerticalSplit,
-                            contentDescription = if (isSplitViewEnabled) "Exit Split View" else "Split View",
-                            tint = if (isSplitViewEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(19.dp)
-                        )
+                    if (uiState.settings.showToolbarSplit) {
+                        IconButton(
+                            onClick = onToggleSplitView,
+                            modifier = Modifier
+                                .size(40.dp)
+                                .testTag("desktop_split_view_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.VerticalSplit,
+                                contentDescription = if (isSplitViewEnabled) "Exit Split View" else "Split View",
+                                tint = if (isSplitViewEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
                     }
 
                     // Distraction-Free (Zen) Mode Toggle
-                    if (showExtendedToolbar) {
+                    if (showExtendedToolbar && uiState.settings.showToolbarZen) {
                         IconButton(
                             onClick = onToggleDistractionFreeMode,
                             modifier = Modifier
@@ -1078,7 +1115,12 @@ fun DesktopBrowserShell(
                         panelWidth = uiState.settings.sidebarWidthDp.dp,
                         onSelectWorkspace = onSelectWorkspace,
                         onCreateWorkspace = onCreateWorkspace,
+                        onRenameWorkspace = onRenameWorkspace,
+                        onReorderWorkspace = onReorderWorkspace,
                         onDeleteWorkspace = onDeleteWorkspace,
+                        onRenameTabGroup = onRenameTabGroup,
+                        onToggleTabGroupCollapsed = onToggleTabGroupCollapsed,
+                        onDeleteTabGroup = onDeleteTabGroup,
                         onSelectBrowserTab = onSelectTab,
                         onCloseBrowserTab = onCloseTab,
                         onTogglePinTab = onTogglePinTab,
@@ -1142,6 +1184,30 @@ fun DesktopBrowserShell(
             }
         )
     }
+
+    pendingRenameTab?.let { target ->
+        RenameTabDialog(
+            initialLabel = target.customLabel.orEmpty(),
+            fallbackTitle = target.title,
+            onDismiss = { pendingRenameTab = null },
+            onSave = { label ->
+                onRenameTab(target.id, label)
+                pendingRenameTab = null
+            }
+        )
+    }
+
+    pendingAutoRefreshTab?.let { target ->
+        AutoRefreshDialog(
+            currentSeconds = target.autoRefreshSeconds,
+            currentlyEnabled = target.autoRefreshEnabled,
+            onDismiss = { pendingAutoRefreshTab = null },
+            onApply = { seconds, enabled ->
+                onSetAutoRefresh(target.id, seconds, enabled)
+                pendingAutoRefreshTab = null
+            }
+        )
+    }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -1174,7 +1240,17 @@ private fun DesktopTabStrip(
     onCloseLeft: (String) -> Unit,
     onCloseRight: (String) -> Unit,
     onCloseOthers: (String) -> Unit,
-    onCloseGroup: (String) -> Unit
+    onCloseGroup: (String) -> Unit,
+    onNewTabToRight: (String) -> Unit,
+    onToggleMute: (String) -> Unit,
+    onRequestRenameTab: (BrowserTab) -> Unit,
+    onBookmarkTab: (BrowserTab) -> Unit,
+    onOpenExternal: (String) -> Unit,
+    onAskAi: (BrowserTab) -> Unit,
+    onMoveLeft: (String) -> Unit,
+    onMoveRight: (String) -> Unit,
+    onCloseDuplicates: () -> Unit,
+    onRequestAutoRefresh: (BrowserTab) -> Unit
 ) {
     val listState = rememberLazyListState()
     val activeIndex by remember(tabs, activeTabId) {
@@ -1353,7 +1429,7 @@ private fun DesktopTabStrip(
                             if (!tab.isPinned) {
                                 Spacer(Modifier.width(6.dp))
                                 Text(
-                                    text = tab.title,
+                                    text = tab.customLabel?.takeIf { it.isNotBlank() } ?: tab.title,
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                     color = if (tab.isUnloaded) MaterialTheme.colorScheme.onSurfaceVariant else if (isSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1361,6 +1437,24 @@ private fun DesktopTabStrip(
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f)
                                 )
+                                if (tab.isMuted) {
+                                    Spacer(Modifier.width(3.dp))
+                                    Icon(
+                                        imageVector = Icons.Rounded.VolumeOff,
+                                        contentDescription = "Muted",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                }
+                                if (tab.autoRefreshEnabled && tab.autoRefreshSeconds > 0) {
+                                    Spacer(Modifier.width(3.dp))
+                                    Icon(
+                                        imageVector = Icons.Filled.Timer,
+                                        contentDescription = "Auto-refresh ${tab.autoRefreshSeconds}s",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                }
                                 Spacer(Modifier.width(4.dp))
                                 Box(
                                     contentAlignment = Alignment.Center,
@@ -1401,7 +1495,17 @@ private fun DesktopTabStrip(
                         onCloseLeft = { onCloseLeft(tab.id) },
                         onCloseRight = { onCloseRight(tab.id) },
                         onCloseOthers = { onCloseOthers(tab.id) },
-                        onCloseGroup = onCloseGroup
+                        onCloseGroup = onCloseGroup,
+                        onNewTabToRight = { onNewTabToRight(tab.id) },
+                        onToggleMute = { onToggleMute(tab.id) },
+                        onRenameTab = { onRequestRenameTab(tab) },
+                        onBookmarkTab = { onBookmarkTab(tab) },
+                        onOpenExternal = if (tab.url.startsWith("http", true)) { { onOpenExternal(tab.url) } } else null,
+                        onAskAi = { onAskAi(tab) },
+                        onMoveLeft = { onMoveLeft(tab.id) },
+                        onMoveRight = { onMoveRight(tab.id) },
+                        onCloseDuplicates = onCloseDuplicates,
+                        onConfigureAutoRefresh = { onRequestAutoRefresh(tab) }
                     )
                 }
             }

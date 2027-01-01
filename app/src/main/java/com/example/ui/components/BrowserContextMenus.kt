@@ -18,22 +18,29 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Tab
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.VerticalSplit
+import androidx.compose.material.icons.rounded.VolumeOff
+import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
@@ -92,7 +99,17 @@ fun TabContextMenu(
     onCloseLeft: () -> Unit,
     onCloseRight: () -> Unit,
     onCloseOthers: () -> Unit,
-    onCloseGroup: (String) -> Unit
+    onCloseGroup: (String) -> Unit,
+    onNewTabToRight: (() -> Unit)? = null,
+    onToggleMute: (() -> Unit)? = null,
+    onRenameTab: (() -> Unit)? = null,
+    onBookmarkTab: (() -> Unit)? = null,
+    onOpenExternal: (() -> Unit)? = null,
+    onAskAi: (() -> Unit)? = null,
+    onMoveLeft: (() -> Unit)? = null,
+    onMoveRight: (() -> Unit)? = null,
+    onCloseDuplicates: (() -> Unit)? = null,
+    onConfigureAutoRefresh: (() -> Unit)? = null
 ) {
     val activeGroup = remember(tab.groupId, groups) {
         groups.firstOrNull { it.id == tab.groupId }
@@ -183,17 +200,92 @@ fun TabContextMenu(
                     )
                 }
             }
+            "move" -> {
+                DropdownMenuItem(text = { Text("← Back") }, onClick = { submenu = "root" })
+                HorizontalDivider()
+                if (onMoveLeft != null) {
+                    DropdownMenuItem(
+                        text = { Text("Move Tab Left") },
+                        onClick = { onDismiss(); onMoveLeft() }
+                    )
+                }
+                if (onMoveRight != null) {
+                    DropdownMenuItem(
+                        text = { Text("Move Tab Right") },
+                        onClick = { onDismiss(); onMoveRight() }
+                    )
+                }
+            }
+            "close_multi" -> {
+                DropdownMenuItem(text = { Text("← Back") }, onClick = { submenu = "root" })
+                HorizontalDivider()
+                DropdownMenuItem(
+                    text = { Text("Close Tabs to Left") },
+                    leadingIcon = { Icon(Icons.Rounded.DeleteSweep, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    onClick = { onDismiss(); onCloseLeft() }
+                )
+                DropdownMenuItem(
+                    text = { Text("Close Tabs to Right") },
+                    leadingIcon = { Icon(Icons.Rounded.DeleteSweep, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    onClick = { onDismiss(); onCloseRight() }
+                )
+                DropdownMenuItem(
+                    text = { Text("Close Other Tabs") },
+                    leadingIcon = { Icon(Icons.Rounded.Tab, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    onClick = { onDismiss(); onCloseOthers() }
+                )
+            }
             else -> {
                 DropdownMenuItem(
                     text = { Text("New Tab") },
                     leadingIcon = { Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp)) },
                     onClick = { onDismiss(); onNewTab() }
                 )
+                if (onNewTabToRight != null) {
+                    DropdownMenuItem(
+                        text = { Text("New Tab to Right") },
+                        leadingIcon = { Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                        onClick = { onDismiss(); onNewTabToRight() }
+                    )
+                }
                 DropdownMenuItem(
                     text = { Text("Reload") },
                     leadingIcon = { Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp)) },
                     onClick = { onDismiss(); onReload() }
                 )
+                if (onConfigureAutoRefresh != null && tab.url.startsWith("http", true)) {
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                if (tab.autoRefreshEnabled && tab.autoRefreshSeconds > 0)
+                                    "Auto-Refresh (${tab.autoRefreshSeconds}s)"
+                                else "Auto-Refresh..."
+                            )
+                        },
+                        leadingIcon = { Icon(Icons.Rounded.Timer, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                        onClick = { onDismiss(); onConfigureAutoRefresh() }
+                    )
+                }
+                if (onToggleMute != null) {
+                    DropdownMenuItem(
+                        text = { Text(if (tab.isMuted) "Unmute Tab" else "Mute Tab") },
+                        leadingIcon = {
+                            Icon(
+                                if (tab.isMuted) Icons.Rounded.VolumeUp else Icons.Rounded.VolumeOff,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        },
+                        onClick = { onDismiss(); onToggleMute() }
+                    )
+                }
+                if (onRenameTab != null) {
+                    DropdownMenuItem(
+                        text = { Text("Rename Tab...") },
+                        leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                        onClick = { onDismiss(); onRenameTab() }
+                    )
+                }
                 DropdownMenuItem(
                     text = { Text("Duplicate Tab") },
                     leadingIcon = { Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp)) },
@@ -209,6 +301,27 @@ fun TabContextMenu(
                     leadingIcon = { Icon(Icons.Rounded.VerticalSplit, contentDescription = null, modifier = Modifier.size(18.dp)) },
                     onClick = { onDismiss(); onOpenInSplitView() }
                 )
+                if (onAskAi != null && tab.url.startsWith("http", true)) {
+                    DropdownMenuItem(
+                        text = { Text("Ask Velto AI") },
+                        leadingIcon = { Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                        onClick = { onDismiss(); onAskAi() }
+                    )
+                }
+                if (onBookmarkTab != null && tab.url.startsWith("http", true)) {
+                    DropdownMenuItem(
+                        text = { Text("Bookmark Tab...") },
+                        leadingIcon = { Icon(Icons.Rounded.BookmarkAdd, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                        onClick = { onDismiss(); onBookmarkTab() }
+                    )
+                }
+                if (onOpenExternal != null && tab.url.startsWith("http", true)) {
+                    DropdownMenuItem(
+                        text = { Text("Open in External Browser") },
+                        leadingIcon = { Icon(Icons.Rounded.OpenInBrowser, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                        onClick = { onDismiss(); onOpenExternal() }
+                    )
+                }
                 HorizontalDivider()
                 DropdownMenuItem(
                     text = { Text(activeGroup?.let { "Group: ${it.name}" } ?: "Add to Tab Group") },
@@ -220,6 +333,13 @@ fun TabContextMenu(
                         text = { Text("Move to Workspace") },
                         leadingIcon = { Icon(Icons.AutoMirrored.Rounded.DriveFileMove, contentDescription = null, modifier = Modifier.size(18.dp)) },
                         onClick = { submenu = "workspace" }
+                    )
+                }
+                if (onMoveLeft != null || onMoveRight != null) {
+                    DropdownMenuItem(
+                        text = { Text("Move Tab") },
+                        leadingIcon = { Icon(Icons.AutoMirrored.Rounded.DriveFileMove, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                        onClick = { submenu = "move" }
                     )
                 }
                 if (tab.url.startsWith("http", ignoreCase = true) && !tab.isUnloaded) {
@@ -242,20 +362,17 @@ fun TabContextMenu(
                     leadingIcon = { Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(18.dp)) },
                     onClick = { onDismiss(); onCloseTab() }
                 )
+                if (onCloseDuplicates != null) {
+                    DropdownMenuItem(
+                        text = { Text("Close Duplicate Tabs") },
+                        leadingIcon = { Icon(Icons.Rounded.DeleteSweep, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                        onClick = { onDismiss(); onCloseDuplicates() }
+                    )
+                }
                 DropdownMenuItem(
-                    text = { Text("Close Tabs to Left") },
-                    leadingIcon = { Icon(Icons.Rounded.DeleteSweep, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                    onClick = { onDismiss(); onCloseLeft() }
-                )
-                DropdownMenuItem(
-                    text = { Text("Close Tabs to Right") },
-                    leadingIcon = { Icon(Icons.Rounded.DeleteSweep, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                    onClick = { onDismiss(); onCloseRight() }
-                )
-                DropdownMenuItem(
-                    text = { Text("Close Other Tabs") },
+                    text = { Text("Close Multiple Tabs") },
                     leadingIcon = { Icon(Icons.Rounded.Tab, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                    onClick = { onDismiss(); onCloseOthers() }
+                    onClick = { submenu = "close_multi" }
                 )
                 if (activeGroup != null) {
                     DropdownMenuItem(
@@ -267,6 +384,95 @@ fun TabContextMenu(
             }
         }
     }
+}
+
+@Composable
+fun RenameTabDialog(
+    initialLabel: String,
+    fallbackTitle: String,
+    onDismiss: () -> Unit,
+    onSave: (String?) -> Unit
+) {
+    var text by remember(initialLabel) { mutableStateOf(initialLabel) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Rename Tab") },
+        text = {
+            OutlinedTextField(
+                value = text,
+                onValueChange = { text = it.take(40) },
+                label = { Text("Custom Label") },
+                placeholder = { Text(fallbackTitle.take(32)) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().testTag("rename_tab_input")
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSave(text.trim().ifBlank { null }) },
+                modifier = Modifier.testTag("rename_tab_save_button")
+            ) { Text("Save") }
+        },
+        dismissButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (initialLabel.isNotBlank()) {
+                    TextButton(onClick = { onSave(null) }) { Text("Reset") }
+                }
+                TextButton(onClick = onDismiss) { Text("Cancel") }
+            }
+        }
+    )
+}
+
+@Composable
+fun AutoRefreshDialog(
+    currentSeconds: Int,
+    currentlyEnabled: Boolean,
+    onDismiss: () -> Unit,
+    onApply: (seconds: Int, enabled: Boolean) -> Unit
+) {
+    val presets = listOf(0 to "Off", 30 to "30 sec", 60 to "1 min", 300 to "5 min", 900 to "15 min")
+    var selected by remember { mutableStateOf(if (currentlyEnabled) currentSeconds else 0) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Tab Auto-Refresh") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "Automatically reloads this page while idle. Pauses when hidden, private, playing media, or editing forms.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                presets.forEach { (sec, label) ->
+                    Surface(
+                        color = if (selected == sec) MaterialTheme.colorScheme.primaryContainer
+                        else MaterialTheme.colorScheme.surfaceContainerLow,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { selected = sec }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(label, style = MaterialTheme.typography.bodyMedium)
+                            if (selected == sec) {
+                                Text("Selected", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = { onApply(selected, selected > 0) }) { Text("Apply") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
 }
 
 @Composable

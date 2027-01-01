@@ -101,7 +101,11 @@ enum class ShortcutAction(
     NEXT_WORKSPACE("Next Workspace", "Ctrl+Shift+W", "Cycle to the next browser workspace"),
     TOGGLE_SIDEBAR("Toggle Sidebar", "Ctrl+B", "Show or hide the desktop sidebar panel"),
     TOGGLE_ZEN_MODE("Distraction-Free Mode", "Ctrl+Shift+Z", "Hide or restore nonessential browser chrome"),
-    FIND_IN_PAGE("Find in Page", "Ctrl+F", "Search text inside the active webpage")
+    FIND_IN_PAGE("Find in Page", "Ctrl+F", "Search text inside the active webpage"),
+    ZOOM_IN("Zoom In", "Ctrl+Plus", "Increase page text zoom"),
+    ZOOM_OUT("Zoom Out", "Ctrl+Minus", "Decrease page text zoom"),
+    RESET_ZOOM("Reset Zoom", "Ctrl+0", "Reset page zoom to 100%"),
+    MUTE_TAB("Mute / Unmute Tab", "Ctrl+M", "Toggle audio playback mute for the active tab")
 }
 
 @Immutable
@@ -110,7 +114,23 @@ data class WebAppManifestInfo(
     val name: String = "",
     val shortName: String = "",
     val manifestUrl: String = "",
-    val displayMode: String = ""
+    val displayMode: String = "",
+    val startUrl: String = "",
+    val scope: String = "",
+    val iconUrls: List<String> = emptyList(),
+    val isValid: Boolean = false
+)
+
+@Immutable
+data class InstalledWebApp(
+    val id: String,
+    val name: String,
+    val url: String,
+    val manifestUrl: String = "",
+    val scope: String = "",
+    val displayMode: String = "browser",
+    val isManifestPwa: Boolean = false,
+    val installedAtMs: Long = System.currentTimeMillis()
 )
 
 enum class MouseGestureAction(val label: String) {

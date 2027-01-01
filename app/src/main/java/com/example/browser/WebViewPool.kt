@@ -25,6 +25,10 @@ import android.webkit.JavascriptInterface
 import android.webkit.SafeBrowsingResponse
 import android.webkit.SslErrorHandler
 import android.webkit.WebResourceError
+import android.net.Uri
+import android.webkit.GeolocationPermissions
+import android.webkit.PermissionRequest
+import android.webkit.ValueCallback
 import com.example.data.PasswordVaultStore
 import com.example.model.DetectedMediaItem
 import com.example.model.ExtensionItem
@@ -36,11 +40,19 @@ import java.io.ByteArrayInputStream
 import java.io.FilterInputStream
 import java.net.HttpURLConnection
 import java.net.Proxy
+import java.net.URI
 import java.net.URL
+import java.net.URLDecoder
 import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
 import org.json.JSONArray
 import org.json.JSONObject
+
+sealed interface UrlNavigationResolution {
+    data class LoadInWebView(val url: String) : UrlNavigationResolution
+    data class ExternalAction(val uriString: String) : UrlNavigationResolution
+    data object Block : UrlNavigationResolution
+}
 
 data class WebExtensionFlags(
     val adBlockEnabled: Boolean = true,
@@ -82,10 +94,20 @@ object WebViewPool {
         val extensions: WebExtensionFlags
     )
 
+    private data class TabCallbacks(
+        val onFullscreenViewChanged: (View?, WebChromeClient.CustomViewCallback?) -> Unit = { _, _ -> },
+        val onShowFileChooser: (ValueCallback<Array<Uri>>, WebChromeClient.FileChooserParams?) -> Boolean = { _, _ -> false },
+        val onWebPermissionRequest: (PermissionRequest) -> Unit = { it.deny() },
+        val onExternalIntent: (String) -> Unit = {},
+        val onContextMenuRequested: (WebHitTestInfo) -> Unit = {}
+    )
+
     private val pool = ConcurrentHashMap<String, WebView>()
     private val contextWrappers = ConcurrentHashMap<String, MutableContextWrapper>()
+    private val tabCallbacks = ConcurrentHashMap<String, TabCallbacks>()
     private val appliedConfigs = WeakHashMap<WebView, AppliedConfig>()
     private val capturedMediaByTab = ConcurrentHashMap<String, LinkedHashMap<String, DetectedMediaItem>>()
+    private val mutedTabIds = ConcurrentHashMap.newKeySet<String>()
     private val mediaUrlRegex = Regex(
         """\.(mp4|m3u8|mpd|webm|mov|mkv|avi|mp3|m4a|wav|ogg|flac|aac|opus)(\?|#|$)""",
         RegexOption.IGNORE_CASE
@@ -98,6 +120,124 @@ object WebViewPool {
     private var warmedUp = false
 
     private val emptyResponseBytes = ByteArray(0)
+
+    /**
+     * Pure JVM helper resolving WebView main-frame navigation URLs so social media apps
+     * (YouTube, TikTok, Facebook, Instagram, X, Reddit) never crash into unsupported-scheme errors.
+     */
+    fun resolveExternalOrFallbackUrl(rawUrl: String): UrlNavigationResolution {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isEmpty()) return UrlNavigationResolution.Block
+        val lower = trimmed.lowercase(java.util.Locale.US)
+        if (lower.startsWith("http://") || lower.startsWith("https://")) {
+            return UrlNavigationResolution.LoadInWebView(trimmed)
+        }
+        if (lower.startsWith("mailto:") || lower.startsWith("tel:") || lower.startsWith("sms:")) {
+            return UrlNavigationResolution.ExternalAction(trimmed)
+        }
+        if (lower.startsWith("intent://") || lower.startsWith("intent:")) {
+            val fallbackMatch = Regex("""(?:^|;)S\.browser_fallback_url=([^;]+)""")
+                .find(trimmed)
+                ?.groupValues
+                ?.getOrNull(1)
+            if (!fallbackMatch.isNullOrBlank()) {
+                val decoded = runCatching {
+                    URLDecoder.decode(fallbackMatch, "UTF-8")
+                }.getOrDefault(fallbackMatch).trim()
+                val decodedLower = decoded.lowercase(java.util.Locale.US)
+                if (decodedLower.startsWith("http://") || decodedLower.startsWith("https://")) {
+                    return UrlNavigationResolution.LoadInWebView(decoded)
+                }
+            }
+            return UrlNavigationResolution.Block
+        }
+        return UrlNavigationResolution.Block
+    }
+
+    /**
+     * Removes `; wv` and `Version/x.y` markers from Android WebView's default mobile UA so
+     * Google/YouTube sign-in, TikTok, Instagram, and Facebook serve full web experiences.
+     */
+    fun sanitizeMobileUserAgent(rawUa: String): String {
+        if (rawUa.isBlank()) return rawUa
+        return rawUa
+            .replace(Regex(""";\s*wv\b""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""\bVersion/\d+(?:\.\d+)*\s*""", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("""\s{2,}"""), " ")
+            .trim()
+    }
+
+    /**
+     * Parses and validates a Web App Manifest JSON payload against standard PWA fields.
+     */
+    fun parseAndValidateWebAppManifest(
+        manifestJson: String,
+        pageUrl: String,
+        manifestUrl: String,
+        fallbackName: String = ""
+    ): WebAppManifestInfo {
+        if (manifestJson.isBlank()) {
+            return WebAppManifestInfo(
+                hasManifest = manifestUrl.isNotBlank(),
+                name = fallbackName,
+                manifestUrl = manifestUrl,
+                startUrl = pageUrl,
+                isValid = false
+            )
+        }
+        return runCatching {
+            val obj = JSONObject(manifestJson)
+            val name = obj.optString("name", "").trim().ifBlank { fallbackName.trim() }
+            val shortName = obj.optString("short_name", "").trim()
+            val displayMode = obj.optString("display", "browser").trim().lowercase(java.util.Locale.US)
+            val baseUri = runCatching { URI(manifestUrl.ifBlank { pageUrl }) }.getOrNull()
+            val rawStartUrl = obj.optString("start_url", "").trim()
+            val resolvedStart = resolveManifestUrl(baseUri, rawStartUrl.ifBlank { pageUrl })
+            val rawScope = obj.optString("scope", "").trim()
+            val resolvedScope = if (rawScope.isNotBlank()) resolveManifestUrl(baseUri, rawScope) else ""
+            val iconUrls = buildList {
+                val iconsArr = obj.optJSONArray("icons")
+                if (iconsArr != null) {
+                    for (i in 0 until iconsArr.length()) {
+                        val src = iconsArr.optJSONObject(i)?.optString("src", "").orEmpty().trim()
+                        if (src.isNotBlank()) {
+                            add(resolveManifestUrl(baseUri, src))
+                        }
+                    }
+                }
+            }
+            val validDisplay = displayMode in setOf("standalone", "fullscreen", "minimal-ui", "browser", "window-controls-overlay")
+            val validStart = resolvedStart.startsWith("http://", true) || resolvedStart.startsWith("https://", true)
+            val isValid = validStart && validDisplay && (name.isNotBlank() || shortName.isNotBlank())
+            WebAppManifestInfo(
+                hasManifest = manifestUrl.isNotBlank() || rawStartUrl.isNotBlank(),
+                name = name,
+                shortName = shortName,
+                manifestUrl = manifestUrl,
+                displayMode = displayMode,
+                startUrl = resolvedStart,
+                scope = resolvedScope,
+                iconUrls = iconUrls,
+                isValid = isValid
+            )
+        }.getOrElse {
+            WebAppManifestInfo(
+                hasManifest = manifestUrl.isNotBlank(),
+                name = fallbackName,
+                manifestUrl = manifestUrl,
+                startUrl = pageUrl,
+                isValid = false
+            )
+        }
+    }
+
+    private fun resolveManifestUrl(base: URI?, raw: String): String {
+        if (raw.isBlank()) return ""
+        if (raw.startsWith("http://", true) || raw.startsWith("https://", true)) return raw
+        return runCatching {
+            if (base != null) base.resolve(raw).toString() else raw
+        }.getOrDefault(raw)
+    }
 
     fun warmUp(context: Context) {
         if (warmedUp) return
@@ -161,7 +301,6 @@ object WebViewPool {
     private val trackerHosts = hashSetOf(
         "google-analytics.com",
         "googletagmanager.com",
-        "connect.facebook.net",
         "scorecardresearch.com",
         "quantserve.com",
         "branch.io",
@@ -952,8 +1091,20 @@ object WebViewPool {
         onCredentialsCaptured: (url: String, username: String, password: String) -> Unit = { _, _, _ -> },
         onLoginFieldFocused: (url: String, isPasswordField: Boolean) -> Unit = { _, _ -> },
         onPageError: (VeltoPageError?) -> Unit = {},
-        onOpenNewTab: (String) -> Unit = {}
+        onOpenNewTab: (String) -> Unit = {},
+        onFullscreenViewChanged: (View?, WebChromeClient.CustomViewCallback?) -> Unit = { _, _ -> },
+        onShowFileChooser: (ValueCallback<Array<Uri>>, WebChromeClient.FileChooserParams?) -> Boolean = { _, _ -> false },
+        onWebPermissionRequest: (PermissionRequest) -> Unit = { it.deny() },
+        onExternalIntent: (String) -> Unit = {},
+        onContextMenuRequested: (WebHitTestInfo) -> Unit = {}
     ): WebView {
+        tabCallbacks[tabId] = TabCallbacks(
+            onFullscreenViewChanged = onFullscreenViewChanged,
+            onShowFileChooser = onShowFileChooser,
+            onWebPermissionRequest = onWebPermissionRequest,
+            onExternalIntent = onExternalIntent,
+            onContextMenuRequested = onContextMenuRequested
+        )
         val existing = pool[tabId]
         val activityCtx = findActivityContext(context)
         if (existing != null) {
@@ -1007,8 +1158,18 @@ object WebViewPool {
             }
 
             if (cachedDefaultUa == null) {
-                cachedDefaultUa = settings.userAgentString
+                val rawUa = settings.userAgentString
                     ?: WebSettings.getDefaultUserAgent(appContext)
+                cachedDefaultUa = sanitizeMobileUserAgent(rawUa)
+            }
+            setOnLongClickListener {
+                val info = getHitTestInfo(tabId)
+                if (info != null && (info.isLink || info.isImage || info.isEmail || info.isPhone)) {
+                    tabCallbacks[tabId]?.onContextMenuRequested?.invoke(info)
+                    true
+                } else {
+                    false
+                }
             }
 
             if (!isIncognito) {
@@ -1041,22 +1202,41 @@ object WebViewPool {
                     request: WebResourceRequest?
                 ): Boolean {
                     val uri = request?.url ?: return false
-                    if (request.isForMainFrame && uri.scheme.equals("http", ignoreCase = true)) {
-                        val flags = extensionFlagsProvider()
-                        val host = uri.host?.lowercase()?.removePrefix("www.").orEmpty()
-                        val isLocalHost = host == "localhost" ||
-                            host == "127.0.0.1" ||
-                            host == "10.0.2.2" ||
-                            host.startsWith("192.168.") ||
-                            host.startsWith("10.")
-                        if (flags.httpsOnlyEnabled && host.isNotBlank() && !isLocalHost) {
-                            val upgraded = uri.toString().replaceFirst(Regex("^http://", RegexOption.IGNORE_CASE), "https://")
-                            onTrackerBlocked(ShieldBlockCategory.HTTPS_UPGRADE, host, 0L)
-                            view?.loadUrl(upgraded)
+                    val rawUrl = uri.toString()
+                    when (val resolution = resolveExternalOrFallbackUrl(rawUrl)) {
+                        is UrlNavigationResolution.ExternalAction -> {
+                            tabCallbacks[tabId]?.onExternalIntent?.invoke(resolution.uriString)
                             return true
                         }
+                        is UrlNavigationResolution.Block -> {
+                            return true
+                        }
+                        is UrlNavigationResolution.LoadInWebView -> {
+                            val target = resolution.url
+                            val changed = !target.equals(rawUrl, ignoreCase = false)
+                            if (request.isForMainFrame && target.startsWith("http://", ignoreCase = true)) {
+                                val flags = extensionFlagsProvider()
+                                val targetUri = runCatching { Uri.parse(target) }.getOrNull()
+                                val host = targetUri?.host?.lowercase()?.removePrefix("www.").orEmpty()
+                                val isLocalHost = host == "localhost" ||
+                                    host == "127.0.0.1" ||
+                                    host == "10.0.2.2" ||
+                                    host.startsWith("192.168.") ||
+                                    host.startsWith("10.")
+                                if (flags.httpsOnlyEnabled && host.isNotBlank() && !isLocalHost) {
+                                    val upgraded = target.replaceFirst(Regex("^http://", RegexOption.IGNORE_CASE), "https://")
+                                    onTrackerBlocked(ShieldBlockCategory.HTTPS_UPGRADE, host, 0L)
+                                    view?.loadUrl(upgraded)
+                                    return true
+                                }
+                            }
+                            if (changed) {
+                                view?.loadUrl(target)
+                                return true
+                            }
+                            return false
+                        }
                     }
-                    return false
                 }
 
                 override fun shouldInterceptRequest(
@@ -1094,6 +1274,7 @@ object WebViewPool {
                     val scheme = uri?.scheme?.lowercase().orEmpty()
                     if (activeProxy != null &&
                         request != null &&
+                        !VpnManager.isHostBypassed(host) &&
                         request.method.equals("GET", ignoreCase = true) &&
                         (scheme == "http" || scheme == "https") &&
                         !request.requestHeaders.containsKey("Range")
@@ -1201,6 +1382,40 @@ object WebViewPool {
                     onMetadataUpdate(view?.title, newProgress < 100, view?.url, newProgress)
                 }
 
+                override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+                    tabCallbacks[tabId]?.onFullscreenViewChanged?.invoke(view, callback)
+                }
+
+                override fun onHideCustomView() {
+                    tabCallbacks[tabId]?.onFullscreenViewChanged?.invoke(null, null)
+                }
+
+                override fun onPermissionRequest(request: PermissionRequest?) {
+                    if (request == null) return
+                    val originScheme = request.origin?.scheme?.lowercase().orEmpty()
+                    if (originScheme == "https") {
+                        tabCallbacks[tabId]?.onWebPermissionRequest?.invoke(request)
+                    } else {
+                        request.deny()
+                    }
+                }
+
+                override fun onGeolocationPermissionsShowPrompt(
+                    origin: String?,
+                    callback: GeolocationPermissions.Callback?
+                ) {
+                    callback?.invoke(origin, false, false)
+                }
+
+                override fun onShowFileChooser(
+                    webView: WebView?,
+                    filePathCallback: ValueCallback<Array<Uri>>?,
+                    fileChooserParams: FileChooserParams?
+                ): Boolean {
+                    if (filePathCallback == null) return false
+                    return tabCallbacks[tabId]?.onShowFileChooser?.invoke(filePathCallback, fileChooserParams) ?: false
+                }
+
                 override fun onCreateWindow(
                     view: WebView?,
                     isDialog: Boolean,
@@ -1211,13 +1426,31 @@ object WebViewPool {
                     if (flags.blockPopupsEnabled && !isUserGesture) {
                         return false
                     }
-                    // Always open user-initiated new-window links in a new Velto tab while preserving the current tab.
-                    val hitTest = view?.hitTestResult
-                    val targetUrl = hitTest?.extra
-                    if (!targetUrl.isNullOrBlank() && (targetUrl.startsWith("http://") || targetUrl.startsWith("https://"))) {
+                    val targetUrl = view?.hitTestResult?.extra
+                    if (!targetUrl.isNullOrBlank() && (targetUrl.startsWith("http://", true) || targetUrl.startsWith("https://", true))) {
                         onOpenNewTab(targetUrl)
+                        return false
                     }
-                    return false
+                    // Support JS window.open(...) popups (e.g., Google / Facebook OAuth sign-in)
+                    val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+                    val hostCtx = view?.context ?: return false
+                    val tempWebView = WebView(hostCtx).apply {
+                        webViewClient = object : WebViewClient() {
+                            private var dispatched = false
+                            override fun shouldOverrideUrlLoading(popup: WebView?, request: WebResourceRequest?): Boolean {
+                                val nextUrl = request?.url?.toString().orEmpty()
+                                if (!dispatched && (nextUrl.startsWith("http://", true) || nextUrl.startsWith("https://", true))) {
+                                    dispatched = true
+                                    onOpenNewTab(nextUrl)
+                                }
+                                popup?.post { runCatching { popup.destroy() } }
+                                return true
+                            }
+                        }
+                    }
+                    transport.webView = tempWebView
+                    resultMsg.sendToTarget()
+                    return true
                 }
             }
 
@@ -1275,6 +1508,77 @@ object WebViewPool {
             webView.evaluateJavascript(FAKE_FILL_PAGE_SCRIPT, null)
         }
         injectCustomExtensions(webView, pageUrl, flags.customExtensions)
+        if (mutedTabIds.contains(tabIdForView(webView))) {
+            applyMuteScript(webView, true)
+        }
+    }
+
+    private fun tabIdForView(webView: WebView): String {
+        return pool.entries.firstOrNull { it.value === webView }?.key.orEmpty()
+    }
+
+    private fun applyMuteScript(webView: WebView, muted: Boolean) {
+        val boolJs = if (muted) "true" else "false"
+        webView.evaluateJavascript(
+            """
+            (function(){
+                try {
+                    window.__veltoTabMuted = $boolJs;
+                    var apply = function() {
+                        var els = document.querySelectorAll('video, audio');
+                        for (var i = 0; i < els.length; i++) { els[i].muted = window.__veltoTabMuted; }
+                    };
+                    apply();
+                    if (window.__veltoMuteObserver) {
+                        window.__veltoMuteObserver.disconnect();
+                        window.__veltoMuteObserver = null;
+                    }
+                    if (window.__veltoTabMuted && document.documentElement) {
+                        window.__veltoMuteObserver = new MutationObserver(apply);
+                        window.__veltoMuteObserver.observe(document.documentElement, { childList: true, subtree: true });
+                    }
+                } catch(e) {}
+            })();
+            """.trimIndent(),
+            null
+        )
+    }
+
+    fun setTabMuted(tabId: String, muted: Boolean) {
+        if (muted) mutedTabIds.add(tabId) else mutedTabIds.remove(tabId)
+        pool[tabId]?.let { applyMuteScript(it, muted) }
+    }
+
+    fun checkTabCanAutoRefresh(tabId: String, onResult: (Boolean) -> Unit) {
+        val wv = pool[tabId]
+        if (wv == null) {
+            onResult(false)
+            return
+        }
+        val js = """
+            (function(){
+                try {
+                    var el = document.activeElement;
+                    if (el) {
+                        var tag = (el.tagName || '').toLowerCase();
+                        if (tag === 'input' || tag === 'textarea' || el.isContentEditable) {
+                            return 'editing';
+                        }
+                    }
+                    var media = document.querySelectorAll('video, audio');
+                    for (var i = 0; i < media.length; i++) {
+                        if (!media[i].paused && !media[i].ended && media[i].currentTime > 0) {
+                            return 'playing';
+                        }
+                    }
+                    return 'ok';
+                } catch(e) { return 'ok'; }
+            })();
+        """.trimIndent()
+        wv.evaluateJavascript(js) { raw ->
+            val state = runCatching { JSONArray("[$raw]").optString(0, "ok") }.getOrDefault("ok")
+            onResult(state == "ok")
+        }
     }
 
     private fun injectCustomExtensions(
@@ -1330,7 +1634,7 @@ object WebViewPool {
             val targetUa = if (isDesktopSite) {
                 DESKTOP_USER_AGENT
             } else {
-                cachedDefaultUa ?: WebSettings.getDefaultUserAgent(webView.context).also {
+                cachedDefaultUa ?: sanitizeMobileUserAgent(WebSettings.getDefaultUserAgent(webView.context)).also {
                     cachedDefaultUa = it
                 }
             }
@@ -1749,28 +2053,22 @@ object WebViewPool {
                         });
                     }
                     fetch(href, { credentials: 'same-origin' })
-                        .then(function(r){ return r.ok ? r.json() : null; })
-                        .then(function(m){
-                            window.__veltoManifestCache = {
-                                hasManifest: true,
-                                name: (m && m.name) || name,
-                                shortName: (m && m.short_name) || '',
-                                manifestUrl: href,
-                                displayMode: (m && m.display) || 'browser'
-                            };
+                        .then(function(r){ return r.ok ? r.text() : null; })
+                        .then(function(txt){
+                            if (txt) { window.__veltoManifestRaw = txt; window.__veltoManifestHref = href; }
                         })
                         .catch(function(){});
-                    return JSON.stringify(window.__veltoManifestCache && window.__veltoManifestCache.manifestUrl === href
-                        ? window.__veltoManifestCache
-                        : {
-                            hasManifest: true,
-                            name: name,
-                            shortName: '',
-                            manifestUrl: href,
-                            displayMode: (metaCapable && metaCapable.content === 'yes') ? 'standalone' : 'browser'
-                        });
+                    return JSON.stringify({
+                        hasManifest: true,
+                        name: name,
+                        shortName: '',
+                        manifestUrl: href,
+                        pageUrl: location.href,
+                        rawManifest: (window.__veltoManifestHref === href && window.__veltoManifestRaw) ? window.__veltoManifestRaw : '',
+                        displayMode: (metaCapable && metaCapable.content === 'yes') ? 'standalone' : 'browser'
+                    });
                 } catch (e) {
-                    return JSON.stringify({ hasManifest: false, name: '', shortName: '', manifestUrl: '', displayMode: '' });
+                    return JSON.stringify({ hasManifest: false, name: '', shortName: '', manifestUrl: '', pageUrl: '', rawManifest: '', displayMode: '' });
                 }
             })();
         """.trimIndent()
@@ -1778,13 +2076,24 @@ object WebViewPool {
             val info = runCatching {
                 val jsonStr = JSONArray("[$raw]").optString(0, "{}")
                 val obj = JSONObject(jsonStr)
-                WebAppManifestInfo(
-                    hasManifest = obj.optBoolean("hasManifest", false),
-                    name = obj.optString("name", ""),
-                    shortName = obj.optString("shortName", ""),
-                    manifestUrl = obj.optString("manifestUrl", ""),
-                    displayMode = obj.optString("displayMode", "")
-                )
+                val hasManifest = obj.optBoolean("hasManifest", false)
+                val manifestUrl = obj.optString("manifestUrl", "")
+                val pageUrl = obj.optString("pageUrl", "")
+                val fallbackName = obj.optString("name", "")
+                val rawManifest = obj.optString("rawManifest", "")
+                if (hasManifest && rawManifest.isNotBlank()) {
+                    parseAndValidateWebAppManifest(rawManifest, pageUrl, manifestUrl, fallbackName)
+                } else {
+                    WebAppManifestInfo(
+                        hasManifest = hasManifest,
+                        name = fallbackName,
+                        shortName = obj.optString("shortName", ""),
+                        manifestUrl = manifestUrl,
+                        displayMode = obj.optString("displayMode", "browser"),
+                        startUrl = pageUrl,
+                        isValid = fallbackName.isNotBlank() && pageUrl.startsWith("http", true)
+                    )
+                }
             }.getOrDefault(WebAppManifestInfo(hasManifest = false))
             onResult(info)
         }
@@ -2076,6 +2385,8 @@ object WebViewPool {
 
     fun destroyTab(tabId: String) {
         capturedMediaByTab.remove(tabId)
+        tabCallbacks.remove(tabId)
+        mutedTabIds.remove(tabId)
         contextWrappers.remove(tabId)?.let { wrapper ->
             wrapper.baseContext = wrapper.applicationContext
         }

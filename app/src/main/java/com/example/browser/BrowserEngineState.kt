@@ -47,7 +47,11 @@ class BrowserEngineState(
     initialRecentlyClosedTabs: List<BrowserTab> = emptyList(),
     initialWorkspaces: List<BrowserWorkspace> = BrowserWorkspace.defaults(),
     initialActiveWorkspaceId: String = initialWorkspaces.firstOrNull()?.id ?: BrowserWorkspace.DEFAULT_PERSONAL_ID,
-    initialTabGroups: List<TabGroup> = emptyList()
+    initialTabGroups: List<TabGroup> = emptyList(),
+    initialIsSplitViewEnabled: Boolean = false,
+    initialSplitSecondaryTabId: String? = null,
+    initialSplitOrientation: SplitViewOrientation = SplitViewOrientation.HORIZONTAL,
+    initialSplitFraction: Float = 0.5f
 ) {
     var tabs by mutableStateOf(initialTabs.ifEmpty { listOf(defaultInitialTab()) })
         private set
@@ -116,16 +120,22 @@ class BrowserEngineState(
     var tabGroups by mutableStateOf(initialTabGroups)
         private set
 
-    var isSplitViewEnabled by mutableStateOf(false)
+    var isSplitViewEnabled by mutableStateOf(
+        initialIsSplitViewEnabled && initialSplitSecondaryTabId != null &&
+            initialSplitSecondaryTabId != initialActiveTabId &&
+            initialTabs.any { it.id == initialSplitSecondaryTabId }
+    )
         private set
 
-    var splitSecondaryTabId by mutableStateOf<String?>(null)
+    var splitSecondaryTabId by mutableStateOf(
+        initialSplitSecondaryTabId?.takeIf { id -> id != initialActiveTabId && initialTabs.any { it.id == id } }
+    )
         private set
 
-    var splitOrientation by mutableStateOf(SplitViewOrientation.HORIZONTAL)
+    var splitOrientation by mutableStateOf(initialSplitOrientation)
         private set
 
-    var splitFraction by mutableStateOf(0.5f)
+    var splitFraction by mutableStateOf(initialSplitFraction.coerceIn(0.28f, 0.72f))
         private set
 
     var isDistractionFreeMode by mutableStateOf(false)
@@ -429,6 +439,106 @@ class BrowserEngineState(
         toClose.forEach { closeTab(it.id) }
         tabGroups = tabGroups.filterNot { it.id == groupId }
         return toClose.size
+    }
+
+    fun deleteTabGroup(groupId: String) {
+        tabs = tabs.map { tab ->
+            if (tab.groupId == groupId) tab.copy(groupId = null) else tab
+        }
+        tabGroups = tabGroups.filterNot { it.id == groupId }
+    }
+
+    fun newTabToRight(
+        afterTabId: String,
+        url: String = "velto://start",
+        title: String? = null
+    ): BrowserTab {
+        val anchor = tabs.firstOrNull { it.id == afterTabId }
+        val page = VeltoPage.fromUrl(url, title ?: formatTitleFromUrl(url))
+        val isWeb = page is VeltoPage.Web
+        val newTab = BrowserTab(
+            id = "tab_${UUID.randomUUID().toString().take(8)}",
+            url = page.url,
+            title = page.title,
+            isIncognito = anchor?.isIncognito ?: false,
+            isLoading = isWeb,
+            loadProgress = if (isWeb) 12 else 100,
+            workspaceId = anchor?.workspaceId ?: activeWorkspaceId,
+            groupId = anchor?.groupId,
+            lastActiveAtMs = System.currentTimeMillis()
+        )
+        val idx = tabs.indexOfFirst { it.id == afterTabId }
+        tabs = if (idx >= 0) {
+            tabs.toMutableList().apply { add(idx + 1, newTab) }
+        } else {
+            tabs + newTab
+        }
+        if (isWeb) {
+            _tabLoadProgress[newTab.id] = 12
+        }
+        activeTabId = newTab.id
+        webNavigationRevision++
+        return newTab
+    }
+
+    fun toggleMuteTab(tabId: String): Boolean {
+        var nowMuted = false
+        tabs = tabs.map { tab ->
+            if (tab.id == tabId) {
+                nowMuted = !tab.isMuted
+                tab.copy(isMuted = nowMuted)
+            } else tab
+        }
+        WebViewPool.setTabMuted(tabId, nowMuted)
+        return nowMuted
+    }
+
+    fun renameTab(tabId: String, customLabel: String?) {
+        val clean = customLabel?.trim()?.take(40)?.ifBlank { null }
+        tabs = tabs.map { tab ->
+            if (tab.id == tabId) tab.copy(customLabel = clean) else tab
+        }
+    }
+
+    fun moveTabRelative(tabId: String, delta: Int) {
+        val ordered = workspaceTabs
+        val localIdx = ordered.indexOfFirst { it.id == tabId }
+        if (localIdx < 0) return
+        val targetLocalIdx = (localIdx + delta).coerceIn(0, ordered.lastIndex)
+        if (targetLocalIdx == localIdx) return
+        val neighborId = ordered[targetLocalIdx].id
+        val globalFrom = tabs.indexOfFirst { it.id == tabId }
+        val globalTo = tabs.indexOfFirst { it.id == neighborId }
+        if (globalFrom < 0 || globalTo < 0) return
+        val mutable = tabs.toMutableList()
+        val moved = mutable.removeAt(globalFrom)
+        mutable.add(globalTo, moved)
+        tabs = mutable
+    }
+
+    fun closeDuplicateTabs(): Int {
+        val seen = HashSet<String>()
+        val toClose = mutableListOf<String>()
+        workspaceTabs.forEach { tab ->
+            val key = tab.url.trim().lowercase().removeSuffix("/")
+            if (!seen.add(key) && !tab.isPinned) {
+                toClose.add(tab.id)
+            }
+        }
+        toClose.forEach { closeTab(it) }
+        return toClose.size
+    }
+
+    fun setAutoRefresh(tabId: String, intervalSeconds: Int, enabled: Boolean = intervalSeconds > 0) {
+        val clamped = if (intervalSeconds <= 0) 0 else intervalSeconds.coerceIn(10, 3600)
+        tabs = tabs.map { tab ->
+            if (tab.id == tabId) {
+                tab.copy(
+                    autoRefreshSeconds = clamped,
+                    autoRefreshEnabled = enabled && clamped > 0
+                )
+            } else tab
+        }
     }
 
     fun closeTabsToLeft(tabId: String): Int {
@@ -1077,6 +1187,10 @@ class BrowserEngineState(
         private const val KEY_WORKSPACES_JSON = "workspaces_json"
         private const val KEY_ACTIVE_WORKSPACE_ID = "active_workspace_id"
         private const val KEY_TAB_GROUPS_JSON = "tab_groups_json"
+        private const val KEY_SPLIT_ENABLED = "split_enabled"
+        private const val KEY_SPLIT_SECONDARY_ID = "split_secondary_id"
+        private const val KEY_SPLIT_ORIENTATION = "split_orientation"
+        private const val KEY_SPLIT_FRACTION = "split_fraction"
 
         private const val SESSION_PREFS = "velto_browser_session"
         private const val PREF_OPEN_TABS_JSON = "open_tabs_json"
@@ -1085,6 +1199,10 @@ class BrowserEngineState(
         private const val PREF_WORKSPACES_JSON = "workspaces_json"
         private const val PREF_ACTIVE_WORKSPACE_ID = "active_workspace_id"
         private const val PREF_TAB_GROUPS_JSON = "tab_groups_json"
+        private const val PREF_SPLIT_ENABLED = "split_enabled"
+        private const val PREF_SPLIT_SECONDARY_ID = "split_secondary_id"
+        private const val PREF_SPLIT_ORIENTATION = "split_orientation"
+        private const val PREF_SPLIT_FRACTION = "split_fraction"
         private const val PREF_STARTUP_BEHAVIOR = "startup_behavior_mirror"
 
         fun defaultInitialTab(): BrowserTab = BrowserTab(
@@ -1124,6 +1242,10 @@ class BrowserEngineState(
                     putString(KEY_WORKSPACES_JSON, serializeWorkspaces(state.workspaces))
                     putString(KEY_ACTIVE_WORKSPACE_ID, state.activeWorkspaceId)
                     putString(KEY_TAB_GROUPS_JSON, serializeTabGroups(state.tabGroups))
+                    putBoolean(KEY_SPLIT_ENABLED, state.isSplitViewEnabled)
+                    putString(KEY_SPLIT_SECONDARY_ID, state.splitSecondaryTabId)
+                    putString(KEY_SPLIT_ORIENTATION, state.splitOrientation.name)
+                    putFloat(KEY_SPLIT_FRACTION, state.splitFraction)
                 }
             },
             restore = { bundle ->
@@ -1172,7 +1294,13 @@ class BrowserEngineState(
                         .ifEmpty { BrowserWorkspace.defaults() },
                     initialActiveWorkspaceId = bundle.getString(KEY_ACTIVE_WORKSPACE_ID)
                         ?: BrowserWorkspace.DEFAULT_PERSONAL_ID,
-                    initialTabGroups = deserializeTabGroups(bundle.getString(KEY_TAB_GROUPS_JSON))
+                    initialTabGroups = deserializeTabGroups(bundle.getString(KEY_TAB_GROUPS_JSON)),
+                    initialIsSplitViewEnabled = bundle.getBoolean(KEY_SPLIT_ENABLED, false),
+                    initialSplitSecondaryTabId = bundle.getString(KEY_SPLIT_SECONDARY_ID),
+                    initialSplitOrientation = SplitViewOrientation.entries.firstOrNull {
+                        it.name == bundle.getString(KEY_SPLIT_ORIENTATION)
+                    } ?: SplitViewOrientation.HORIZONTAL,
+                    initialSplitFraction = bundle.getFloat(KEY_SPLIT_FRACTION, 0.5f)
                 )
             }
         )
@@ -1189,6 +1317,10 @@ class BrowserEngineState(
             workspaces: List<BrowserWorkspace> = BrowserWorkspace.defaults(),
             activeWorkspaceId: String = BrowserWorkspace.DEFAULT_PERSONAL_ID,
             tabGroups: List<TabGroup> = emptyList(),
+            isSplitViewEnabled: Boolean = false,
+            splitSecondaryTabId: String? = null,
+            splitOrientation: SplitViewOrientation = SplitViewOrientation.HORIZONTAL,
+            splitFraction: Float = 0.5f,
             commitNow: Boolean = false
         ) {
             runCatching {
@@ -1205,6 +1337,10 @@ class BrowserEngineState(
                 editor.putString(PREF_WORKSPACES_JSON, serializeWorkspaces(workspaces))
                 editor.putString(PREF_ACTIVE_WORKSPACE_ID, activeWorkspaceId)
                 editor.putString(PREF_TAB_GROUPS_JSON, serializeTabGroups(tabGroups))
+                editor.putBoolean(PREF_SPLIT_ENABLED, isSplitViewEnabled)
+                editor.putString(PREF_SPLIT_SECONDARY_ID, splitSecondaryTabId)
+                editor.putString(PREF_SPLIT_ORIENTATION, splitOrientation.name)
+                editor.putFloat(PREF_SPLIT_FRACTION, splitFraction)
                 if (commitNow) editor.commit() else editor.apply()
             }
         }
@@ -1243,6 +1379,9 @@ class BrowserEngineState(
                     val savedActiveId = prefs.getString(PREF_ACTIVE_TAB_ID, null)
                         ?.takeIf { id -> savedOpen.any { it.id == id } }
                         ?: savedOpen.last().id
+                    val savedSplitOrientation = SplitViewOrientation.entries.firstOrNull {
+                        it.name == prefs.getString(PREF_SPLIT_ORIENTATION, null)
+                    } ?: SplitViewOrientation.HORIZONTAL
                     BrowserEngineState(
                         initialTabs = savedOpen,
                         initialActiveTabId = savedActiveId,
@@ -1250,7 +1389,11 @@ class BrowserEngineState(
                         initialRecentlyClosedTabs = savedRecent,
                         initialWorkspaces = savedWorkspaces,
                         initialActiveWorkspaceId = savedActiveWsId,
-                        initialTabGroups = savedGroups
+                        initialTabGroups = savedGroups,
+                        initialIsSplitViewEnabled = prefs.getBoolean(PREF_SPLIT_ENABLED, false),
+                        initialSplitSecondaryTabId = prefs.getString(PREF_SPLIT_SECONDARY_ID, null),
+                        initialSplitOrientation = savedSplitOrientation,
+                        initialSplitFraction = prefs.getFloat(PREF_SPLIT_FRACTION, 0.5f)
                     )
                 } else {
                     val archivedPrevious = savedOpen.filter {
@@ -1289,6 +1432,10 @@ class BrowserEngineState(
                     put("isPinned", tab.isPinned)
                     put("isUnloaded", tab.isUnloaded)
                     put("lastActiveAtMs", tab.lastActiveAtMs)
+                    put("isMuted", tab.isMuted)
+                    put("customLabel", tab.customLabel ?: "")
+                    put("autoRefreshSeconds", tab.autoRefreshSeconds)
+                    put("autoRefreshEnabled", tab.autoRefreshEnabled)
                 })
             }
             return arr.toString()
@@ -1320,7 +1467,11 @@ class BrowserEngineState(
                         groupId = grp,
                         isPinned = o.optBoolean("isPinned", false),
                         isUnloaded = o.optBoolean("isUnloaded", false),
-                        lastActiveAtMs = o.optLong("lastActiveAtMs", System.currentTimeMillis())
+                        lastActiveAtMs = o.optLong("lastActiveAtMs", System.currentTimeMillis()),
+                        isMuted = o.optBoolean("isMuted", false),
+                        customLabel = o.optString("customLabel", "").takeIf { it.isNotBlank() },
+                        autoRefreshSeconds = o.optInt("autoRefreshSeconds", 0),
+                        autoRefreshEnabled = o.optBoolean("autoRefreshEnabled", false)
                     )
                 }
             } catch (_: Exception) {

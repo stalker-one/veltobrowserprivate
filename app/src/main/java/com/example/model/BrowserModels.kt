@@ -95,7 +95,11 @@ data class BrowserTab(
     val groupId: String? = null,
     val isPinned: Boolean = false,
     val isUnloaded: Boolean = false,
-    val lastActiveAtMs: Long = System.currentTimeMillis()
+    val lastActiveAtMs: Long = System.currentTimeMillis(),
+    val isMuted: Boolean = false,
+    val customLabel: String? = null,
+    val autoRefreshSeconds: Int = 0,
+    val autoRefreshEnabled: Boolean = false
 )
 
 @Immutable
@@ -368,7 +372,13 @@ data class BrowserSettings(
     val sidebarWidthDp: Int = 332,
     val autoUnloadMinutes: Int = 0, // 0 = Disabled, else inactivity threshold in minutes
     val mouseGesturesEnabled: Boolean = true,
-    val commandPaletteShortcut: String = "Ctrl+K"
+    val commandPaletteShortcut: String = "Ctrl+K",
+    val showStartPageClock: Boolean = true,
+    val showToolbarVpn: Boolean = true,
+    val showToolbarAi: Boolean = true,
+    val showToolbarQr: Boolean = true,
+    val showToolbarSplit: Boolean = true,
+    val showToolbarZen: Boolean = true
 )
 
 @Immutable
@@ -488,7 +498,8 @@ data class VpnState(
     val relayProtocolLabel: String = "",
     val discoveredRelays: List<String> = emptyList(),
     val statusNote: String = "Select any country & server IP node to mask your browser exit IP",
-    val liveIpInfo: LiveIpInfo? = null
+    val liveIpInfo: LiveIpInfo? = null,
+    val bypassDomains: List<String> = emptyList()
 )
 
 enum class SpeedTestPhase(val label: String) {

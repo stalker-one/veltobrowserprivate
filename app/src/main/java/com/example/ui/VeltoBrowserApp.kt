@@ -217,6 +217,8 @@ private fun HydratedVeltoBrowserHost(
     // Lazily hydrate local storage caches, WebView engine, and Firebase Auth/Firestore off the UI frame
     LaunchedEffect(Unit) {
         viewModel.loadLocalCachesAsync()
+        viewModel.loadInstalledWebApps(context)
+        VpnManager.initBypassRules(context)
 
         launch(Dispatchers.IO) {
             WebViewPool.warmUp(context)
@@ -340,7 +342,11 @@ private fun AuthenticatedVeltoBrowser(
         engineState.recentlyClosedTabs,
         engineState.workspaces,
         engineState.activeWorkspaceId,
-        engineState.tabGroups
+        engineState.tabGroups,
+        engineState.isSplitViewEnabled,
+        engineState.splitSecondaryTabId,
+        engineState.splitOrientation,
+        engineState.splitFraction
     ) {
         BrowserEngineState.persistSessionToDisk(
             context = context,
@@ -350,6 +356,10 @@ private fun AuthenticatedVeltoBrowser(
             workspaces = engineState.workspaces,
             activeWorkspaceId = engineState.activeWorkspaceId,
             tabGroups = engineState.tabGroups,
+            isSplitViewEnabled = engineState.isSplitViewEnabled,
+            splitSecondaryTabId = engineState.splitSecondaryTabId,
+            splitOrientation = engineState.splitOrientation,
+            splitFraction = engineState.splitFraction,
             commitNow = false
         )
     }
@@ -380,6 +390,10 @@ private fun AuthenticatedVeltoBrowser(
                     workspaces = engineState.workspaces,
                     activeWorkspaceId = engineState.activeWorkspaceId,
                     tabGroups = engineState.tabGroups,
+                    isSplitViewEnabled = engineState.isSplitViewEnabled,
+                    splitSecondaryTabId = engineState.splitSecondaryTabId,
+                    splitOrientation = engineState.splitOrientation,
+                    splitFraction = engineState.splitFraction,
                     commitNow = true
                 )
             }
@@ -394,6 +408,10 @@ private fun AuthenticatedVeltoBrowser(
                 workspaces = engineState.workspaces,
                 activeWorkspaceId = engineState.activeWorkspaceId,
                 tabGroups = engineState.tabGroups,
+                isSplitViewEnabled = engineState.isSplitViewEnabled,
+                splitSecondaryTabId = engineState.splitSecondaryTabId,
+                splitOrientation = engineState.splitOrientation,
+                splitFraction = engineState.splitFraction,
                 commitNow = true
             )
             lifecycleOwner.lifecycle.removeObserver(observer)
@@ -464,8 +482,20 @@ private fun AuthenticatedVeltoBrowser(
         )
     }
 
+    var externalDocRequest by remember { mutableStateOf<Triple<String, String, String>?>(null) }
+
     LaunchedEffect(notificationNavigationRequest?.requestNonce) {
         val req = notificationNavigationRequest ?: return@LaunchedEffect
+        val docUri = req.openDocumentUri?.takeIf { it.isNotBlank() }
+        if (docUri != null) {
+            externalDocRequest = Triple(
+                docUri,
+                req.openDocumentMime?.ifBlank { "*/*" } ?: "*/*",
+                req.openDocumentName?.ifBlank { "Document" } ?: "Document"
+            )
+            onConsumeNotificationNavigation()
+            return@LaunchedEffect
+        }
         val externalUrl = req.openExternalUrl?.takeIf { it.isNotBlank() }
         if (externalUrl != null) {
             engineState.createNewTab(
@@ -547,6 +577,30 @@ private fun AuthenticatedVeltoBrowser(
 
     LaunchedEffect(activeTab.id, activeTab.url) {
         viewModel.clearReaderModeState()
+    }
+
+    // Per-tab Auto-Refresh honoring pause rules (active, standard, HTTP(S), not downloading, not editing/playing media)
+    LaunchedEffect(
+        activeTab.id,
+        activeTab.url,
+        activeTab.isIncognito,
+        activeTab.autoRefreshEnabled,
+        activeTab.autoRefreshSeconds
+    ) {
+        val sec = activeTab.autoRefreshSeconds
+        if (!activeTab.autoRefreshEnabled || sec < 10 || activeTab.isIncognito || !activeTab.url.startsWith("http", true)) {
+            return@LaunchedEffect
+        }
+        val tabId = activeTab.id
+        while (true) {
+            delay(sec * 1_000L)
+            if (latestUiState.activeDownloadCount > 0) continue
+            WebViewPool.checkTabCanAutoRefresh(tabId) { canRefresh ->
+                if (canRefresh) {
+                    WebViewPool.reloadOrLoad(tabId, activeTab.url)
+                }
+            }
+        }
     }
 
     LaunchedEffect(uiState.settings.startupBehavior, uiState.settings.homepageUrl) {
@@ -759,6 +813,11 @@ private fun AuthenticatedVeltoBrowser(
                 modifier = Modifier
                     .fillMaxSize()
                     .onPreviewKeyEvent { keyEvent ->
+                        val rawCombo = KeyboardShortcutManager.comboFromKeyEvent(keyEvent)
+                            ?: return@onPreviewKeyEvent false
+                        if (KeyboardShortcutManager.isStandardTextEditCombo(rawCombo)) {
+                            return@onPreviewKeyEvent false
+                        }
                         val matched = KeyboardShortcutManager.matchAction(keyEvent, shortcutBindings)
                             ?: return@onPreviewKeyEvent false
                         when (matched) {
@@ -783,6 +842,16 @@ private fun AuthenticatedVeltoBrowser(
                             }
                             ShortcutAction.TOGGLE_ZEN_MODE -> engineState.toggleDistractionFreeMode()
                             ShortcutAction.FIND_IN_PAGE -> onOpenFindInPage()
+                            ShortcutAction.ZOOM_IN -> viewModel.adjustZoom(10)
+                            ShortcutAction.ZOOM_OUT -> viewModel.adjustZoom(-10)
+                            ShortcutAction.RESET_ZOOM -> {
+                                val delta = 100 - latestUiState.settings.zoomPercent
+                                if (delta != 0) viewModel.adjustZoom(delta)
+                            }
+                            ShortcutAction.MUTE_TAB -> {
+                                val muted = engineState.toggleMuteTab(engineState.activeTabId)
+                                viewModel.showToast(if (muted) "Tab muted" else "Tab unmuted")
+                            }
                         }
                         true
                     },
@@ -861,6 +930,12 @@ private fun AuthenticatedVeltoBrowser(
                             onCreateWorkspace = { name, colorHex ->
                                 engineState.createWorkspace(name, colorHex = colorHex)
                             },
+                            onRenameWorkspace = { wsId, newName, colorHex ->
+                                engineState.renameWorkspace(wsId, newName, colorHex)
+                            },
+                            onReorderWorkspace = { wsId, delta ->
+                                engineState.reorderWorkspace(wsId, delta)
+                            },
                             onDeleteWorkspace = { wsId ->
                                 if (!engineState.deleteWorkspace(wsId)) {
                                     viewModel.showToast("At least one workspace is required")
@@ -880,11 +955,57 @@ private fun AuthenticatedVeltoBrowser(
                             onCreateTabGroup = { name, colorHex, initialTabId ->
                                 engineState.createTabGroup(name, colorHex, initialTabId)
                             },
+                            onRenameTabGroup = { gid, newName, colorHex ->
+                                engineState.renameTabGroup(gid, newName, colorHex)
+                            },
+                            onToggleTabGroupCollapsed = engineState::toggleTabGroupCollapsed,
+                            onDeleteTabGroup = engineState::deleteTabGroup,
                             onAssignTabToGroup = engineState::assignTabToGroup,
                             onCloseTabsToLeft = { id -> engineState.closeTabsToLeft(id); Unit },
                             onCloseTabsToRight = { id -> engineState.closeTabsToRight(id); Unit },
                             onCloseOtherTabs = { id -> engineState.closeOtherTabs(id); Unit },
                             onCloseTabsInGroup = { gid -> engineState.closeTabsInGroup(gid); Unit },
+                            onNewTabToRight = { afterId ->
+                                engineState.newTabToRight(afterId)
+                                Unit
+                            },
+                            onToggleMuteTab = { id ->
+                                val muted = engineState.toggleMuteTab(id)
+                                viewModel.showToast(if (muted) "Tab muted" else "Tab unmuted")
+                            },
+                            onRenameTab = { id, label ->
+                                engineState.renameTab(id, label)
+                            },
+                            onBookmarkTab = { tab ->
+                                viewModel.toggleBookmark(tab.title, tab.url)
+                            },
+                            onOpenTabExternal = { url ->
+                                runCatching {
+                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                                    context.startActivity(intent)
+                                }.onFailure {
+                                    viewModel.showToast("No external browser available for this link")
+                                }
+                            },
+                            onAskAiForTab = { tab ->
+                                viewModel.summarizePage(tab.title, tab.url)
+                            },
+                            onMoveTabLeft = { id -> engineState.moveTabRelative(id, -1) },
+                            onMoveTabRight = { id -> engineState.moveTabRelative(id, 1) },
+                            onCloseDuplicateTabs = {
+                                val closed = engineState.closeDuplicateTabs()
+                                viewModel.showToast(
+                                    if (closed > 0) "Closed $closed duplicate tab${if (closed == 1) "" else "s"}"
+                                    else "No duplicate tabs found"
+                                )
+                            },
+                            onSetAutoRefresh = { id, sec, enabled ->
+                                engineState.setAutoRefresh(id, sec, enabled)
+                                viewModel.showToast(
+                                    if (enabled && sec > 0) "Auto-refresh set to ${sec}s"
+                                    else "Auto-refresh disabled"
+                                )
+                            },
                             onToggleSplitView = {
                                 if (engineState.isSplitViewEnabled) engineState.exitSplitView()
                                 else engineState.openSplitView()
@@ -930,6 +1051,7 @@ private fun AuthenticatedVeltoBrowser(
                                         viewModel.refreshCacheSizeEstimate()
                                         engineState.setClearHistoryDialogVisible(true)
                                     },
+                                    onOpenPageQr = { showPageQrDialog = true },
                                     onShortcutsChanged = { shortcutBindings = it },
                                     onMouseGesturesChanged = { mouseGestureMappings = it }
                                 )
@@ -1030,6 +1152,7 @@ private fun AuthenticatedVeltoBrowser(
                                     viewModel.refreshCacheSizeEstimate()
                                     engineState.setClearHistoryDialogVisible(true)
                                 },
+                                onOpenPageQr = { showPageQrDialog = true },
                                 onShortcutsChanged = { shortcutBindings = it },
                                 onMouseGesturesChanged = { mouseGestureMappings = it }
                             )
@@ -1254,6 +1377,28 @@ private fun AuthenticatedVeltoBrowser(
                         val n = engineState.unloadInactiveTabs(thresholdMinutes = 1)
                         viewModel.showToast(if (n > 0) "Slept $n inactive tab(s)" else "No eligible inactive tabs")
                     })
+                    add(CommandPaletteItem("mute_tab", if (activeTab.isMuted) "Unmute Active Tab" else "Mute Active Tab", activeTab.title, "Tabs", Icons.Filled.Language, shortcutBindings[ShortcutAction.MUTE_TAB]) {
+                        val muted = engineState.toggleMuteTab(activeTab.id)
+                        viewModel.showToast(if (muted) "Tab muted" else "Tab unmuted")
+                    })
+                    add(CommandPaletteItem("close_duplicates", "Close Duplicate Tabs", "Remove repeated open URLs in this workspace", "Tabs", Icons.Filled.Close) {
+                        val count = engineState.closeDuplicateTabs()
+                        viewModel.showToast(if (count > 0) "Closed $count duplicate tab(s)" else "No duplicate tabs")
+                    })
+                    add(CommandPaletteItem("zoom_in", "Zoom In (+10%)", "Current zoom: ${uiState.settings.zoomPercent}%", "Page", Icons.Filled.Add, shortcutBindings[ShortcutAction.ZOOM_IN]) { viewModel.adjustZoom(10) })
+                    add(CommandPaletteItem("zoom_out", "Zoom Out (-10%)", "Current zoom: ${uiState.settings.zoomPercent}%", "Page", Icons.Filled.Close, shortcutBindings[ShortcutAction.ZOOM_OUT]) { viewModel.adjustZoom(-10) })
+                    add(CommandPaletteItem("zoom_reset", "Reset Zoom (100%)", "Restore default text size", "Page", Icons.Filled.Refresh, shortcutBindings[ShortcutAction.RESET_ZOOM]) {
+                        val delta = 100 - latestUiState.settings.zoomPercent
+                        if (delta != 0) viewModel.adjustZoom(delta)
+                    })
+                    add(CommandPaletteItem("toggle_adblock", if (uiState.settings.adBlockerEnabled) "Disable Ad Blocker" else "Enable Ad Blocker", "Velto Shield ad filtering", "Privacy", Icons.Filled.Shield) { viewModel.toggleAdBlocker() })
+                    if (activeTab.url.startsWith("http", true)) {
+                        add(CommandPaletteItem("install_pwa", "Install Site as Web App", "Detect manifest & save to Web Apps", "Tools", Icons.Filled.Extension) {
+                            WebViewPool.detectWebAppManifest(activeTab.id) { info ->
+                                viewModel.installWebApp(context, info, activeTab.url, activeTab.title)
+                            }
+                        })
+                    }
                     add(CommandPaletteItem("find", "Find in Page", "Search inside current page", "Page", Icons.Filled.Search, shortcutBindings[ShortcutAction.FIND_IN_PAGE]) { onOpenFindInPage() })
                     add(CommandPaletteItem("qr", "Share & Page QR Code", "Generate, save or share QR PNG", "Page", Icons.Filled.QrCode2) { showPageQrDialog = true })
                     add(CommandPaletteItem("ai", "Ask Velto AI / Page Brief", "Summarize or analyze current page", "Tools", Icons.Filled.AutoAwesome) { onSummarizeActivePage() })
@@ -1274,7 +1419,7 @@ private fun AuthenticatedVeltoBrowser(
                         })
                     }
                     engineState.tabs.take(15).forEach { tab ->
-                        add(CommandPaletteItem("tab_${tab.id}", tab.title.ifBlank { "Untitled Tab" }, tab.url, "Open Tab", Icons.Filled.Language, keywords = tab.url) {
+                        add(CommandPaletteItem("tab_${tab.id}", tab.customLabel ?: tab.title.ifBlank { "Untitled Tab" }, tab.url, "Open Tab", Icons.Filled.Language, keywords = tab.url) {
                             engineState.selectTab(tab.id)
                         })
                     }
@@ -1284,6 +1429,43 @@ private fun AuthenticatedVeltoBrowser(
                 commands = commands,
                 onDismiss = { engineState.setCommandPaletteVisible(false) },
                 onSubmitQueryAsNavigation = { query -> navigateInput(query) }
+            )
+        }
+
+        externalDocRequest?.let { (docUri, docMime, docName) ->
+            val tempItem = remember(docUri, docName, docMime) {
+                com.example.model.DownloadItem(
+                    id = "ext_${docUri.hashCode()}",
+                    systemDownloadId = -1L,
+                    fileName = docName,
+                    url = docUri,
+                    totalMb = 0f,
+                    downloadedMb = 0f,
+                    status = com.example.model.DownloadStatus.COMPLETED,
+                    fileType = docMime,
+                    localFilePath = docUri
+                )
+            }
+            com.example.ui.components.InAppDownloadViewerDialog(
+                item = tempItem,
+                mimeType = docMime,
+                onDismiss = { externalDocRequest = null },
+                onInstallApk = { viewModel.showToast("Install APKs from Velto Downloads for signature checks") },
+                onOpenHtmlInTab = { url, title ->
+                    externalDocRequest = null
+                    navigateUrl(url, title)
+                },
+                onShareExternally = {
+                    runCatching {
+                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = docMime
+                            putExtra(Intent.EXTRA_STREAM, Uri.parse(docUri))
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        context.startActivity(Intent.createChooser(shareIntent, "Share $docName"))
+                    }
+                },
+                onShowToast = viewModel::showToast
             )
         }
     }
@@ -1350,11 +1532,13 @@ private fun VeltoPageViewport(
     onOpenDownloadSettings: () -> Unit,
     onOpenClearAllData: () -> Unit = {},
     onOpenClearCookiesCache: () -> Unit = {},
+    onOpenPageQr: () -> Unit = {},
     onShortcutsChanged: (Map<ShortcutAction, String>) -> Unit = {},
     onMouseGesturesChanged: (Map<com.example.model.MouseGesturePattern, MouseGestureAction>) -> Unit = {}
 ) {
     val activeTab = engineState.activeTab
     val currentPage = engineState.currentPage
+    val context = LocalContext.current
 
     if (engineState.isSplitViewEnabled) {
         val secondaryTab = engineState.tabs.firstOrNull {
@@ -1376,18 +1560,10 @@ private fun VeltoPageViewport(
             onSwapPanes = engineState::swapSplitPanes,
             onSelectSecondaryTab = { id -> engineState.setSplitSecondaryTab(id) },
             onCreateSecondaryTab = {
-                val created = BrowserTab(
-                    id = "tab_${java.util.UUID.randomUUID().toString().take(8)}",
-                    url = "velto://start",
-                    title = "Start Page",
-                    workspaceId = engineState.activeWorkspaceId
-                )
                 engineState.createNewTab("velto://start", isIncognito = false)
                 val newId = engineState.activeTabId
                 engineState.selectTab(activeTab.id)
                 engineState.setSplitSecondaryTab(newId)
-                @Suppress("UNUSED_VARIABLE")
-                val unused = created
             },
             onPaneBack = { id -> WebViewPool.goBack(id) },
             onPaneReload = { id ->
@@ -1590,6 +1766,21 @@ private fun VeltoPageViewport(
                     )
                 }
             },
+            onOpenInIncognito = remember(engineState) {
+                { newUrl ->
+                    engineState.createNewTab(url = newUrl, isIncognito = true)
+                }
+            },
+            onOpenInSplitView = remember(engineState, viewModel) {
+                { newUrl ->
+                    engineState.createNewTab(url = newUrl, isIncognito = false, onRecordHistory = viewModel::recordHistory)
+                    val newId = engineState.activeTabId
+                    engineState.selectTab(activeTab.id)
+                    engineState.openSplitView(newId)
+                }
+            },
+            onSearchSelection = remember(navigateInput) { { sel -> navigateInput(sel) } },
+            onShowPageQr = onOpenPageQr,
             onGoBack = remember(engineState) { { engineState.goBack(); Unit } },
             onGoHome = remember(engineState, uiState.settings.httpsOnlyEnabled) {
                 { engineState.goHome(uiState.settings.httpsOnlyEnabled) }
@@ -1853,7 +2044,19 @@ private fun VeltoPageViewport(
                     onSetAutoUnloadMinutes = viewModel::setAutoUnloadMinutes,
                     onToggleMouseGestures = viewModel::toggleMouseGestures,
                     onShortcutsChanged = onShortcutsChanged,
-                    onMouseGesturesChanged = onMouseGesturesChanged
+                    onMouseGesturesChanged = onMouseGesturesChanged,
+                    onToggleStartPageClock = viewModel::toggleStartPageClock,
+                    onToggleToolbarVpn = viewModel::toggleToolbarVpn,
+                    onToggleToolbarAi = viewModel::toggleToolbarAi,
+                    onToggleToolbarQr = viewModel::toggleToolbarQr,
+                    onToggleToolbarSplit = viewModel::toggleToolbarSplit,
+                    onToggleToolbarZen = viewModel::toggleToolbarZen,
+                    onLaunchWebApp = { app ->
+                        navigateUrl(app.url, app.name)
+                    },
+                    onRemoveWebApp = { app ->
+                        viewModel.removeWebApp(context, app.id)
+                    }
                 )
             }
             is VeltoPage.Auth -> {

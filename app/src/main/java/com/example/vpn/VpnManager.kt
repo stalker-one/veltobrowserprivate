@@ -186,6 +186,74 @@ object VpnManager {
                 localProxyServer.localPort in 1..65535
         }
 
+    private const val PREFS_NAME = "velto_vpn_prefs"
+    private const val KEY_BYPASS_DOMAINS = "bypass_domains"
+
+    @Volatile
+    private var bypassDomainSet: Set<String> = emptySet()
+
+    fun initBypassRules(context: Context) {
+        val raw = context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getStringSet(KEY_BYPASS_DOMAINS, emptySet())
+            .orEmpty()
+        val normalized = raw.mapNotNull { normalizeBypassDomain(it) }.distinct().sorted()
+        bypassDomainSet = normalized.toSet()
+        _state.update { it.copy(bypassDomains = normalized) }
+    }
+
+    fun addBypassDomain(rawDomain: String, context: Context? = null): Boolean {
+        val clean = normalizeBypassDomain(rawDomain) ?: return false
+        val next = (bypassDomainSet + clean).sorted()
+        bypassDomainSet = next.toSet()
+        _state.update { it.copy(bypassDomains = next) }
+        context?.applicationContext
+            ?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            ?.edit()
+            ?.putStringSet(KEY_BYPASS_DOMAINS, bypassDomainSet)
+            ?.apply()
+        return true
+    }
+
+    fun removeBypassDomain(rawDomain: String, context: Context? = null) {
+        val clean = normalizeBypassDomain(rawDomain) ?: rawDomain.trim().lowercase(Locale.US)
+        val next = bypassDomainSet.filterNot { it == clean }.sorted()
+        bypassDomainSet = next.toSet()
+        _state.update { it.copy(bypassDomains = next) }
+        context?.applicationContext
+            ?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            ?.edit()
+            ?.putStringSet(KEY_BYPASS_DOMAINS, bypassDomainSet)
+            ?.apply()
+    }
+
+    fun setBypassDomainsForTest(domains: List<String>) {
+        val normalized = domains.mapNotNull { normalizeBypassDomain(it) }.distinct().sorted()
+        bypassDomainSet = normalized.toSet()
+        _state.update { it.copy(bypassDomains = normalized) }
+    }
+
+    fun isHostBypassed(host: String): Boolean {
+        val cleanHost = host.trim().lowercase(Locale.US).removePrefix("www.")
+        if (cleanHost.isEmpty() || bypassDomainSet.isEmpty()) return false
+        return bypassDomainSet.any { rule ->
+            cleanHost == rule || cleanHost.endsWith(".$rule")
+        }
+    }
+
+    private fun normalizeBypassDomain(raw: String): String? {
+        val stripped = raw.trim().lowercase(Locale.US)
+            .removePrefix("https://")
+            .removePrefix("http://")
+            .substringBefore('/')
+            .substringBefore('?')
+            .substringBefore(':')
+            .removePrefix("www.")
+            .trim('.')
+        if (stripped.length < 3 || !stripped.contains('.') || stripped.contains(' ')) return null
+        return stripped
+    }
+
     fun activeHttpProxy(): Proxy? {
         if (!isExitProxyActive) return null
         val port = localProxyServer.localPort

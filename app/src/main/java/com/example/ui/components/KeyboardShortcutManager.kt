@@ -97,6 +97,8 @@ object KeyboardShortcutManager {
             AndroidKeyEvent.KEYCODE_COMMA -> ","
             AndroidKeyEvent.KEYCODE_PERIOD -> "."
             AndroidKeyEvent.KEYCODE_SLASH -> "/"
+            AndroidKeyEvent.KEYCODE_EQUALS, AndroidKeyEvent.KEYCODE_PLUS -> "Plus"
+            AndroidKeyEvent.KEYCODE_MINUS -> "Minus"
             else -> return null
         }
         if (!event.isCtrlPressed && !event.isAltPressed) return null
@@ -106,6 +108,15 @@ object KeyboardShortcutManager {
             if (event.isAltPressed) add("Alt")
             add(keyName)
         }.joinToString("+")
+    }
+
+    /**
+     * Returns true for OS/text-editor shortcuts that must never be hijacked while typing.
+     */
+    fun isStandardTextEditCombo(combo: String): Boolean {
+        return normalizeCombo(combo) in setOf(
+            "Ctrl+C", "Ctrl+V", "Ctrl+X", "Ctrl+A", "Ctrl+Z", "Ctrl+Y", "Ctrl+Shift+Z"
+        )
     }
 
     fun matchAction(

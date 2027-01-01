@@ -2,6 +2,7 @@ package com.example.ui.components
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -26,11 +27,12 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 
 /**
  * Single-line URL / search input backed directly by Compose's native single-line horizontal
- * scroller. Removing the conflicting outer horizontalScroll wrapper allows smooth drag-scrolling
- * across long URLs and natural cursor-handle edge auto-scrolling without snapping back.
+ * scroller. Tracks TextFieldValue locally so drag-scrolling, text selection handles, and cursor
+ * placement are never reset by unrelated parent recompositions or stale state bounce-backs.
  */
 @Composable
 fun ScrollableUrlTextField(
@@ -38,6 +40,7 @@ fun ScrollableUrlTextField(
     onTextChange: (String) -> Unit,
     placeholderText: String = "",
     modifier: Modifier = Modifier,
+    syncKey: Any? = Unit,
     inputTestTag: String? = null,
     textStyle: TextStyle = LocalTextStyle.current.copy(color = MaterialTheme.colorScheme.onSurface),
     placeholderColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -46,19 +49,35 @@ fun ScrollableUrlTextField(
     onImeAction: () -> Unit = {},
     onFocusChanged: (Boolean) -> Unit = {}
 ) {
-    var fieldValue by remember {
-        mutableStateOf(TextFieldValue(text = text, selection = TextRange(text.length)))
+    var fieldValue by remember(syncKey) {
+        mutableStateOf(
+            TextFieldValue(
+                text = text,
+                selection = TextRange(text.length)
+            )
+        )
     }
-    var lastSyncedText by remember { mutableStateOf(text) }
+    var lastSyncedText by remember(syncKey) { mutableStateOf(text) }
+    var isFocused by remember { mutableStateOf(false) }
 
     // Sync only genuine external updates (Clear button, Voice Search, tab change, suggestion tap)
-    LaunchedEffect(text) {
+    // and never overwrite the user's cursor/selection when text already matches.
+    LaunchedEffect(text, syncKey) {
         if (text != lastSyncedText) {
+            val previousText = fieldValue.text
             lastSyncedText = text
-            if (fieldValue.text != text) {
+            if (previousText != text) {
+                val nextSelection = if (text.isEmpty() || !isFocused) {
+                    TextRange(text.length)
+                } else {
+                    TextRange(
+                        start = fieldValue.selection.start.coerceIn(0, text.length),
+                        end = fieldValue.selection.end.coerceIn(0, text.length)
+                    )
+                }
                 fieldValue = TextFieldValue(
                     text = text,
-                    selection = TextRange(text.length)
+                    selection = nextSelection
                 )
             }
         }
@@ -91,7 +110,9 @@ fun ScrollableUrlTextField(
         decorationBox = { innerTextField ->
             Box(
                 contentAlignment = Alignment.CenterStart,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 4.dp)
             ) {
                 if (fieldValue.text.isEmpty() && placeholderText.isNotEmpty()) {
                     Text(
@@ -106,7 +127,10 @@ fun ScrollableUrlTextField(
         },
         modifier = modifier
             .fillMaxWidth()
-            .onFocusChanged { state -> onFocusChanged(state.isFocused) }
+            .onFocusChanged { state ->
+                isFocused = state.isFocused
+                onFocusChanged(state.isFocused)
+            }
             .let { base ->
                 if (inputTestTag != null) base.testTag(inputTestTag) else base
             }

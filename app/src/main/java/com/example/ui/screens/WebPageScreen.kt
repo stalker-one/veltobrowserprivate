@@ -984,9 +984,9 @@ private fun WebLoadProgressBar(
 }
 
 /**
- * Lightweight FrameLayout wrapper that detects single-finger pull-down gestures ONLY when
- * the child WebView is already scrolled to the very top (scrollY == 0 and !canScrollVertically(-1)).
- * Never intercepts upward scrolls, horizontal carousels, taps, or multi-touch pinch zoom.
+ * Robust FrameLayout wrapper that detects single-finger pull-down gestures ONLY when
+ * the child WebView is already scrolled to the very top (scrollY == 0 and !canScrollVertically(-1)),
+ * and no active text selection, editable field, long-press, or scrolled nested container owns the gesture.
  */
 private class PullToRefreshWebContainer(
     context: Context,
@@ -996,13 +996,19 @@ private class PullToRefreshWebContainer(
     private val onTriggerRefresh: () -> Unit
 ) : FrameLayout(context) {
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
+    private val longPressTimeoutMs = ViewConfiguration.getLongPressTimeout().toLong()
     var attachedWebView: WebView? = null
         private set
 
+    private var activePointerId = MotionEvent.INVALID_POINTER_ID
     private var startX = 0f
     private var startY = 0f
+    private var downTimeMs = 0L
     private var trackingPull = false
     private var isPulling = false
+    private var cancelDispatchedToChild = false
+    private var blockedByWebContent = false
+    private var probeGeneration = 0
 
     fun attachWebView(webView: WebView) {
         attachedWebView = webView
@@ -1016,40 +1022,108 @@ private class PullToRefreshWebContainer(
         )
     }
 
+    private fun probeNestedScrollOrSelection(wv: WebView, touchX: Float, touchY: Float) {
+        val gen = ++probeGeneration
+        blockedByWebContent = false
+        val density = resources.displayMetrics.density.coerceAtLeast(1f)
+        val cssX = (touchX / density).toInt()
+        val cssY = (touchY / density).toInt()
+        val script = """
+            (function(){
+              try {
+                var sel = window.getSelection ? window.getSelection() : null;
+                if (sel && sel.toString().length > 0) return true;
+                var el = document.elementFromPoint($cssX, $cssY);
+                while (el && el !== document.body && el !== document.documentElement) {
+                  var tag = (el.tagName || '').toLowerCase();
+                  if (tag === 'input' || tag === 'textarea' || tag === 'select' || el.isContentEditable) return true;
+                  var st = window.getComputedStyle(el);
+                  var oy = st ? st.overflowY : '';
+                  if ((oy === 'auto' || oy === 'scroll' || oy === 'overlay') && el.scrollTop > 1) return true;
+                  el = el.parentElement;
+                }
+                return false;
+              } catch(e) { return false; }
+            })();
+        """.trimIndent()
+        runCatching {
+            wv.evaluateJavascript(script) { result ->
+                if (gen == probeGeneration && result == "true") {
+                    blockedByWebContent = true
+                    if (!isPulling) {
+                        trackingPull = false
+                    }
+                }
+            }
+        }
+    }
+
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         val wv = attachedWebView
         if (wv == null || isCurrentlyRefreshing()) {
             resetPull()
             return super.dispatchTouchEvent(ev)
         }
+        // Never hijack desktop mouse drags / right-drag gestures or trackpad selection
+        if (ev.pointerCount > 0 && ev.getToolType(0) == MotionEvent.TOOL_TYPE_MOUSE) {
+            resetPull()
+            return super.dispatchTouchEvent(ev)
+        }
+
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                activePointerId = ev.getPointerId(0)
                 startX = ev.x
                 startY = ev.y
-                trackingPull = wv.scrollY <= 0 && !wv.canScrollVertically(-1)
+                downTimeMs = ev.eventTime
                 isPulling = false
+                cancelDispatchedToChild = false
+                trackingPull = wv.scrollY <= 0 && !wv.canScrollVertically(-1)
+                if (trackingPull) {
+                    probeNestedScrollOrSelection(wv, ev.x, ev.y)
+                }
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
-                // Multi-touch (pinch zoom) — cancel pull gesture immediately
+                // Multi-touch (pinch zoom) — immediately release pull tracking to WebView
                 resetPull()
             }
+            MotionEvent.ACTION_POINTER_UP -> {
+                val liftedPointerId = ev.getPointerId(ev.actionIndex)
+                if (liftedPointerId == activePointerId) {
+                    resetPull()
+                }
+            }
             MotionEvent.ACTION_MOVE -> {
-                if (trackingPull) {
-                    val dx = ev.x - startX
-                    val dy = ev.y - startY
-                    if (!isPulling) {
-                        if (dy < -touchSlop || kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.25f) {
-                            trackingPull = false
-                        } else if (dy > touchSlop * 1.8f && wv.scrollY <= 0 && !wv.canScrollVertically(-1)) {
-                            isPulling = true
+                if (trackingPull && activePointerId != MotionEvent.INVALID_POINTER_ID) {
+                    val idx = ev.findPointerIndex(activePointerId)
+                    if (idx < 0) {
+                        resetPull()
+                    } else {
+                        val dx = ev.getX(idx) - startX
+                        val dy = ev.getY(idx) - startY
+                        if (!isPulling) {
+                            val heldTooLong = (ev.eventTime - downTimeMs) >= longPressTimeoutMs
+                            if (blockedByWebContent || heldTooLong ||
+                                dy < -touchSlop ||
+                                kotlin.math.abs(dx) > kotlin.math.abs(dy) * 0.85f
+                            ) {
+                                trackingPull = false
+                            } else if (dy > touchSlop * 2f && wv.scrollY <= 0 && !wv.canScrollVertically(-1)) {
+                                isPulling = true
+                                if (!cancelDispatchedToChild) {
+                                    cancelDispatchedToChild = true
+                                    val cancelEv = MotionEvent.obtain(ev).apply {
+                                        action = MotionEvent.ACTION_CANCEL
+                                    }
+                                    super.dispatchTouchEvent(cancelEv)
+                                    cancelEv.recycle()
+                                }
+                            }
                         }
-                    }
-                    if (isPulling) {
-                        val effectiveDy = (dy - touchSlop * 1.8f).coerceAtLeast(0f)
-                        val fraction = (effectiveDy * 0.55f / triggerDistancePx).coerceIn(0f, 1.35f)
-                        onPullProgress(fraction)
-                        // Swallow downward pull so WebView overscroll glow doesn't fight indicator
-                        if (dy > touchSlop * 2f) {
+                        if (isPulling) {
+                            val effectiveDy = (dy - touchSlop * 2f).coerceAtLeast(0f)
+                            val fraction = (effectiveDy * 0.55f / triggerDistancePx).coerceIn(0f, 1.35f)
+                            onPullProgress(fraction)
                             return true
                         }
                     }
@@ -1057,19 +1131,17 @@ private class PullToRefreshWebContainer(
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 if (isPulling) {
-                    val dy = ev.y - startY
-                    val effectiveDy = (dy - touchSlop * 1.8f).coerceAtLeast(0f)
-                    val fraction = (effectiveDy * 0.55f / triggerDistancePx)
-                    isPulling = false
-                    trackingPull = false
-                    if (ev.actionMasked == MotionEvent.ACTION_UP && fraction >= 1f) {
+                    val idx = if (activePointerId != MotionEvent.INVALID_POINTER_ID) {
+                        ev.findPointerIndex(activePointerId)
+                    } else -1
+                    val dy = if (idx >= 0) ev.getY(idx) - startY else 0f
+                    val effectiveDy = (dy - touchSlop * 2f).coerceAtLeast(0f)
+                    val fraction = effectiveDy * 0.55f / triggerDistancePx
+                    val shouldRefresh = ev.actionMasked == MotionEvent.ACTION_UP && fraction >= 1f
+                    resetPull(notifyReset = !shouldRefresh)
+                    if (shouldRefresh) {
                         onTriggerRefresh()
-                    } else {
-                        onPullProgress(0f)
                     }
-                    val cancelEvent = MotionEvent.obtain(ev).apply { action = MotionEvent.ACTION_CANCEL }
-                    super.dispatchTouchEvent(cancelEvent)
-                    cancelEvent.recycle()
                     return true
                 }
                 resetPull()
@@ -1078,11 +1150,14 @@ private class PullToRefreshWebContainer(
         return super.dispatchTouchEvent(ev)
     }
 
-    private fun resetPull() {
-        if (isPulling) {
+    private fun resetPull(notifyReset: Boolean = true) {
+        if (isPulling && notifyReset) {
             onPullProgress(0f)
         }
+        activePointerId = MotionEvent.INVALID_POINTER_ID
         trackingPull = false
         isPulling = false
+        cancelDispatchedToChild = false
+        blockedByWebContent = false
     }
 }

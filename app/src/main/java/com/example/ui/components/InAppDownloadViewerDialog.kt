@@ -16,15 +16,19 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -59,11 +63,14 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -95,6 +102,7 @@ import com.example.ui.theme.VeltoBlue
 import com.example.ui.theme.WarningAmber
 import java.util.Locale
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @Composable
 fun InAppDownloadViewerDialog(
@@ -372,78 +380,182 @@ private fun PdfViewerBody(
     initialPreview: InAppFileContent.PdfDocumentPreview
 ) {
     val context = LocalContext.current
-    var currentPage by remember { mutableIntStateOf(0) }
-    var currentBitmap by remember(initialPreview) { mutableStateOf<Bitmap?>(initialPreview.firstPageBitmap) }
-    var isRendering by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val pageCount = initialPreview.pageCount.coerceAtLeast(1)
+    val listState = rememberLazyListState()
+    val pageCache = remember(localFilePath, initialPreview) {
+        mutableStateMapOf<Int, Bitmap>().apply {
+            initialPreview.firstPageBitmap?.let { put(0, it) }
+        }
+    }
+    var zoomScale by remember { mutableFloatStateOf(1f) }
+    var panX by remember { mutableFloatStateOf(0f) }
 
-    LaunchedEffect(currentPage, localFilePath) {
-        if (currentPage == 0 && initialPreview.firstPageBitmap != null) {
-            currentBitmap = initialPreview.firstPageBitmap
-            return@LaunchedEffect
+    val currentPage by remember {
+        derivedStateOf {
+            val layoutInfo = listState.layoutInfo
+            val visible = layoutInfo.visibleItemsInfo
+            if (visible.isEmpty()) 0
+            else {
+                val viewportCenter = (layoutInfo.viewportStartOffset + layoutInfo.viewportEndOffset) / 2
+                visible.minByOrNull { item ->
+                    kotlin.math.abs((item.offset + item.size / 2) - viewportCenter)
+                }?.index ?: listState.firstVisibleItemIndex
+            }
         }
-        isRendering = true
-        val bmp = InAppFileReader.renderPdfPage(context, localFilePath, currentPage)
-        if (bmp != null) {
-            currentBitmap = bmp
+    }
+
+    // Evict far-away pages to keep RAM usage bounded on large documents
+    LaunchedEffect(currentPage) {
+        if (pageCache.size > 10) {
+            val keysToRemove = pageCache.keys.filter { kotlin.math.abs(it - currentPage) > 4 }
+            keysToRemove.forEach { pageCache.remove(it) }
         }
-        isRendering = false
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
         Box(
-            contentAlignment = Alignment.Center,
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
                 .background(Color(0xFF1A1D24))
-                .verticalScroll(rememberScrollState())
-                .padding(12.dp)
+                .pointerInput(Unit) {
+                    detectTapGestures(
+                        onDoubleTap = {
+                            if (zoomScale > 1.1f) {
+                                zoomScale = 1f
+                                panX = 0f
+                            } else {
+                                zoomScale = 1.85f
+                            }
+                        }
+                    )
+                }
         ) {
-            val bmp = currentBitmap
-            if (bmp != null) {
-                Image(
-                    bitmap = bmp.asImageBitmap(),
-                    contentDescription = "PDF page ${currentPage + 1}",
-                    contentScale = ContentScale.FillWidth,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
-                )
+            LazyColumn(
+                state = listState,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag("pdf_pages_list")
+                    .graphicsLayer(
+                        scaleX = zoomScale,
+                        scaleY = zoomScale,
+                        translationX = panX
+                    )
+            ) {
+                items(count = pageCount, key = { it }) { pageIndex ->
+                    val ratio = initialPreview.pageAspectRatios.getOrNull(pageIndex) ?: 0.707f
+                    val bitmap = pageCache[pageIndex]
+
+                    LaunchedEffect(pageIndex, localFilePath, bitmap == null) {
+                        if (bitmap == null) {
+                            val rendered = InAppFileReader.renderPdfPage(
+                                context = context,
+                                localFilePath = localFilePath,
+                                pageIndex = pageIndex
+                            )
+                            if (rendered != null) {
+                                pageCache[pageIndex] = rendered
+                            }
+                        }
+                    }
+
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(ratio.coerceIn(0.35f, 2.5f))
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color.White)
+                    ) {
+                        if (bitmap != null) {
+                            Image(
+                                bitmap = bitmap.asImageBitmap(),
+                                contentDescription = "PDF page ${pageIndex + 1} of $pageCount",
+                                contentScale = ContentScale.FillBounds,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                CircularProgressIndicator(
+                                    color = VeltoBlue,
+                                    modifier = Modifier.size(28.dp)
+                                )
+                                Spacer(Modifier.height(8.dp))
+                                Text(
+                                    text = "Page ${pageIndex + 1}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Color(0xFF4B5563)
+                                )
+                            }
+                        }
+                    }
+                }
             }
-            if (isRendering) {
-                CircularProgressIndicator(color = VeltoBlue)
+
+            if (pageCount > 1) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color.Black.copy(alpha = 0.68f),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(12.dp)
+                        .testTag("pdf_page_badge")
+                ) {
+                    Text(
+                        text = "${currentPage + 1} / $pageCount",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    )
+                }
             }
         }
 
         Surface(
             color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 2.dp
+            tonalElevation = 3.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .padding(horizontal = 14.dp, vertical = 8.dp)
             ) {
                 OutlinedButton(
-                    onClick = { if (currentPage > 0) currentPage-- },
-                    enabled = currentPage > 0
+                    onClick = {
+                        val target = (currentPage - 1).coerceAtLeast(0)
+                        scope.launch { listState.animateScrollToItem(target) }
+                    },
+                    enabled = currentPage > 0,
+                    modifier = Modifier.testTag("pdf_prev_page_button")
                 ) {
-                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, null)
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Previous page")
                     Text("Prev")
                 }
                 Text(
-                    text = "Page ${currentPage + 1} of ${initialPreview.pageCount}",
+                    text = "Page ${currentPage + 1} of $pageCount",
                     style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.testTag("pdf_page_counter")
                 )
                 OutlinedButton(
-                    onClick = { if (currentPage < initialPreview.pageCount - 1) currentPage++ },
-                    enabled = currentPage < initialPreview.pageCount - 1
+                    onClick = {
+                        val target = (currentPage + 1).coerceAtMost(pageCount - 1)
+                        scope.launch { listState.animateScrollToItem(target) }
+                    },
+                    enabled = currentPage < pageCount - 1,
+                    modifier = Modifier.testTag("pdf_next_page_button")
                 ) {
                     Text("Next")
-                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null)
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Next page")
                 }
             }
         }

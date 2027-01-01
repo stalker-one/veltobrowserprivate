@@ -211,7 +211,7 @@ fun DesktopBrowserShell(
     onToggleDistractionFreeMode: () -> Unit = {},
     content: @Composable () -> Unit
 ) {
-    var omniboxText by rememberSaveable(activeTab.id, activeTab.url) { mutableStateOf(activeTab.url) }
+    var omniboxText by rememberSaveable(activeTab.id) { mutableStateOf(activeTab.url) }
     var omniboxFocused by remember { mutableStateOf(false) }
     var showDesktopVaultMenu by remember { mutableStateOf(false) }
     var showRightPanel by rememberSaveable { mutableStateOf(true) }
@@ -253,8 +253,10 @@ fun DesktopBrowserShell(
         derivedStateOf { uiState.bookmarks.take(10) }
     }
 
-    LaunchedEffect(activeTab.url) {
-        omniboxText = activeTab.url
+    LaunchedEffect(activeTab.id, activeTab.url) {
+        if (!omniboxFocused) {
+            omniboxText = activeTab.url
+        }
     }
 
     BoxWithConstraints(
@@ -462,6 +464,7 @@ fun DesktopBrowserShell(
                         ScrollableUrlTextField(
                             text = omniboxText,
                             onTextChange = { omniboxText = it },
+                            syncKey = activeTab.id,
                             placeholderText = "Search or enter URL...",
                             inputTestTag = "desktop_omnibox_input",
                             textStyle = MaterialTheme.typography.bodyMedium.copy(
@@ -469,7 +472,12 @@ fun DesktopBrowserShell(
                             ),
                             imeAction = ImeAction.Go,
                             onImeAction = { onNavigateInput(omniboxText) },
-                            onFocusChanged = { omniboxFocused = it },
+                            onFocusChanged = { focused ->
+                                omniboxFocused = focused
+                                if (!focused && omniboxText != activeTab.url) {
+                                    omniboxText = activeTab.url
+                                }
+                            },
                             modifier = Modifier.weight(1f).focusRequester(omniboxFocusRequester)
                         )
 

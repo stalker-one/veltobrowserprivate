@@ -17,6 +17,8 @@ import java.io.InputStream
 import java.util.Locale
 import java.util.zip.ZipInputStream
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 enum class InAppFileKind {
@@ -52,7 +54,8 @@ sealed interface InAppFileContent {
 
     data class PdfDocumentPreview(
         val pageCount: Int,
-        val firstPageBitmap: Bitmap?
+        val firstPageBitmap: Bitmap?,
+        val pageAspectRatios: List<Float> = emptyList()
     ) : InAppFileContent
 
     data class MediaPreview(
@@ -186,33 +189,37 @@ object InAppFileReader {
         )
     }
 
+    private val pdfRenderMutex = Mutex()
+
     suspend fun renderPdfPage(
         context: Context,
         localFilePath: String?,
         pageIndex: Int,
-        maxWidthPx: Int = 1440
+        maxWidthPx: Int = 1280
     ): Bitmap? = withContext(Dispatchers.IO) {
         if (localFilePath.isNullOrBlank()) return@withContext null
-        var pfd: ParcelFileDescriptor? = null
-        var renderer: PdfRenderer? = null
-        try {
-            pfd = openParcelFileDescriptor(context, localFilePath) ?: return@withContext null
-            renderer = PdfRenderer(pfd)
-            if (pageIndex < 0 || pageIndex >= renderer.pageCount) return@withContext null
-            renderer.openPage(pageIndex).use { page ->
-                val scale = (maxWidthPx.toFloat() / page.width.coerceAtLeast(1)).coerceIn(1f, 2.5f)
-                val targetW = (page.width * scale).toInt().coerceAtLeast(1)
-                val targetH = (page.height * scale).toInt().coerceAtLeast(1)
-                val bitmap = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
-                Canvas(bitmap).drawColor(Color.WHITE)
-                page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                bitmap
+        pdfRenderMutex.withLock {
+            var pfd: ParcelFileDescriptor? = null
+            var renderer: PdfRenderer? = null
+            try {
+                pfd = openParcelFileDescriptor(context, localFilePath) ?: return@withLock null
+                renderer = PdfRenderer(pfd)
+                if (pageIndex < 0 || pageIndex >= renderer.pageCount) return@withLock null
+                renderer.openPage(pageIndex).use { page ->
+                    val scale = (maxWidthPx.toFloat() / page.width.coerceAtLeast(1)).coerceIn(0.8f, 2.2f)
+                    val targetW = (page.width * scale).toInt().coerceAtLeast(1)
+                    val targetH = (page.height * scale).toInt().coerceAtLeast(1)
+                    val bitmap = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
+                    Canvas(bitmap).drawColor(Color.WHITE)
+                    page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                    bitmap
+                }
+            } catch (_: Exception) {
+                null
+            } finally {
+                runCatching { renderer?.close() }
+                runCatching { pfd?.close() }
             }
-        } catch (_: Exception) {
-            null
-        } finally {
-            runCatching { renderer?.close() }
-            runCatching { pfd?.close() }
         }
     }
 
@@ -227,16 +234,40 @@ object InAppFileReader {
             if (count <= 0) {
                 return InAppFileContent.ErrorPreview("PDF document has 0 pages.")
             }
+            var firstRatio = 0.707f // default A4 width / height
             val firstBitmap = renderer.openPage(0).use { page ->
-                val scale = (1440f / page.width.coerceAtLeast(1)).coerceIn(1f, 2.5f)
-                val w = (page.width * scale).toInt().coerceAtLeast(1)
-                val h = (page.height * scale).toInt().coerceAtLeast(1)
+                val pw = page.width.coerceAtLeast(1)
+                val ph = page.height.coerceAtLeast(1)
+                firstRatio = (pw.toFloat() / ph.toFloat()).coerceIn(0.35f, 2.5f)
+                val scale = (1280f / pw).coerceIn(0.8f, 2.2f)
+                val w = (pw * scale).toInt().coerceAtLeast(1)
+                val h = (ph * scale).toInt().coerceAtLeast(1)
                 Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { bmp ->
                     Canvas(bmp).drawColor(Color.WHITE)
                     page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                 }
             }
-            InAppFileContent.PdfDocumentPreview(pageCount = count, firstPageBitmap = firstBitmap)
+            val ratios = ArrayList<Float>(count)
+            ratios.add(firstRatio)
+            // Read aspect ratios for up to 150 pages so unloaded cards have stable heights during fast scroll
+            val maxRatioProbe = count.coerceAtMost(150)
+            for (idx in 1 until maxRatioProbe) {
+                val ratio = runCatching {
+                    renderer.openPage(idx).use { p ->
+                        (p.width.coerceAtLeast(1).toFloat() / p.height.coerceAtLeast(1).toFloat())
+                            .coerceIn(0.35f, 2.5f)
+                    }
+                }.getOrDefault(firstRatio)
+                ratios.add(ratio)
+            }
+            while (ratios.size < count) {
+                ratios.add(firstRatio)
+            }
+            InAppFileContent.PdfDocumentPreview(
+                pageCount = count,
+                firstPageBitmap = firstBitmap,
+                pageAspectRatios = ratios
+            )
         } catch (e: Exception) {
             InAppFileContent.ErrorPreview(e.localizedMessage ?: "Failed to render PDF in-app.")
         } finally {

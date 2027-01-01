@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -326,8 +328,12 @@ fun AndroidBrowserShell(
             enter = fadeIn(),
             exit = fadeOut()
         ) {
+            val overlayInitialQuery = remember(showSearchOverlay, activeTab.id) {
+                if (activeTab.url.startsWith("velto://")) "" else activeTab.url
+            }
             TapToSearchOverlay(
-                initialQuery = if (activeTab.url.startsWith("velto://")) "" else activeTab.url,
+                initialQuery = overlayInitialQuery,
+                sessionKey = activeTab.id,
                 uiState = uiState,
                 isIncognito = isIncognito,
                 autoStartVoice = autoStartVoice,
@@ -891,6 +897,7 @@ private fun AndroidBottomNavBar(
 @Composable
 private fun TapToSearchOverlay(
     initialQuery: String,
+    sessionKey: String = "",
     uiState: BrowserUiState,
     isIncognito: Boolean = false,
     autoStartVoice: Boolean,
@@ -901,7 +908,7 @@ private fun TapToSearchOverlay(
     onShowToast: (String) -> Unit,
     onOpenQrScanner: () -> Unit
 ) {
-    var query by rememberSaveable(initialQuery) { mutableStateOf(initialQuery) }
+    var query by remember(sessionKey) { mutableStateOf(initialQuery) }
 
     val voiceController = rememberVoiceSearchController(
         onPartialResult = { partial -> query = partial },
@@ -956,6 +963,7 @@ private fun TapToSearchOverlay(
             .fillMaxSize()
             .statusBarsPadding()
             .navigationBarsPadding()
+            .imePadding()
     ) {
         Column(
             modifier = Modifier
@@ -972,13 +980,13 @@ private fun TapToSearchOverlay(
                     border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary),
                     modifier = Modifier
                         .weight(1f)
-                        .height(54.dp)
+                        .heightIn(min = 52.dp)
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
-                            .fillMaxSize()
-                            .padding(start = 14.dp, end = 4.dp)
+                            .fillMaxWidth()
+                            .padding(start = 14.dp, end = 4.dp, top = 2.dp, bottom = 2.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Search,
@@ -990,6 +998,7 @@ private fun TapToSearchOverlay(
                         ScrollableUrlTextField(
                             text = query,
                             onTextChange = { query = it },
+                            syncKey = sessionKey,
                             placeholderText = "Search ${uiState.settings.searchEngine.label} or enter URL...",
                             inputTestTag = "search_overlay_input",
                             textStyle = MaterialTheme.typography.bodyLarge.copy(

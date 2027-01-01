@@ -10,11 +10,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -143,7 +145,9 @@ fun VeltoSidebarDrawerContent(
         drawerContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 1f),
         drawerContentColor = MaterialTheme.colorScheme.onSurface,
         drawerTonalElevation = 0.dp,
-        modifier = Modifier.width(304.dp)
+        modifier = Modifier
+            .fillMaxWidth(0.82f)
+            .widthIn(max = 336.dp)
     ) {
         Column(
             modifier = Modifier
@@ -151,19 +155,19 @@ fun VeltoSidebarDrawerContent(
                 .statusBarsPadding()
                 .navigationBarsPadding()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 14.dp, vertical = 12.dp)
+                .padding(horizontal = 10.dp, vertical = 8.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 4.dp, vertical = 4.dp)
+                    .padding(horizontal = 2.dp, vertical = 2.dp)
             ) {
                 VeltoCompassLogo(
-                    size = 32.dp,
+                    size = 30.dp,
                     isIncognito = isIncognito
                 )
-                Spacer(Modifier.width(10.dp))
+                Spacer(Modifier.width(8.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -283,16 +287,16 @@ fun VeltoSidebarDrawerContent(
                 }
             }
 
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(6.dp))
             HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f))
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(6.dp))
 
             Text(
                 text = "NAVIGATION",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
             )
 
             pages.forEach { entry ->
@@ -336,7 +340,7 @@ fun VeltoSidebarDrawerContent(
                         selectedTextColor = MaterialTheme.colorScheme.onPrimaryContainer
                     ),
                     modifier = Modifier
-                        .padding(vertical = 2.dp)
+                        .heightIn(min = 48.dp, max = 48.dp)
                         .testTag("sidebar_${entry.url.removePrefix("velto://")}")
                 )
             }
@@ -374,20 +378,20 @@ fun VeltoSidebarDrawerContent(
                     )
                 },
                 modifier = Modifier
-                    .padding(vertical = 2.dp)
+                    .heightIn(min = 48.dp, max = 48.dp)
                     .testTag("sidebar_shield_dashboard")
             )
 
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(6.dp))
             HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f))
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(6.dp))
 
             Text(
                 text = "QUICK CONTROLS",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
             )
 
             Row(

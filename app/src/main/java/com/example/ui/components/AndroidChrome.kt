@@ -60,6 +60,7 @@ import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.FindInPage
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -622,10 +623,27 @@ private fun AndroidAddressBar(
                         .padding(start = 12.dp, end = if (isWideBar) 4.dp else 2.dp)
                         .testTag("android_address_bar")
                 ) {
+                    val isHttpsPage = url.startsWith("https://", ignoreCase = true)
+                    val isInsecureHttpPage = url.startsWith("http://", ignoreCase = true)
                     Icon(
-                        imageVector = if (isIncognito) Icons.Outlined.VisibilityOff else Icons.Filled.Lock,
-                        contentDescription = "Security status",
-                        tint = if (isIncognito) IncognitoAccent else ShieldEmerald,
+                        imageVector = when {
+                            isIncognito -> Icons.Outlined.VisibilityOff
+                            isHttpsPage -> Icons.Filled.Lock
+                            isInsecureHttpPage -> Icons.Outlined.LockOpen
+                            else -> Icons.Filled.Shield
+                        },
+                        contentDescription = when {
+                            isIncognito -> "Incognito stealth session"
+                            isHttpsPage -> "Secure HTTPS connection"
+                            isInsecureHttpPage -> "Not secure HTTP connection"
+                            else -> "Internal Velto page"
+                        },
+                        tint = when {
+                            isIncognito -> IncognitoAccent
+                            isHttpsPage -> ShieldEmerald
+                            isInsecureHttpPage -> WarningAmber
+                            else -> MaterialTheme.colorScheme.primary
+                        },
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(Modifier.width(8.dp))
@@ -1506,6 +1524,7 @@ private fun MenuGridTile(
         shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 1f),
         modifier = modifier
+            .minimumInteractiveComponentSize()
             .clip(MaterialTheme.shapes.medium)
             .clickable { onClick() }
             .testTag("bottom_menu_${label.lowercase().replace(" ", "_")}")

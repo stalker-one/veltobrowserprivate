@@ -249,4 +249,64 @@ class WebCompatAndFloorpTest {
         assertEquals(100, engine.progressForTab(tabId))
         assertFalse(engine.activeTab.isLoading)
     }
+
+    @Test
+    fun omniboxParsingHandlesLocalhostIpv4Ipv6PortsIdnQueriesAndUnsafeSchemes() {
+        val engine = com.example.model.SearchEngine.GOOGLE
+
+        assertEquals("velto://start", BrowserEngineState.resolveOmniboxInput("   ", engine))
+        assertEquals("velto://settings", BrowserEngineState.resolveOmniboxInput("VELTO://Settings", engine))
+        assertEquals("http://localhost:3000/app", BrowserEngineState.resolveOmniboxInput("localhost:3000/app", engine))
+        assertEquals("http://localhost", BrowserEngineState.resolveOmniboxInput("localhost", engine))
+        assertEquals("http://127.0.0.1:8080", BrowserEngineState.resolveOmniboxInput("127.0.0.1:8080", engine))
+        assertEquals("http://192.168.1.1/admin", BrowserEngineState.resolveOmniboxInput("192.168.1.1/admin", engine))
+        assertEquals("http://[::1]:5173", BrowserEngineState.resolveOmniboxInput("[::1]:5173", engine))
+        assertEquals("https://studiosehat.com/", BrowserEngineState.resolveOmniboxInput("  studiosehat.com/  ", engine))
+        assertEquals("https://münchen.de/info?a=1", BrowserEngineState.resolveOmniboxInput("münchen.de/info?a=1", engine))
+        assertEquals("https://example.com:8443/path", BrowserEngineState.resolveOmniboxInput("https://example.com:8443/path", engine))
+
+        val searchResult = BrowserEngineState.resolveOmniboxInput("how to bake sourdough", engine)
+        assertTrue(searchResult.startsWith("https://"))
+        assertTrue(searchResult.contains("sourdough"))
+
+        val jsAttempt = BrowserEngineState.resolveOmniboxInput("javascript:alert(1)", engine)
+        assertFalse(jsAttempt.startsWith("javascript:"))
+        assertTrue(jsAttempt.startsWith("https://"))
+
+        val dataAttempt = BrowserEngineState.resolveOmniboxInput("data:text/html,<script>alert(1)</script>", engine)
+        assertFalse(dataAttempt.startsWith("data:"))
+    }
+
+    @Test
+    fun localAndPrivateHostsSkipForcedHttpsUpgrade() {
+        assertTrue(WebViewPool.isLocalOrPrivateHost("localhost"))
+        assertTrue(WebViewPool.isLocalOrPrivateHost("127.0.0.1"))
+        assertTrue(WebViewPool.isLocalOrPrivateHost("10.0.2.2"))
+        assertTrue(WebViewPool.isLocalOrPrivateHost("[::1]"))
+        assertTrue(WebViewPool.isLocalOrPrivateHost("192.168.1.42"))
+        assertTrue(WebViewPool.isLocalOrPrivateHost("172.16.0.5"))
+        assertTrue(WebViewPool.isLocalOrPrivateHost("172.31.255.1"))
+        assertFalse(WebViewPool.isLocalOrPrivateHost("172.15.0.1"))
+        assertFalse(WebViewPool.isLocalOrPrivateHost("172.32.0.1"))
+        assertFalse(WebViewPool.isLocalOrPrivateHost("studiosehat.com"))
+    }
+
+    @Test
+    fun closingLoadingTabClearsFindAndProgressAndRecordsRecentlyClosed() {
+        val engine = BrowserEngineState()
+        val firstId = engine.activeTabId
+        engine.createNewTab("https://example.org/article", isIncognito = false)
+        val secondId = engine.activeTabId
+        engine.updateActiveWebMetadata(secondId, "Example Article", isLoading = true, currentUrl = "https://example.org/article", progress = 42)
+        assertEquals(42, engine.progressForTab(secondId))
+
+        engine.setFindInPageVisible(true)
+        engine.closeTab(secondId)
+
+        assertEquals(firstId, engine.activeTabId)
+        assertFalse(engine.showFindInPage)
+        assertEquals(100, engine.progressForTab(secondId))
+        assertTrue(engine.canReopenClosedTab)
+        assertEquals("https://example.org/article", engine.recentlyClosedTabs.first().url)
+    }
 }

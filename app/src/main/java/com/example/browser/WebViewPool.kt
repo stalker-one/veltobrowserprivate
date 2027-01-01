@@ -28,6 +28,7 @@ import android.webkit.WebResourceError
 import android.net.Uri
 import android.webkit.GeolocationPermissions
 import android.webkit.PermissionRequest
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.ValueCallback
 import com.example.data.PasswordVaultStore
 import com.example.model.DetectedMediaItem
@@ -1227,11 +1228,7 @@ object WebViewPool {
                                 val flags = extensionFlagsProvider()
                                 val targetUri = runCatching { Uri.parse(target) }.getOrNull()
                                 val host = targetUri?.host?.lowercase()?.removePrefix("www.").orEmpty()
-                                val isLocalHost = host == "localhost" ||
-                                    host == "127.0.0.1" ||
-                                    host == "10.0.2.2" ||
-                                    host.startsWith("192.168.") ||
-                                    host.startsWith("10.")
+                                val isLocalHost = isLocalOrPrivateHost(host)
                                 if (flags.httpsOnlyEnabled && host.isNotBlank() && !isLocalHost) {
                                     val upgraded = target.replaceFirst(Regex("^http://", RegexOption.IGNORE_CASE), "https://")
                                     onTrackerBlocked(ShieldBlockCategory.HTTPS_UPGRADE, host, 0L)
@@ -1383,6 +1380,36 @@ object WebViewPool {
                         )
                     )
                     onMetadataUpdate("Threat Blocked", false, failUrl, 100)
+                }
+
+                override fun onRenderProcessGone(
+                    view: WebView?,
+                    detail: RenderProcessGoneDetail?
+                ): Boolean {
+                    val crashedUrl = view?.url.orEmpty()
+                    val crashed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        detail?.didCrash() == true
+                    } else false
+                    // Evict the dead WebView safely so subsequent reloads create a fresh instance
+                    pool.remove(tabId)
+                    contextWrappers.remove(tabId)
+                    if (view != null) {
+                        synchronized(appliedConfigs) { appliedConfigs.remove(view) }
+                        runCatching { (view.parent as? android.view.ViewGroup)?.removeView(view) }
+                        runCatching { view.destroy() }
+                    }
+                    onPageError(
+                        VeltoPageError(
+                            url = crashedUrl,
+                            codeLabel = "VELTO-RENDERER-01",
+                            title = if (crashed) "Page Renderer Crashed" else "Tab Paused for Memory",
+                            message = "This web page process stopped unexpectedly. Tap Retry to reload it safely.",
+                            isSslError = false
+                        )
+                    )
+                    onMetadataUpdate("Page Stopped", false, crashedUrl.ifBlank { null }, 100)
+                    // Return true to prevent Android from terminating the entire browser process
+                    return true
                 }
             }
 
@@ -2575,5 +2602,19 @@ object WebViewPool {
         } catch (_: Exception) {
             null
         }
+    }
+
+    internal fun isLocalOrPrivateHost(rawHost: String): Boolean {
+        val host = rawHost.trim().lowercase().removePrefix("[").removeSuffix("]")
+        if (host.isEmpty()) return false
+        if (host == "localhost" || host == "127.0.0.1" || host == "10.0.2.2" || host == "::1") {
+            return true
+        }
+        if (host.startsWith("192.168.") || host.startsWith("10.")) return true
+        if (host.startsWith("172.")) {
+            val secondOctet = host.removePrefix("172.").substringBefore('.').toIntOrNull()
+            if (secondOctet != null && secondOctet in 16..31) return true
+        }
+        return false
     }
 }

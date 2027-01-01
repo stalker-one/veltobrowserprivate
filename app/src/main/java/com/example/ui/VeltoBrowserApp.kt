@@ -901,6 +901,7 @@ private fun AuthenticatedVeltoBrowser(
                             onBack = onGoBack,
                             onForward = onGoForward,
                             onReload = reloadActiveTab,
+                            onStopLoading = engineState::stopLoadingCurrentTab,
                             onHome = onGoHome,
                             onToggleBookmark = onToggleActiveBookmark,
                             onToggleTheme = viewModel::toggleDarkMode,

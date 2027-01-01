@@ -1133,22 +1133,8 @@ class BrowserEngineState(
 
     fun consumeWebBundle(tabId: String): Bundle? = _savedWebBundles[tabId]
 
-    private fun resolveInputToUrl(input: String, engine: SearchEngine): String {
-        if (input.startsWith("velto://", ignoreCase = true)) {
-            return input.lowercase()
-        }
-        if (input.startsWith("http://", ignoreCase = true) ||
-            input.startsWith("https://", ignoreCase = true)
-        ) {
-            return input
-        }
-        val looksLikeDomain = !input.contains(" ") && input.contains(".") && input.length >= 4
-        if (looksLikeDomain) {
-            return "https://$input"
-        }
-        val encoded = URLEncoder.encode(input, "UTF-8")
-        return engine.searchUrlTemplate.replace("%s", encoded)
-    }
+    private fun resolveInputToUrl(input: String, engine: SearchEngine): String =
+        resolveOmniboxInput(input, engine)
 
     private fun stripUtmParams(rawUrl: String): String {
         return try {
@@ -1180,6 +1166,57 @@ class BrowserEngineState(
     }
 
     companion object {
+        private val IPV4_WITH_OPTIONAL_PORT_REGEX = Regex(
+            """^(\d{1,3}\.){3}\d{1,3}(:\d{1,5})?([/?#].*)?$"""
+        )
+        private val IPV6_WITH_OPTIONAL_PORT_REGEX = Regex(
+            """^\[[0-9a-fA-F:]+](:\d{1,5})?([/?#].*)?$"""
+        )
+        private val LOCALHOST_REGEX = Regex(
+            """^localhost(:\d{1,5})?([/?#].*)?$""",
+            RegexOption.IGNORE_CASE
+        )
+        private val UNSAFE_OMNIBOX_SCHEME_REGEX = Regex(
+            """^(javascript|vbscript|data|file):""",
+            RegexOption.IGNORE_CASE
+        )
+
+        internal fun resolveOmniboxInput(rawInput: String, engine: SearchEngine): String {
+            val input = rawInput.trim()
+            if (input.isEmpty()) return "velto://start"
+            if (input.startsWith("velto://", ignoreCase = true)) {
+                return input.lowercase()
+            }
+            if (input.startsWith("http://", ignoreCase = true) ||
+                input.startsWith("https://", ignoreCase = true)
+            ) {
+                return input
+            }
+            if (UNSAFE_OMNIBOX_SCHEME_REGEX.containsMatchIn(input)) {
+                val encoded = URLEncoder.encode(input, "UTF-8")
+                return engine.searchUrlTemplate.replace("%s", encoded)
+            }
+            if (LOCALHOST_REGEX.matches(input) || IPV4_WITH_OPTIONAL_PORT_REGEX.matches(input)) {
+                return "http://$input"
+            }
+            if (IPV6_WITH_OPTIONAL_PORT_REGEX.matches(input)) {
+                val isLoopback = input.startsWith("[::1]")
+                return if (isLoopback) "http://$input" else "https://$input"
+            }
+            val noWhitespace = input.none { it.isWhitespace() }
+            val hostPart = input.substringBefore('/').substringBefore('?').substringBefore('#')
+            val hasValidDot = hostPart.contains('.') &&
+                !hostPart.startsWith('.') &&
+                !hostPart.endsWith('.') &&
+                !hostPart.contains("..") &&
+                hostPart.length >= 4
+            if (noWhitespace && hasValidDot) {
+                return "https://$input"
+            }
+            val encoded = URLEncoder.encode(input, "UTF-8")
+            return engine.searchUrlTemplate.replace("%s", encoded)
+        }
+
         private const val KEY_TABS_JSON = "tabs_json"
         private const val KEY_ACTIVE_TAB_ID = "active_tab_id"
         private const val KEY_PLATFORM_MODE = "platform_mode"

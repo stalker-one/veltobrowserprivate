@@ -64,6 +64,7 @@ import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.FindInPage
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.LightMode
+import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.outlined.VisibilityOff
@@ -75,6 +76,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -148,6 +150,7 @@ fun DesktopBrowserShell(
     onBack: () -> Unit,
     onForward: () -> Unit,
     onReload: () -> Unit,
+    onStopLoading: () -> Unit = {},
     onHome: () -> Unit,
     onToggleBookmark: () -> Unit,
     onToggleTheme: () -> Unit,
@@ -339,19 +342,12 @@ fun DesktopBrowserShell(
                         .fillMaxWidth()
                         .padding(horizontal = 8.dp, vertical = 6.dp)
                 ) {
-                    IconButton(
-                        onClick = onOpenSidebar,
-                        modifier = Modifier
-                            .size(40.dp)
-                            .testTag("desktop_sidebar_menu_button")
-                    ) {
-                        Icon(Icons.Filled.Menu, contentDescription = "Open sidebar menu", modifier = Modifier.size(20.dp))
-                    }
+                    val isDesktopPageLoading = activeTab.isLoading && activeTab.url.startsWith("http", ignoreCase = true)
                     IconButton(
                         onClick = onBack,
                         enabled = canGoBack,
                         modifier = Modifier
-                            .size(40.dp)
+                            .minimumInteractiveComponentSize()
                             .testTag("desktop_back_button")
                     ) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", modifier = Modifier.size(20.dp))
@@ -360,24 +356,28 @@ fun DesktopBrowserShell(
                         onClick = onForward,
                         enabled = canGoForward,
                         modifier = Modifier
-                            .size(40.dp)
+                            .minimumInteractiveComponentSize()
                             .testTag("desktop_forward_button")
                     ) {
                         Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Forward", modifier = Modifier.size(20.dp))
                     }
                     IconButton(
-                        onClick = onReload,
+                        onClick = if (isDesktopPageLoading) onStopLoading else onReload,
                         modifier = Modifier
-                            .size(40.dp)
+                            .minimumInteractiveComponentSize()
                             .testTag("desktop_reload_button")
                     ) {
-                        Icon(Icons.Filled.Refresh, contentDescription = "Reload", modifier = Modifier.size(20.dp))
+                        Icon(
+                            imageVector = if (isDesktopPageLoading) Icons.Filled.Close else Icons.Filled.Refresh,
+                            contentDescription = if (isDesktopPageLoading) "Stop loading" else "Reload",
+                            modifier = Modifier.size(20.dp)
+                        )
                     }
                     if (showExtendedToolbar) {
                         IconButton(
                             onClick = onHome,
                             modifier = Modifier
-                                .size(40.dp)
+                                .minimumInteractiveComponentSize()
                                 .testTag("desktop_home_button")
                         ) {
                             Icon(Icons.Filled.Home, contentDescription = "Home", modifier = Modifier.size(20.dp))
@@ -404,10 +404,27 @@ fun DesktopBrowserShell(
                             )
                             .padding(horizontal = 12.dp)
                     ) {
+                        val isDesktopHttps = activeTab.url.startsWith("https://", ignoreCase = true)
+                        val isDesktopHttp = activeTab.url.startsWith("http://", ignoreCase = true)
                         Icon(
-                            imageVector = if (activeTab.isIncognito) Icons.Outlined.VisibilityOff else Icons.Filled.Lock,
-                            contentDescription = "Connection security",
-                            tint = if (activeTab.isIncognito) IncognitoAccent else ShieldEmerald,
+                            imageVector = when {
+                                activeTab.isIncognito -> Icons.Outlined.VisibilityOff
+                                isDesktopHttps -> Icons.Filled.Lock
+                                isDesktopHttp -> Icons.Outlined.LockOpen
+                                else -> Icons.Filled.Shield
+                            },
+                            contentDescription = when {
+                                activeTab.isIncognito -> "Incognito stealth session"
+                                isDesktopHttps -> "Secure HTTPS connection"
+                                isDesktopHttp -> "Not secure HTTP connection"
+                                else -> "Internal Velto page"
+                            },
+                            tint = when {
+                                activeTab.isIncognito -> IncognitoAccent
+                                isDesktopHttps -> ShieldEmerald
+                                isDesktopHttp -> WarningAmber
+                                else -> MaterialTheme.colorScheme.primary
+                            },
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(Modifier.width(8.dp))
@@ -791,7 +808,7 @@ fun DesktopBrowserShell(
                     IconButton(
                         onClick = { showRightPanel = !showRightPanel },
                         modifier = Modifier
-                            .size(40.dp)
+                            .minimumInteractiveComponentSize()
                             .testTag("desktop_right_panel_toggle")
                     ) {
                         Icon(
@@ -802,12 +819,22 @@ fun DesktopBrowserShell(
                         )
                     }
 
+                    // 3-line Navigation Drawer Button (aligned on right side)
+                    IconButton(
+                        onClick = onOpenSidebar,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("desktop_sidebar_menu_button")
+                    ) {
+                        Icon(Icons.Filled.Menu, contentDescription = "Open sidebar menu", modifier = Modifier.size(20.dp))
+                    }
+
                     // 3-dot Desktop Menu
                     Box {
                         IconButton(
                             onClick = { onToggleDesktopMenu(true) },
                             modifier = Modifier
-                                .size(40.dp)
+                                .minimumInteractiveComponentSize()
                                 .testTag("desktop_menu_button")
                         ) {
                             Icon(Icons.Filled.MoreVert, contentDescription = "Browser Menu", modifier = Modifier.size(20.dp))

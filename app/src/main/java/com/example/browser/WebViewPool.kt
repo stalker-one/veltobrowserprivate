@@ -785,16 +785,25 @@ object WebViewPool {
             };
             function maybeShowPill() {
                 if (document.getElementById('velto-fake-fill-pill')) return;
-                var inputs = document.querySelectorAll('form input, input[type="email"], input[type="password"], input[type="text"], textarea, select');
-                var visibleCount = 0;
-                for (var i = 0; i < inputs.length; i++) {
-                    var t = (inputs[i].type || 'text').toLowerCase();
-                    if (t === 'hidden' || t === 'submit' || t === 'button' || t === 'search') continue;
-                    var r = inputs[i].getBoundingClientRect ? inputs[i].getBoundingClientRect() : null;
-                    if (r && r.width > 0 && r.height > 0) visibleCount++;
-                    if (visibleCount >= 2) break;
+                var forms = document.querySelectorAll('form');
+                var hasFillableForm = false;
+                for (var f = 0; f < forms.length; f++) {
+                    var inputs = forms[f].querySelectorAll('input, textarea, select');
+                    var visibleCount = 0;
+                    for (var i = 0; i < inputs.length; i++) {
+                        var el = inputs[i];
+                        var t = (el.type || 'text').toLowerCase();
+                        if (t === 'hidden' || t === 'submit' || t === 'button' || t === 'reset' || t === 'image' || t === 'search' || t === 'checkbox' || t === 'radio' || t === 'file') continue;
+                        var r = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+                        if (r && r.width >= 80 && r.height >= 24) visibleCount++;
+                        if (visibleCount >= 3) {
+                            hasFillableForm = true;
+                            break;
+                        }
+                    }
+                    if (hasFillableForm) break;
                 }
-                if (visibleCount < 2) return;
+                if (!hasFillableForm) return;
                 var host = document.createElement('div');
                 host.id = 'velto-fake-fill-pill';
                 host.style.cssText = 'position:fixed;right:12px;bottom:14px;z-index:2147483646;display:flex;align-items:center;gap:4px;background:rgba(15,23,42,0.92);color:#e2e8f0;border:1px solid rgba(56,189,248,0.45);border-radius:999px;padding:5px 10px;font:600 12px sans-serif;box-shadow:0 8px 24px rgba(0,0,0,0.35);';
@@ -1379,7 +1388,8 @@ object WebViewPool {
 
             webChromeClient = object : WebChromeClient() {
                 override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                    onMetadataUpdate(view?.title, newProgress < 100, view?.url, newProgress)
+                    val safeProgress = newProgress.coerceIn(0, 100)
+                    onMetadataUpdate(view?.title, safeProgress < 100, view?.url, safeProgress)
                 }
 
                 override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
@@ -2122,7 +2132,8 @@ object WebViewPool {
     fun reloadOrLoad(tabId: String, fallbackUrl: String) {
         val wv = pool[tabId] ?: return
         wv.stopLoading()
-        if (wv.url.isNullOrBlank()) {
+        val currentUrl = wv.url
+        if (currentUrl.isNullOrBlank() || currentUrl.equals("about:blank", ignoreCase = true)) {
             if (fallbackUrl.startsWith("http", ignoreCase = true)) {
                 wv.loadUrl(fallbackUrl)
             }

@@ -94,8 +94,24 @@ import com.example.model.VeltoPageError
 import com.example.ui.components.CredentialVaultDialog
 import com.example.ui.components.VeltoErrorOverlay
 import com.example.ui.components.WebContentContextSheet
+import android.content.Context
+import android.view.MotionEvent
+import android.view.ViewConfiguration
+import android.webkit.WebView
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
+import kotlinx.coroutines.delay
+import kotlin.math.roundToInt
 
 @Composable
 fun WebPageScreen(
@@ -169,6 +185,34 @@ fun WebPageScreen(
     var pendingWebPermission by remember { mutableStateOf<PermissionRequest?>(null) }
     var activeContextHit by remember { mutableStateOf<WebViewPool.WebHitTestInfo?>(null) }
     var activeContextSelection by remember { mutableStateOf("") }
+    var pullProgress by remember(tabId) { mutableFloatStateOf(0f) }
+    var isPullRefreshing by remember(tabId) { mutableStateOf(false) }
+    val density = LocalDensity.current
+    val currentLoadProgress = progressProvider()
+    val currentUrlState by rememberUpdatedState(url)
+
+    LaunchedEffect(isPullRefreshing, currentLoadProgress) {
+        if (!isPullRefreshing) return@LaunchedEffect
+        if (currentLoadProgress >= 100) {
+            delay(250)
+            isPullRefreshing = false
+            return@LaunchedEffect
+        }
+        delay(4500)
+        isPullRefreshing = false
+        if (progressProvider() in 1..99) {
+            latestMetadataCallback(null, false, currentUrlState, 100)
+        }
+    }
+
+    LaunchedEffect(tabId, currentLoadProgress) {
+        if (currentLoadProgress in 1..99) {
+            delay(8000)
+            if (progressProvider() == currentLoadProgress) {
+                latestMetadataCallback(null, false, currentUrlState, 100)
+            }
+        }
+    }
 
     val openMultipleFilesLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments()
@@ -275,122 +319,185 @@ fun WebPageScreen(
             }
 
             key(tabId) {
-                AndroidView(
-                    factory = { context ->
-                        try {
-                            val webView = WebViewPool.getOrCreate(
+                val triggerPx = with(density) { 78.dp.toPx() }
+                Box(modifier = Modifier.fillMaxSize()) {
+                    AndroidView(
+                        factory = { context ->
+                            val container = PullToRefreshWebContainer(
                                 context = context,
-                                tabId = tabId,
-                                initialUrl = url,
-                                savedBundle = savedBundle,
-                                isIncognito = isIncognito,
-                                isDesktopSite = isDesktopSite,
-                                zoomPercent = zoomPercent,
-                                extensionFlagsProvider = { latestFlags },
-                                onMetadataUpdate = { title, loading, currentUrl, progress ->
-                                    latestMetadataCallback(title, loading, currentUrl, progress)
-                                },
-                                onTrackerBlocked = { category, host, bytesSaved ->
-                                    latestTrackerCallback(category, host, bytesSaved)
-                                },
-                                onStartDownload = { dlUrl, fileName, mimeType ->
-                                    latestDownloadCallback(dlUrl, fileName, mimeType)
-                                },
-                                onCredentialsCaptured = { pageUrl, username, password ->
-                                    latestCredentialsCallback(pageUrl, username, password)
-                                },
-                                onLoginFieldFocused = { pageUrl, isPass ->
-                                    latestLoginFocusCallback(pageUrl, isPass)
-                                },
-                                onPageError = { err ->
-                                    pageError = err
-                                },
-                                onOpenNewTab = { newTabUrl ->
-                                    latestOpenNewTabCallback(newTabUrl)
-                                },
-                                onFullscreenViewChanged = { customView, callback ->
-                                    fullscreenCustomView = customView
-                                    fullscreenCallback = callback
-                                },
-                                onShowFileChooser = { callback, params ->
-                                    pendingFileCallback?.onReceiveValue(null)
-                                    pendingFileCallback = callback
-                                    val acceptTypes = params?.acceptTypes
-                                        ?.mapNotNull { it?.trim()?.takeIf { t -> t.isNotBlank() && t != "*/*" } }
-                                        ?.toTypedArray()
-                                        ?.takeIf { it.isNotEmpty() }
-                                        ?: arrayOf("*/*")
-                                    val allowMultiple = params?.mode == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE
-                                    runCatching {
-                                        if (allowMultiple) {
-                                            openMultipleFilesLauncher.launch(acceptTypes)
-                                        } else {
-                                            openSingleFileLauncher.launch(acceptTypes)
-                                        }
-                                    }.onFailure {
-                                        pendingFileCallback?.onReceiveValue(null)
-                                        pendingFileCallback = null
-                                    }.isSuccess
-                                },
-                                onWebPermissionRequest = { request ->
-                                    val needsCamera = request.resources.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE)
-                                    val needsMic = request.resources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE)
-                                    val hasCamera = !needsCamera || ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
-                                    val hasMic = !needsMic || ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-                                    val runtimeNeeded = buildList {
-                                        if (needsCamera && !hasCamera) add(Manifest.permission.CAMERA)
-                                        if (needsMic && !hasMic) add(Manifest.permission.RECORD_AUDIO)
-                                    }
-                                    if (runtimeNeeded.isEmpty()) {
-                                        request.grant(request.resources)
-                                    } else {
-                                        pendingWebPermission = request
-                                        webPermissionLauncher.launch(runtimeNeeded.toTypedArray())
-                                    }
-                                },
-                                onExternalIntent = { externalUri ->
-                                    runCatching {
-                                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(externalUri)).apply {
-                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                        }
-                                        context.startActivity(intent)
-                                    }.onFailure {
-                                        onShowToast("No app available to open this link")
-                                    }
-                                },
-                                onContextMenuRequested = { hitInfo ->
-                                    WebViewPool.readSelectedText(tabId) { sel ->
-                                        activeContextSelection = sel
-                                        activeContextHit = hitInfo
-                                    }
+                                triggerDistancePx = triggerPx,
+                                isCurrentlyRefreshing = { isPullRefreshing },
+                                onPullProgress = { fraction -> pullProgress = fraction },
+                                onTriggerRefresh = {
+                                    pullProgress = 0f
+                                    isPullRefreshing = true
+                                    pageError = null
+                                    latestMetadataCallback(null, true, currentUrlState, 15)
+                                    WebViewPool.reloadOrLoad(tabId, currentUrlState)
                                 }
                             )
-                            (webView.parent as? ViewGroup)?.removeView(webView)
-                            webView.layoutParams = ViewGroup.LayoutParams(
-                                ViewGroup.LayoutParams.MATCH_PARENT,
-                                ViewGroup.LayoutParams.MATCH_PARENT
-                            )
-                            webView
-                        } catch (_: Throwable) {
-                            TextView(context).apply {
-                                text = "Android System WebView is unavailable or currently updating. Please retry in a moment."
-                                gravity = Gravity.CENTER
-                                setPadding(48, 48, 48, 48)
+                            val childView = try {
+                                val webView = WebViewPool.getOrCreate(
+                                    context = context,
+                                    tabId = tabId,
+                                    initialUrl = url,
+                                    savedBundle = savedBundle,
+                                    isIncognito = isIncognito,
+                                    isDesktopSite = isDesktopSite,
+                                    zoomPercent = zoomPercent,
+                                    extensionFlagsProvider = { latestFlags },
+                                    onMetadataUpdate = { title, loading, currentUrl, progress ->
+                                        latestMetadataCallback(title, loading, currentUrl, progress)
+                                    },
+                                    onTrackerBlocked = { category, host, bytesSaved ->
+                                        latestTrackerCallback(category, host, bytesSaved)
+                                    },
+                                    onStartDownload = { dlUrl, fileName, mimeType ->
+                                        latestDownloadCallback(dlUrl, fileName, mimeType)
+                                    },
+                                    onCredentialsCaptured = { pageUrl, username, password ->
+                                        latestCredentialsCallback(pageUrl, username, password)
+                                    },
+                                    onLoginFieldFocused = { pageUrl, isPass ->
+                                        latestLoginFocusCallback(pageUrl, isPass)
+                                    },
+                                    onPageError = { err ->
+                                        pageError = err
+                                    },
+                                    onOpenNewTab = { newTabUrl ->
+                                        latestOpenNewTabCallback(newTabUrl)
+                                    },
+                                    onFullscreenViewChanged = { customView, callback ->
+                                        fullscreenCustomView = customView
+                                        fullscreenCallback = callback
+                                    },
+                                    onShowFileChooser = { callback, params ->
+                                        pendingFileCallback?.onReceiveValue(null)
+                                        pendingFileCallback = callback
+                                        val acceptTypes = params?.acceptTypes
+                                            ?.mapNotNull { it?.trim()?.takeIf { t -> t.isNotBlank() && t != "*/*" } }
+                                            ?.toTypedArray()
+                                            ?.takeIf { it.isNotEmpty() }
+                                            ?: arrayOf("*/*")
+                                        val allowMultiple = params?.mode == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE
+                                        runCatching {
+                                            if (allowMultiple) {
+                                                openMultipleFilesLauncher.launch(acceptTypes)
+                                            } else {
+                                                openSingleFileLauncher.launch(acceptTypes)
+                                            }
+                                        }.onFailure {
+                                            pendingFileCallback?.onReceiveValue(null)
+                                            pendingFileCallback = null
+                                        }.isSuccess
+                                    },
+                                    onWebPermissionRequest = { request ->
+                                        val needsCamera = request.resources.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE)
+                                        val needsMic = request.resources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE)
+                                        val hasCamera = !needsCamera || ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+                                        val hasMic = !needsMic || ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                                        val runtimeNeeded = buildList {
+                                            if (needsCamera && !hasCamera) add(Manifest.permission.CAMERA)
+                                            if (needsMic && !hasMic) add(Manifest.permission.RECORD_AUDIO)
+                                        }
+                                        if (runtimeNeeded.isEmpty()) {
+                                            request.grant(request.resources)
+                                        } else {
+                                            pendingWebPermission = request
+                                            webPermissionLauncher.launch(runtimeNeeded.toTypedArray())
+                                        }
+                                    },
+                                    onExternalIntent = { externalUri ->
+                                        runCatching {
+                                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(externalUri)).apply {
+                                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                            }
+                                            context.startActivity(intent)
+                                        }.onFailure {
+                                            onShowToast("No app available to open this link")
+                                        }
+                                    },
+                                    onContextMenuRequested = { hitInfo ->
+                                        WebViewPool.readSelectedText(tabId) { sel ->
+                                            activeContextSelection = sel
+                                            activeContextHit = hitInfo
+                                        }
+                                    }
+                                )
+                                (webView.parent as? ViewGroup)?.removeView(webView)
+                                container.attachWebView(webView)
+                                webView
+                            } catch (_: Throwable) {
+                                TextView(context).apply {
+                                    text = "Android System WebView is unavailable or currently updating. Please retry in a moment."
+                                    gravity = Gravity.CENTER
+                                    setPadding(48, 48, 48, 48)
+                                }
+                            }
+                            if (childView !is WebView) {
+                                container.addView(
+                                    childView,
+                                    FrameLayout.LayoutParams(
+                                        ViewGroup.LayoutParams.MATCH_PARENT,
+                                        ViewGroup.LayoutParams.MATCH_PARENT
+                                    )
+                                )
+                            }
+                            container
+                        },
+                        update = { container ->
+                            container.attachedWebView?.let { wv ->
+                                WebViewPool.applySettingsIfChanged(
+                                    webView = wv,
+                                    isDesktopSite = isDesktopSite,
+                                    zoomPercent = zoomPercent,
+                                    extensions = latestFlags
+                                )
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+
+                    val showIndicator = isPullRefreshing || pullProgress > 0.08f
+                    if (showIndicator) {
+                        val targetOffsetDp = if (isPullRefreshing) 16f else (pullProgress * 56f - 40f)
+                        val animatedOffset by animateFloatAsState(
+                            targetValue = targetOffsetDp,
+                            label = "pull_refresh_offset"
+                        )
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 1f),
+                            shadowElevation = 6.dp,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .offset { IntOffset(0, with(density) { animatedOffset.dp.toPx() }.roundToInt()) }
+                                .size(40.dp)
+                                .testTag("web_pull_to_refresh_indicator")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                if (isPullRefreshing) {
+                                    CircularProgressIndicator(
+                                        strokeWidth = 2.5.dp,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Filled.Refresh,
+                                        contentDescription = "Pull to refresh",
+                                        tint = if (pullProgress >= 1f) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier
+                                            .size(22.dp)
+                                            .rotate(pullProgress * 270f)
+                                    )
+                                }
                             }
                         }
-                    },
-                    update = { view ->
-                        if (view is android.webkit.WebView) {
-                            WebViewPool.applySettingsIfChanged(
-                                webView = view,
-                                isDesktopSite = isDesktopSite,
-                                zoomPercent = zoomPercent,
-                                extensions = latestFlags
-                            )
-                        }
-                    },
-                    modifier = Modifier.fillMaxSize()
-                )
+                    }
+                }
             }
         }
 
@@ -871,6 +978,111 @@ private fun WebLoadProgressBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(3.dp)
+                .testTag("web_load_progress_bar")
         )
+    }
+}
+
+/**
+ * Lightweight FrameLayout wrapper that detects single-finger pull-down gestures ONLY when
+ * the child WebView is already scrolled to the very top (scrollY == 0 and !canScrollVertically(-1)).
+ * Never intercepts upward scrolls, horizontal carousels, taps, or multi-touch pinch zoom.
+ */
+private class PullToRefreshWebContainer(
+    context: Context,
+    private val triggerDistancePx: Float,
+    private val isCurrentlyRefreshing: () -> Boolean,
+    private val onPullProgress: (Float) -> Unit,
+    private val onTriggerRefresh: () -> Unit
+) : FrameLayout(context) {
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
+    var attachedWebView: WebView? = null
+        private set
+
+    private var startX = 0f
+    private var startY = 0f
+    private var trackingPull = false
+    private var isPulling = false
+
+    fun attachWebView(webView: WebView) {
+        attachedWebView = webView
+        removeAllViews()
+        addView(
+            webView,
+            LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        val wv = attachedWebView
+        if (wv == null || isCurrentlyRefreshing()) {
+            resetPull()
+            return super.dispatchTouchEvent(ev)
+        }
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                startX = ev.x
+                startY = ev.y
+                trackingPull = wv.scrollY <= 0 && !wv.canScrollVertically(-1)
+                isPulling = false
+            }
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                // Multi-touch (pinch zoom) — cancel pull gesture immediately
+                resetPull()
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (trackingPull) {
+                    val dx = ev.x - startX
+                    val dy = ev.y - startY
+                    if (!isPulling) {
+                        if (dy < -touchSlop || kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.25f) {
+                            trackingPull = false
+                        } else if (dy > touchSlop * 1.8f && wv.scrollY <= 0 && !wv.canScrollVertically(-1)) {
+                            isPulling = true
+                        }
+                    }
+                    if (isPulling) {
+                        val effectiveDy = (dy - touchSlop * 1.8f).coerceAtLeast(0f)
+                        val fraction = (effectiveDy * 0.55f / triggerDistancePx).coerceIn(0f, 1.35f)
+                        onPullProgress(fraction)
+                        // Swallow downward pull so WebView overscroll glow doesn't fight indicator
+                        if (dy > touchSlop * 2f) {
+                            return true
+                        }
+                    }
+                }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (isPulling) {
+                    val dy = ev.y - startY
+                    val effectiveDy = (dy - touchSlop * 1.8f).coerceAtLeast(0f)
+                    val fraction = (effectiveDy * 0.55f / triggerDistancePx)
+                    isPulling = false
+                    trackingPull = false
+                    if (ev.actionMasked == MotionEvent.ACTION_UP && fraction >= 1f) {
+                        onTriggerRefresh()
+                    } else {
+                        onPullProgress(0f)
+                    }
+                    val cancelEvent = MotionEvent.obtain(ev).apply { action = MotionEvent.ACTION_CANCEL }
+                    super.dispatchTouchEvent(cancelEvent)
+                    cancelEvent.recycle()
+                    return true
+                }
+                resetPull()
+            }
+        }
+        return super.dispatchTouchEvent(ev)
+    }
+
+    private fun resetPull() {
+        if (isPulling) {
+            onPullProgress(0f)
+        }
+        trackingPull = false
+        isPulling = false
     }
 }

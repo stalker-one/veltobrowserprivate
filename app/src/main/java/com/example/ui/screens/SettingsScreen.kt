@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -29,10 +30,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
@@ -187,6 +190,10 @@ fun SettingsScreen(
 ) {
     val settings = uiState.settings
     var settingsQuery by rememberSaveable { mutableStateOf("") }
+    var showVeltoHub by rememberSaveable { mutableStateOf(false) }
+    BackHandler(enabled = showVeltoHub) {
+        showVeltoHub = false
+    }
     val normalizedQuery = settingsQuery.trim().lowercase(Locale.ROOT)
     val isSearching = normalizedQuery.isNotEmpty()
     val matchesQuery: (String) -> Boolean = { keywords ->
@@ -309,6 +316,62 @@ fun SettingsScreen(
                 .weight(1f)
                 .fillMaxHeight()
         ) {
+            if (showVeltoHub) {
+                item(key = "velto_hub_header") {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .widthIn(max = 760.dp)
+                            .fillMaxWidth()
+                    ) {
+                        IconButton(
+                            onClick = { showVeltoHub = false },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("velto_hub_back_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Back to Settings"
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Velto Hub",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Workspaces, sidebar, toolbar, shortcuts, gestures & web apps",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+                item(key = "settings_velto_hub_content") {
+                    AdvancedBrowserSettingsCard(
+                        settings = settings,
+                        installedWebApps = uiState.installedWebApps,
+                        onSelectTabStripDensity = onSelectTabStripDensity,
+                        onSelectSidebarPosition = onSelectSidebarPosition,
+                        onSetSidebarWidthDp = onSetSidebarWidthDp,
+                        onSetAutoUnloadMinutes = onSetAutoUnloadMinutes,
+                        onToggleMouseGestures = onToggleMouseGestures,
+                        onShortcutsChanged = onShortcutsChanged,
+                        onMouseGesturesChanged = onMouseGesturesChanged,
+                        onToggleStartPageClock = onToggleStartPageClock,
+                        onToggleToolbarVpn = onToggleToolbarVpn,
+                        onToggleToolbarAi = onToggleToolbarAi,
+                        onToggleToolbarQr = onToggleToolbarQr,
+                        onToggleToolbarSplit = onToggleToolbarSplit,
+                        onToggleToolbarZen = onToggleToolbarZen,
+                        onLaunchWebApp = onLaunchWebApp,
+                        onRemoveWebApp = onRemoveWebApp
+                    )
+                }
+            } else {
             val showAll = !showSidebar || isSearching
 
             item(key = "settings_search_bar") {
@@ -337,7 +400,7 @@ fun SettingsScreen(
                 item(key = "settings_velto_hub_banner") {
                     Surface(
                         shape = MaterialTheme.shapes.medium,
-                        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.72f),
+                        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.85f),
                         border = androidx.compose.foundation.BorderStroke(
                             1.dp,
                             MaterialTheme.colorScheme.tertiary.copy(alpha = 0.55f)
@@ -367,7 +430,7 @@ fun SettingsScreen(
                             Button(
                                 onClick = {
                                     settingsQuery = ""
-                                    onSelectSection(SettingsSection.APPEARANCE)
+                                    showVeltoHub = true
                                 },
                                 shape = RoundedCornerShape(10.dp),
                                 modifier = Modifier.testTag("settings_open_velto_hub_button")
@@ -1348,29 +1411,6 @@ fun SettingsScreen(
                 }
             }
 
-            if ((showAll || selectedSection == SettingsSection.APPEARANCE) &&
-                matchesQuery("velto hub workspaces sidebar density unload memory gestures shortcuts toolbar clock pwa web apps")) {
-                item(key = "settings_floorp_advanced") {
-                    AdvancedBrowserSettingsCard(
-                        settings = settings,
-                        installedWebApps = uiState.installedWebApps,
-                        onSelectTabStripDensity = onSelectTabStripDensity,
-                        onSelectSidebarPosition = onSelectSidebarPosition,
-                        onSetSidebarWidthDp = onSetSidebarWidthDp,
-                        onSetAutoUnloadMinutes = onSetAutoUnloadMinutes,
-                        onToggleMouseGestures = onToggleMouseGestures,
-                        onShortcutsChanged = onShortcutsChanged,
-                        onMouseGesturesChanged = onMouseGesturesChanged,
-                        onToggleStartPageClock = onToggleStartPageClock,
-                        onToggleToolbarVpn = onToggleToolbarVpn,
-                        onToggleToolbarAi = onToggleToolbarAi,
-                        onToggleToolbarQr = onToggleToolbarQr,
-                        onToggleToolbarSplit = onToggleToolbarSplit,
-                        onToggleToolbarZen = onToggleToolbarZen,
-                        onLaunchWebApp = onLaunchWebApp,
-                        onRemoveWebApp = onRemoveWebApp
-                    )
-                }
             }
         }
         }
@@ -1664,11 +1704,56 @@ private fun AdvancedBrowserSettingsCard(
     var shortcutDraft by remember { mutableStateOf("") }
     var shortcutError by remember { mutableStateOf<String?>(null) }
     var gestureMappings by remember { mutableStateOf(MouseGestureManager.loadMappings(context)) }
+    var hubStatusMessage by remember { mutableStateOf<String?>(null) }
+    val widthPresets = remember { listOf(280, 320, 380, 440) }
+    val nearestWidthPreset = remember(settings.sidebarWidthDp) {
+        widthPresets.minByOrNull { kotlin.math.abs(settings.sidebarWidthDp - it) } ?: 320
+    }
 
     SettingsGroupCard(
-        title = "Velto Hub · Workspaces, Toolbar & Power Controls",
+        title = "Workspaces, Toolbar & Power Controls",
         modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth()
     ) {
+        hubStatusMessage?.let { msg ->
+            Surface(
+                color = MaterialTheme.colorScheme.primaryContainer,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 12.dp)
+                    .testTag("velto_hub_status_banner")
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.CheckCircle,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = msg,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(
+                        onClick = { hubStatusMessage = null },
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = "Dismiss message",
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+        }
+
         Text(
             text = "Tab Strip Density (Desktop)",
             style = MaterialTheme.typography.labelLarge,
@@ -1679,7 +1764,10 @@ private fun AdvancedBrowserSettingsCard(
             TabStripDensity.entries.forEach { density ->
                 FilterChip(
                     selected = settings.tabStripDensity == density,
-                    onClick = { onSelectTabStripDensity(density) },
+                    onClick = {
+                        onSelectTabStripDensity(density)
+                        hubStatusMessage = "Tab strip density saved: ${density.label}"
+                    },
                     label = { Text(density.label) },
                     modifier = Modifier.testTag("settings_density_${density.name.lowercase()}")
                 )
@@ -1697,7 +1785,10 @@ private fun AdvancedBrowserSettingsCard(
             SidebarPosition.entries.forEach { pos ->
                 FilterChip(
                     selected = settings.sidebarPosition == pos,
-                    onClick = { onSelectSidebarPosition(pos) },
+                    onClick = {
+                        onSelectSidebarPosition(pos)
+                        hubStatusMessage = "Desktop sidebar moved to ${pos.label}"
+                    },
                     label = { Text(pos.label) },
                     modifier = Modifier.testTag("settings_sidebar_${pos.name.lowercase()}")
                 )
@@ -1709,12 +1800,19 @@ private fun AdvancedBrowserSettingsCard(
             text = "Sidebar Width: ${settings.sidebarWidthDp} dp",
             style = MaterialTheme.typography.labelMedium
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(280, 320, 380, 440).forEach { w ->
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            widthPresets.forEach { w ->
                 FilterChip(
-                    selected = kotlin.math.abs(settings.sidebarWidthDp - w) <= 20,
-                    onClick = { onSetSidebarWidthDp(w) },
-                    label = { Text("${w}dp") }
+                    selected = nearestWidthPreset == w,
+                    onClick = {
+                        onSetSidebarWidthDp(w)
+                        hubStatusMessage = "Sidebar width set to ${w} dp"
+                    },
+                    label = { Text("${w}dp") },
+                    modifier = Modifier.testTag("settings_sidebar_width_$w")
                 )
             }
         }
@@ -1731,11 +1829,17 @@ private fun AdvancedBrowserSettingsCard(
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Spacer(Modifier.height(6.dp))
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
             listOf(0 to "Off", 5 to "5 min", 15 to "15 min", 30 to "30 min", 60 to "60 min").forEach { (mins, label) ->
                 FilterChip(
                     selected = settings.autoUnloadMinutes == mins,
-                    onClick = { onSetAutoUnloadMinutes(mins) },
+                    onClick = {
+                        onSetAutoUnloadMinutes(mins)
+                        hubStatusMessage = if (mins == 0) "Tab auto-unload turned off" else "Auto-unload inactive tabs after $label"
+                    },
                     label = { Text(label) },
                     modifier = Modifier.testTag("settings_unload_$mins")
                 )
@@ -1747,7 +1851,10 @@ private fun AdvancedBrowserSettingsCard(
             title = "Desktop Mouse Gestures (Right-Drag)",
             subtitle = "Active only for mouse input; never blocks touch scrolling or text selection",
             checked = settings.mouseGesturesEnabled,
-            onCheckedChange = { onToggleMouseGestures() },
+            onCheckedChange = {
+                onToggleMouseGestures()
+                hubStatusMessage = if (!settings.mouseGesturesEnabled) "Mouse gestures enabled" else "Mouse gestures disabled"
+            },
             testTag = "settings_mouse_gestures_switch"
         )
         if (settings.mouseGesturesEnabled) {
@@ -1762,10 +1869,14 @@ private fun AdvancedBrowserSettingsCard(
                 ) {
                     Text(
                         text = "${pattern.label} (${pattern.code})",
-                        style = MaterialTheme.typography.bodySmall
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.weight(1f)
                     )
                     Box {
-                        TextButton(onClick = { expanded = true }) {
+                        TextButton(
+                            onClick = { expanded = true },
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        ) {
                             Text(currentAction.label)
                         }
                         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
@@ -1777,6 +1888,7 @@ private fun AdvancedBrowserSettingsCard(
                                         val updated = MouseGestureManager.saveMapping(context, pattern, action)
                                         gestureMappings = updated
                                         onMouseGesturesChanged(updated)
+                                        hubStatusMessage = "${pattern.label} set to ${action.label}"
                                     }
                                 )
                             }
@@ -1784,11 +1896,15 @@ private fun AdvancedBrowserSettingsCard(
                     }
                 }
             }
-            TextButton(onClick = {
-                val reset = MouseGestureManager.resetDefaults(context)
-                gestureMappings = reset
-                onMouseGesturesChanged(reset)
-            }) {
+            TextButton(
+                onClick = {
+                    val reset = MouseGestureManager.resetDefaults(context)
+                    gestureMappings = reset
+                    onMouseGesturesChanged(reset)
+                    hubStatusMessage = "Mouse gestures reset to defaults"
+                },
+                modifier = Modifier.minimumInteractiveComponentSize()
+            ) {
                 Text("Reset Gesture Defaults")
             }
         }

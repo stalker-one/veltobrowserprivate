@@ -940,11 +940,12 @@ class BrowserEngineState(
             _tabLoadProgress[tabId] = clampedProgress
         }
 
+        val effectiveLoading = if (clampedProgress >= 100) false else isLoading
         val target = tabs.firstOrNull { it.id == tabId } ?: return
         val nextTitle = title?.takeIf { it.isNotBlank() } ?: target.title
         val nextUrl = currentUrl?.takeIf { it.startsWith("http") } ?: target.url
-        if (target.title == nextTitle && target.isLoading == isLoading && target.url == nextUrl) {
-            if (!isLoading) webNavigationRevision++
+        if (target.title == nextTitle && target.isLoading == effectiveLoading && target.url == nextUrl) {
+            if (!effectiveLoading) webNavigationRevision++
             return
         }
 
@@ -952,7 +953,7 @@ class BrowserEngineState(
             if (tab.id == tabId) {
                 tab.copy(
                     title = nextTitle,
-                    isLoading = isLoading,
+                    isLoading = effectiveLoading,
                     url = nextUrl
                 )
             } else tab
@@ -1040,6 +1041,16 @@ class BrowserEngineState(
             _tabLoadProgress[current.id] = 100
             onInternalPageRefresh(VeltoPage.fromUrl(current.url, current.title))
         }
+    }
+
+    fun stopLoadingCurrentTab() {
+        val current = activeTab
+        WebViewPool.stopLoading(current.id)
+        _tabLoadProgress[current.id] = 100
+        tabs = tabs.map { tab ->
+            if (tab.id == current.id) tab.copy(isLoading = false) else tab
+        }
+        webNavigationRevision++
     }
 
     fun goHome(httpsOnlyEnabled: Boolean) {

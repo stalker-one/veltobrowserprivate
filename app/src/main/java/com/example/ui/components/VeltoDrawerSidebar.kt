@@ -140,7 +140,9 @@ fun VeltoSidebarDrawerContent(
     }
 
     ModalDrawerSheet(
-        drawerContainerColor = MaterialTheme.colorScheme.surface,
+        drawerContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 1f),
+        drawerContentColor = MaterialTheme.colorScheme.onSurface,
+        drawerTonalElevation = 0.dp,
         modifier = Modifier.width(304.dp)
     ) {
         Column(

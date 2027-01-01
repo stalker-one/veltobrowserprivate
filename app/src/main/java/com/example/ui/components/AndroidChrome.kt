@@ -34,40 +34,28 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.ArrowDownward
-import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DesktopWindows
-import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.DynamicForm
-import androidx.compose.material.icons.filled.EnhancedEncryption
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.VerticalSplit
-import androidx.compose.material.icons.filled.Key
-import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.NetworkPing
-import androidx.compose.material.icons.filled.PhoneAndroid
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Restore
-import androidx.compose.material.icons.filled.Router
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
-import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.FindInPage
@@ -123,9 +111,6 @@ import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.VideoLibrary
 import com.example.browser.rememberVoiceSearchController
 import com.example.model.BrowserTab
-import com.example.model.NetworkSpeedTestState
-import com.example.model.SpeedTestPhase
-import com.example.network.NetworkSpeedTestEngine
 import com.example.network.SearchSuggestionsClient
 import com.example.ui.theme.DangerRose
 import com.example.ui.theme.IncognitoAccent
@@ -156,6 +141,7 @@ fun AndroidBrowserShell(
     onForward: () -> Unit,
     onHome: () -> Unit,
     onReload: () -> Unit,
+    onStopLoading: () -> Unit = {},
     onToggleBookmark: () -> Unit,
     onOpenSearchOverlay: (Boolean) -> Unit,
     onOpenBottomMenu: (Boolean) -> Unit,
@@ -212,6 +198,7 @@ fun AndroidBrowserShell(
                     AndroidAddressBar(
                         url = activeTab.url,
                         isIncognito = isIncognito,
+                        isLoading = activeTab.isLoading && activeTab.url.startsWith("http", ignoreCase = true),
                         trackersBlocked = shieldBadgeCount,
                         isBookmarked = isBookmarked,
                         applyStatusBarInsets = true,
@@ -230,16 +217,19 @@ fun AndroidBrowserShell(
                         onOpenQrScanner = onOpenQrScanner,
                         onToggleBookmark = onToggleBookmark,
                         onToggleIncognitoMode = onToggleIncognitoMode,
-                        onReload = onReload
+                        onReload = onReload,
+                        onStopLoading = onStopLoading
                     )
                 } else {
                     AndroidTopSidebarHeader(
                         isIncognito = isIncognito,
+                        isLoading = activeTab.isLoading && activeTab.url.startsWith("http", ignoreCase = true),
                         trackersBlocked = shieldBadgeCount,
                         onOpenSidebar = onOpenSidebar,
                         onOpenShieldDashboard = onOpenShieldDashboard,
                         onToggleIncognitoMode = onToggleIncognitoMode,
-                        onReload = onReload
+                        onReload = onReload,
+                        onStopLoading = onStopLoading
                     )
                 }
 
@@ -290,6 +280,7 @@ fun AndroidBrowserShell(
                     AndroidAddressBar(
                         url = activeTab.url,
                         isIncognito = isIncognito,
+                        isLoading = activeTab.isLoading && activeTab.url.startsWith("http", ignoreCase = true),
                         trackersBlocked = shieldBadgeCount,
                         isBookmarked = isBookmarked,
                         applyStatusBarInsets = false,
@@ -308,7 +299,8 @@ fun AndroidBrowserShell(
                         onOpenQrScanner = onOpenQrScanner,
                         onToggleBookmark = onToggleBookmark,
                         onToggleIncognitoMode = onToggleIncognitoMode,
-                        onReload = onReload
+                        onReload = onReload,
+                        onStopLoading = onStopLoading
                     )
                 }
 
@@ -487,14 +479,16 @@ fun AndroidBrowserShell(
 @Composable
 private fun AndroidTopSidebarHeader(
     isIncognito: Boolean,
+    isLoading: Boolean = false,
     trackersBlocked: Int,
     onOpenSidebar: () -> Unit,
     onOpenShieldDashboard: () -> Unit,
     onToggleIncognitoMode: () -> Unit = {},
-    onReload: () -> Unit
+    onReload: () -> Unit,
+    onStopLoading: () -> Unit = {}
 ) {
     Surface(
-        color = MaterialTheme.colorScheme.surface,
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 1f),
         tonalElevation = 1.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -503,20 +497,8 @@ private fun AndroidTopSidebarHeader(
             modifier = Modifier
                 .fillMaxWidth()
                 .statusBarsPadding()
-                .padding(horizontal = 8.dp, vertical = 4.dp)
+                .padding(horizontal = 12.dp, vertical = 4.dp)
         ) {
-            IconButton(
-                onClick = onOpenSidebar,
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .testTag("android_sidebar_menu_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Menu,
-                    contentDescription = "Open sidebar menu",
-                    tint = MaterialTheme.colorScheme.onSurface
-                )
-            }
             VeltoCompassLogo(size = 20.dp, isIncognito = isIncognito)
             Spacer(Modifier.width(8.dp))
             Text(
@@ -558,15 +540,27 @@ private fun AndroidTopSidebarHeader(
                 )
             }
             IconButton(
-                onClick = onReload,
+                onClick = if (isLoading) onStopLoading else onReload,
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
                     .testTag("android_header_reload_button")
             ) {
                 Icon(
-                    imageVector = Icons.Filled.Refresh,
-                    contentDescription = "Reload page",
+                    imageVector = if (isLoading) Icons.Filled.Close else Icons.Filled.Refresh,
+                    contentDescription = if (isLoading) "Stop loading" else "Reload page",
                     tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            IconButton(
+                onClick = onOpenSidebar,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("android_sidebar_menu_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Menu,
+                    contentDescription = "Open sidebar menu",
+                    tint = MaterialTheme.colorScheme.onSurface
                 )
             }
         }
@@ -577,6 +571,7 @@ private fun AndroidTopSidebarHeader(
 private fun AndroidAddressBar(
     url: String,
     isIncognito: Boolean,
+    isLoading: Boolean = false,
     trackersBlocked: Int,
     isBookmarked: Boolean,
     applyStatusBarInsets: Boolean,
@@ -589,10 +584,11 @@ private fun AndroidAddressBar(
     onOpenQrScanner: () -> Unit,
     onToggleBookmark: () -> Unit,
     onToggleIncognitoMode: () -> Unit = {},
-    onReload: () -> Unit
+    onReload: () -> Unit,
+    onStopLoading: () -> Unit = {}
 ) {
     Surface(
-        color = MaterialTheme.colorScheme.surface,
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 1f),
         tonalElevation = 2.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -606,22 +602,8 @@ private fun AndroidAddressBar(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = if (showSidebarButton) 2.dp else 10.dp, end = 2.dp, top = 6.dp, bottom = 6.dp)
+                    .padding(start = 10.dp, end = if (showSidebarButton) 2.dp else 6.dp, top = 6.dp, bottom = 6.dp)
             ) {
-                if (showSidebarButton) {
-                    IconButton(
-                        onClick = onOpenSidebar,
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("android_sidebar_menu_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Menu,
-                            contentDescription = "Open sidebar menu",
-                            tint = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                }
 
                 // Clean spacious URL pill: no cramped QR or Shield squeezing the site address on phones
                 Row(
@@ -708,14 +690,14 @@ private fun AndroidAddressBar(
                         }
                     } else {
                         IconButton(
-                            onClick = onReload,
+                            onClick = if (isLoading) onStopLoading else onReload,
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
                                 .testTag("android_reload_button")
                         ) {
                             Icon(
-                                imageVector = Icons.Filled.Refresh,
-                                contentDescription = "Reload page",
+                                imageVector = if (isLoading) Icons.Filled.Close else Icons.Filled.Refresh,
+                                contentDescription = if (isLoading) "Stop loading" else "Reload page",
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(18.dp)
                             )
@@ -748,15 +730,30 @@ private fun AndroidAddressBar(
 
                 if (isWideBar) {
                     IconButton(
-                        onClick = onReload,
+                        onClick = if (isLoading) onStopLoading else onReload,
                         modifier = Modifier
                             .minimumInteractiveComponentSize()
                             .testTag("android_reload_button")
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.Refresh,
-                            contentDescription = "Reload page",
+                            imageVector = if (isLoading) Icons.Filled.Close else Icons.Filled.Refresh,
+                            contentDescription = if (isLoading) "Stop loading" else "Reload page",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                if (showSidebarButton) {
+                    IconButton(
+                        onClick = onOpenSidebar,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("android_sidebar_menu_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Menu,
+                            contentDescription = "Open sidebar menu",
+                            tint = MaterialTheme.colorScheme.onSurface
                         )
                     }
                 }
@@ -936,7 +933,7 @@ private fun TapToSearchOverlay(
     }
 
     Surface(
-        color = MaterialTheme.colorScheme.background,
+        color = MaterialTheme.colorScheme.background.copy(alpha = 1f),
         modifier = Modifier
             .fillMaxSize()
             .statusBarsPadding()
@@ -1293,20 +1290,14 @@ private fun AndroidBottomSheetMenu(
     onShare: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val context = LocalContext.current
-    val speedState by NetworkSpeedTestEngine.state.collectAsStateWithLifecycle()
-
-    DisposableEffect(context) {
-        NetworkSpeedTestEngine.startLiveObserving(context)
-        onDispose {
-            NetworkSpeedTestEngine.stopLiveObserving()
-        }
-    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surface
+        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 1f),
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        tonalElevation = 0.dp,
+        scrimColor = Color.Black.copy(alpha = 0.45f)
     ) {
         Column(
             modifier = Modifier
@@ -1324,8 +1315,8 @@ private fun AndroidBottomSheetMenu(
                 MenuGridTile(Icons.Filled.Bookmark, "Bookmarks", Modifier.weight(1f)) {
                     onNavigateUrl("velto://bookmarks")
                 }
-                MenuGridTile(Icons.Filled.Key, "Passwords", Modifier.weight(1f)) {
-                    onNavigateUrl("velto://passwords")
+                MenuGridTile(Icons.Outlined.History, "History", Modifier.weight(1f)) {
+                    onNavigateUrl("velto://history")
                 }
             }
 
@@ -1341,47 +1332,14 @@ private fun AndroidBottomSheetMenu(
                 MenuGridTile(Icons.Filled.Extension, "Extensions", Modifier.weight(1f)) {
                     onNavigateUrl("velto://extensions")
                 }
-                MenuGridTile(Icons.Outlined.History, "History", Modifier.weight(1f)) {
-                    onNavigateUrl("velto://history")
-                }
                 MenuGridTile(Icons.Filled.Settings, "Settings", Modifier.weight(1f)) {
                     onNavigateUrl("velto://settings")
                 }
-            }
-
-            Spacer(Modifier.height(10.dp))
-
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                MenuGridTile(Icons.Filled.Home, "Home", Modifier.weight(1f), onHome)
-                MenuGridTile(Icons.Filled.EnhancedEncryption, "Velto VPN", Modifier.weight(1f)) {
-                    onNavigateUrl("velto://vpn")
-                }
-                MenuGridTile(Icons.Filled.Speed, "Speed Test", Modifier.weight(1f)) {
-                    onNavigateUrl("velto://speedtest")
-                }
-                MenuGridTile(Icons.Filled.Palette, "Theme", Modifier.weight(1f), onOpenThemeStudio)
-            }
-
-            Spacer(Modifier.height(10.dp))
-
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                MenuGridTile(Icons.Filled.Extension, "Scripts", Modifier.weight(1f), onOpenUserscripts)
                 MenuGridTile(Icons.Filled.DeleteSweep, "Clear Data", Modifier.weight(1f), onClearBrowsingData)
-                if (canReopenClosedTab) {
-                    MenuGridTile(Icons.Filled.Restore, "Reopen Tab", Modifier.weight(1f), onReopenClosedTab)
-                }
-                if (isWebPage) {
-                    MenuGridTile(Icons.Filled.AddToHomeScreen, "Shortcut", Modifier.weight(1f), onAddHomeScreenShortcut)
-                }
             }
 
             Spacer(Modifier.height(10.dp))
+
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.fillMaxWidth()
@@ -1389,7 +1347,11 @@ private fun AndroidBottomSheetMenu(
                 MenuGridTile(Icons.Filled.Search, "Commands", Modifier.weight(1f), onOpenCommandPalette)
                 MenuGridTile(Icons.Filled.VerticalSplit, "Split View", Modifier.weight(1f), onToggleSplitView)
                 MenuGridTile(Icons.Filled.Fullscreen, "Zen Mode", Modifier.weight(1f), onToggleDistractionFreeMode)
-                Spacer(Modifier.weight(1f))
+                when {
+                    canReopenClosedTab -> MenuGridTile(Icons.Filled.Restore, "Reopen Tab", Modifier.weight(1f), onReopenClosedTab)
+                    isWebPage -> MenuGridTile(Icons.Filled.AddToHomeScreen, "Shortcut", Modifier.weight(1f), onAddHomeScreenShortcut)
+                    else -> Spacer(Modifier.weight(1f))
+                }
             }
 
             if (isWebPage) {
@@ -1416,25 +1378,20 @@ private fun AndroidBottomSheetMenu(
                 ) {
                     MenuGridTile(Icons.Filled.OpenInBrowser, "External", Modifier.weight(1f), onOpenInAnotherBrowser)
                     MenuGridTile(Icons.Filled.Print, "Print / PDF", Modifier.weight(1f), onPrintOrPdf)
-                    if (uiState.fakeFillEnabled) {
+                    if (canReopenClosedTab) {
+                        MenuGridTile(Icons.Filled.AddToHomeScreen, "Shortcut", Modifier.weight(1f), onAddHomeScreenShortcut)
+                    } else if (uiState.fakeFillEnabled) {
                         MenuGridTile(Icons.Filled.DynamicForm, "Fake Fill", Modifier.weight(1f), onRunFakeFill)
                     } else {
                         Spacer(Modifier.weight(1f))
                     }
-                    Spacer(Modifier.weight(1f))
+                    if (canReopenClosedTab && uiState.fakeFillEnabled) {
+                        MenuGridTile(Icons.Filled.DynamicForm, "Fake Fill", Modifier.weight(1f), onRunFakeFill)
+                    } else {
+                        Spacer(Modifier.weight(1f))
+                    }
                 }
             }
-
-            Spacer(Modifier.height(12.dp))
-
-            MenuLiveSpeedTestCard(
-                state = speedState,
-                onStartOrStopTest = {
-                    if (speedState.isRunning) NetworkSpeedTestEngine.stopTest()
-                    else NetworkSpeedTestEngine.startTest(context)
-                },
-                onOpenFullSpeedTest = { onNavigateUrl("velto://speedtest") }
-            )
 
             Spacer(Modifier.height(14.dp))
             HorizontalDivider(color = MaterialTheme.colorScheme.outline)
@@ -1475,7 +1432,7 @@ private fun AndroidBottomSheetMenu(
             ) {
                 Surface(
                     shape = MaterialTheme.shapes.small,
-                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 1f),
                     modifier = Modifier
                         .weight(1f)
                         .clickable { onFindInPage() }
@@ -1518,7 +1475,7 @@ private fun AndroidBottomSheetMenu(
                 }
                 Surface(
                     shape = MaterialTheme.shapes.small,
-                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 1f),
                     modifier = Modifier
                         .weight(1f)
                         .clickable { onShare() }
@@ -1547,7 +1504,7 @@ private fun MenuGridTile(
 ) {
     Surface(
         shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 1f),
         modifier = modifier
             .clip(MaterialTheme.shapes.medium)
             .clickable { onClick() }
@@ -1615,250 +1572,6 @@ private fun MenuToggleRow(
                 checkedThumbColor = Color.White,
                 checkedTrackColor = accentColor
             )
-        )
-    }
-}
-
-@Composable
-private fun MenuLiveSpeedTestCard(
-    state: NetworkSpeedTestState,
-    onStartOrStopTest: () -> Unit,
-    onOpenFullSpeedTest: () -> Unit
-) {
-    val downloadDisplay = when {
-        state.phase == SpeedTestPhase.DOWNLOAD -> NetworkSpeedTestEngine.formatMbps(state.liveSpeedMbps)
-        state.downloadMbps != null -> NetworkSpeedTestEngine.formatMbps(state.downloadMbps)
-        else -> "—"
-    }
-    val uploadDisplay = when {
-        state.phase == SpeedTestPhase.UPLOAD -> NetworkSpeedTestEngine.formatMbps(state.liveSpeedMbps)
-        state.uploadMbps != null -> NetworkSpeedTestEngine.formatMbps(state.uploadMbps)
-        else -> "—"
-    }
-    val pingDisplay = state.pingMs?.let { "$it ms" } ?: "—"
-
-    Surface(
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("bottom_menu_speed_test_card")
-    ) {
-        Column(
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier.padding(14.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f))
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Speed,
-                        contentDescription = "Network Speed Test",
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(19.dp)
-                    )
-                }
-                Spacer(Modifier.width(10.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Network Speed Test",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "${state.networkTypeLabel} · ${state.publicIp}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Surface(
-                    shape = CircleShape,
-                    color = if (state.isRunning) ShieldEmerald.copy(alpha = 0.18f) else MaterialTheme.colorScheme.primaryContainer,
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .clickable { onStartOrStopTest() }
-                        .testTag("menu_speed_test_toggle_button")
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (state.isRunning) Icons.Filled.Stop else Icons.Filled.PlayArrow,
-                            contentDescription = if (state.isRunning) "Stop speed test" else "Run speed test",
-                            tint = if (state.isRunning) DangerRose else MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = if (state.isRunning) "Stop" else "Test",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = if (state.isRunning) DangerRose else MaterialTheme.colorScheme.onPrimaryContainer
-                        )
-                    }
-                }
-            }
-
-            if (state.isRunning) {
-                LinearProgressIndicator(
-                    progress = { state.progress.coerceIn(0f, 1f) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(4.dp)
-                        .clip(CircleShape)
-                )
-            }
-
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                MenuSpeedStatChip(
-                    icon = Icons.Filled.ArrowDownward,
-                    label = "Download",
-                    value = "$downloadDisplay Mbps",
-                    tint = ShieldEmerald,
-                    modifier = Modifier.weight(1f)
-                )
-                MenuSpeedStatChip(
-                    icon = Icons.Filled.ArrowUpward,
-                    label = "Upload",
-                    value = "$uploadDisplay Mbps",
-                    tint = VeltoIndigo,
-                    modifier = Modifier.weight(1f)
-                )
-                MenuSpeedStatChip(
-                    icon = Icons.Filled.NetworkPing,
-                    label = "Ping",
-                    value = pingDisplay,
-                    tint = WarningAmber,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                MenuTelemetryLine(
-                    icon = Icons.Filled.Dns,
-                    label = "Server",
-                    value = "${state.serverLabel} (${state.serverEdgeNode}) · ${state.serverIp}"
-                )
-                MenuTelemetryLine(
-                    icon = Icons.Filled.Router,
-                    label = "Network",
-                    value = "${state.networkTypeLabel} · ${state.ispName} (${state.networkInterfaceName})"
-                )
-                MenuTelemetryLine(
-                    icon = Icons.Filled.PhoneAndroid,
-                    label = "Device",
-                    value = state.deviceName.ifBlank { "Android Device" }
-                )
-                MenuTelemetryLine(
-                    icon = Icons.Filled.Language,
-                    label = "User IP",
-                    value = "Public ${state.publicIp} · Local ${state.localIp}"
-                )
-            }
-
-            Row(
-                horizontalArrangement = Arrangement.End,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    text = "Open Full Speedometer →",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable { onOpenFullSpeedTest() }
-                        .padding(horizontal = 6.dp, vertical = 4.dp)
-                        .testTag("menu_open_full_speed_test")
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun MenuSpeedStatChip(
-    icon: ImageVector,
-    label: String,
-    value: String,
-    tint: Color,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        shape = MaterialTheme.shapes.small,
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
-        modifier = modifier
-    ) {
-        Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(13.dp))
-                Spacer(Modifier.width(4.dp))
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1
-                )
-            }
-            Spacer(Modifier.height(2.dp))
-            Text(
-                text = value,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
-}
-
-@Composable
-private fun MenuTelemetryLine(
-    icon: ImageVector,
-    label: String,
-    value: String
-) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(14.dp)
-        )
-        Spacer(Modifier.width(6.dp))
-        Text(
-            text = "$label:",
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Spacer(Modifier.width(5.dp))
-        Text(
-            text = value,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f)
         )
     }
 }

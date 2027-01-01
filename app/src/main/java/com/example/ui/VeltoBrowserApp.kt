@@ -78,6 +78,9 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -789,30 +792,34 @@ private fun AuthenticatedVeltoBrowser(
         fontStyle = uiState.settings.fontStyle,
         cornerStyle = uiState.settings.cornerStyle
     ) {
-        ModalNavigationDrawer(
-            drawerState = drawerState,
-            gesturesEnabled = false,
-            drawerContent = {
-                VeltoSidebarDrawerContent(
-                    activeUrl = activeTab.url,
-                    isIncognito = isIncognitoTheme,
-                    tabCount = tabCount,
-                    uiState = uiState,
-                    onCloseDrawer = onCloseSidebar,
-                    onNavigatePage = onNavigatePage,
-                    onToggleDesktopSite = viewModel::toggleDesktopSite,
-                    onToggleDarkMode = viewModel::toggleDarkMode,
-                    onToggleBottomAddressBar = viewModel::toggleBottomAddressBar,
-                    onOpenShieldDashboard = viewModel::openShieldDashboard,
-                    isIncognitoActive = isIncognitoTheme,
-                    onToggleIncognitoMode = onToggleIncognitoMode
-                )
-            }
-        ) {
-            Surface(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .onPreviewKeyEvent { keyEvent ->
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+            ModalNavigationDrawer(
+                drawerState = drawerState,
+                gesturesEnabled = false,
+                drawerContent = {
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                        VeltoSidebarDrawerContent(
+                            activeUrl = activeTab.url,
+                            isIncognito = isIncognitoTheme,
+                            tabCount = tabCount,
+                            uiState = uiState,
+                            onCloseDrawer = onCloseSidebar,
+                            onNavigatePage = onNavigatePage,
+                            onToggleDesktopSite = viewModel::toggleDesktopSite,
+                            onToggleDarkMode = viewModel::toggleDarkMode,
+                            onToggleBottomAddressBar = viewModel::toggleBottomAddressBar,
+                            onOpenShieldDashboard = viewModel::openShieldDashboard,
+                            isIncognitoActive = isIncognitoTheme,
+                            onToggleIncognitoMode = onToggleIncognitoMode
+                        )
+                    }
+                }
+            ) {
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .onPreviewKeyEvent { keyEvent ->
                         val rawCombo = KeyboardShortcutManager.comboFromKeyEvent(keyEvent)
                             ?: return@onPreviewKeyEvent false
                         if (KeyboardShortcutManager.isStandardTextEditCombo(rawCombo)) {
@@ -1076,6 +1083,7 @@ private fun AuthenticatedVeltoBrowser(
                             onForward = onGoForward,
                             onHome = onGoHome,
                             onReload = reloadActiveTab,
+                            onStopLoading = engineState::stopLoadingCurrentTab,
                             onToggleBookmark = onToggleActiveBookmark,
                             onOpenSearchOverlay = engineState::setSearchOverlayVisible,
                             onOpenBottomMenu = engineState::setBottomMenuVisible,
@@ -1167,6 +1175,8 @@ private fun AuthenticatedVeltoBrowser(
                         .align(Alignment.BottomCenter)
                         .padding(bottom = 86.dp)
                 )
+                }
+            }
                 }
             }
         }

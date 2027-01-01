@@ -226,4 +226,27 @@ class WebCompatAndFloorpTest {
         assertEquals("Ctrl+0", ShortcutAction.RESET_ZOOM.defaultCombo)
         assertEquals("Ctrl+M", ShortcutAction.MUTE_TAB.defaultCombo)
     }
+
+    @Test
+    fun reloadAndStopClearStuckLoadingState() {
+        val engine = BrowserEngineState()
+        val tabId = engine.activeTabId
+        engine.navigateToUrl("https://studiosehat.com/", customTitle = "Studio Sehat", httpsOnlyEnabled = true)
+
+        engine.reloadCurrentTab()
+        assertEquals(12, engine.progressForTab(tabId))
+        assertTrue(engine.activeTab.isLoading)
+
+        engine.updateActiveWebMetadata(tabId, "Studio Sehat", isLoading = true, currentUrl = "https://studiosehat.com/", progress = 100)
+        assertEquals(100, engine.progressForTab(tabId))
+        assertFalse(engine.activeTab.isLoading)
+
+        engine.reloadCurrentTab()
+        assertEquals(12, engine.progressForTab(tabId))
+        assertTrue(engine.activeTab.isLoading)
+
+        engine.stopLoadingCurrentTab()
+        assertEquals(100, engine.progressForTab(tabId))
+        assertFalse(engine.activeTab.isLoading)
+    }
 }

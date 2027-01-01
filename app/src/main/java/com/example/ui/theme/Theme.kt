@@ -63,9 +63,9 @@ private fun buildLightColorScheme(style: ThemeStyle): ColorScheme {
         ThemeStyle.GLASS_GRADIENT -> Color(0xFFEEF6FF)
         else -> LightBackground
     }
-    val surface = if (style == ThemeStyle.GLASS_GRADIENT) Color(0xEBFFFFFF) else LightSurface
-    val surfaceVariant = if (style == ThemeStyle.GLASS_GRADIENT) Color(0xDCE6F0FF) else LightSurfaceVariant
-    val outline = if (style == ThemeStyle.GLASS_GRADIENT) Color(0xB393C5FD) else LightBorder
+    val surface = if (style == ThemeStyle.GLASS_GRADIENT) Color(0xFFF8FBFF) else LightSurface
+    val surfaceVariant = if (style == ThemeStyle.GLASS_GRADIENT) Color(0xFFE6F0FC) else LightSurfaceVariant
+    val outline = if (style == ThemeStyle.GLASS_GRADIENT) Color(0xFF93C5FD) else LightBorder
     return lightColorScheme(
         primary = primary,
         onPrimary = Color.White,
@@ -115,11 +115,11 @@ private fun buildDarkColorScheme(style: ThemeStyle): ColorScheme {
     }
     val surface = when (style) {
         ThemeStyle.MONO_SLATE -> Color(0xFF0B0F17)
-        ThemeStyle.GLASS_GRADIENT -> Color(0xD6111B33)
+        ThemeStyle.GLASS_GRADIENT -> Color(0xFF111B33)
         else -> DarkSurface
     }
-    val surfaceVariant = if (style == ThemeStyle.GLASS_GRADIENT) Color(0xC91C2B4D) else DarkSurfaceVariant
-    val outline = if (style == ThemeStyle.GLASS_GRADIENT) Color(0x8C38BDF8) else DarkBorder
+    val surfaceVariant = if (style == ThemeStyle.GLASS_GRADIENT) Color(0xFF1C2B4D) else DarkSurfaceVariant
+    val outline = if (style == ThemeStyle.GLASS_GRADIENT) Color(0xFF38BDF8) else DarkBorder
 
     return darkColorScheme(
         primary = primary,
